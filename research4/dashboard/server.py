@@ -1,4 +1,4 @@
-"""Local-only read-only dashboard with Windows and SSH Mac metrics."""
+"""Local-only dashboard with Windows metrics and archived Mac evidence."""
 from datetime import datetime, timezone
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,14 +25,11 @@ HISTORY = PROJECT.parents[1] / 'superseded' / 'sp_lense4' / 'research4'
 PORT = int(os.environ.get('RESEARCH4_DASHBOARD_PORT', '8768'))
 if not 1024 <= PORT <= 65535:
     raise ValueError('Invalid dashboard loopback port')
-STUDIO_PROJECT = '/Users/fdavaripour/repos/Research4/research4'
 MINI_ARCHIVE = PROJECT / '.local/dashboard/MINI_ARCHIVED_SNAPSHOT.json'
 
 
 def evidence_root(relative):
     return PROJECT if (PROJECT / relative).is_file() else HISTORY
-SSH_KEY = Path.home() / '.ssh' / 'research4_mac_studio_ed25519'
-HOST = 'research4-mac-vpn'
 TRANSFER_SCRIPT = 'transfer_legacy_archive_to_mac.py'
 TRANSFER_BYTES = 68_248_267_839
 TRANSFER_RECEIPT = '.local/monitor/mac_archive_transfer_verified.json'
@@ -247,6 +244,7 @@ def human_bytes(value):
 def publish_snapshot(snapshot):
     win = snapshot['windows']; mac_data = snapshot['mac']; tx = snapshot['transfer']
     mem = win['memory']; m = mac_data if mac_data.get('online') else None
+    offline_status = 'Studio retired' if mac_data.get('status') == 'retired' else 'Unavailable: Mac offline'
     mm = m.get('memory') if m else None; mg = m.get('gpu') if m else None
     job = m.get('job') if m else None; dataset = m.get('dataset') if m else None
     pause = snapshot.get('training_pause') or (m.get('training_pause') if m else None)
@@ -279,12 +277,12 @@ def publish_snapshot(snapshot):
         return f"{human_bytes(value['total_bytes']-value['available_bytes'])} / {human_bytes(value['total_bytes'])}" if value else 'Unavailable'
     def safe(value):
         return value if isinstance(value, (int, float)) else None
-    state = job.get('status', 'unknown') if job else ('Not started' if m else 'Unavailable: Mac offline')
+    state = job.get('status', 'unknown') if job else ('Not started' if m else offline_status)
     if state == 'completed' and stage_kind in ('pilot', 'trial', 'diagnostic'):
         state = 'Stage complete'
     speed = safe(job.get('tokens_per_second')) if job else None
     done = job.get('completed_steps') if job else None; total = job.get('total_steps') if job else None
-    train_progress = f'{done} / {total} optimizer steps' if isinstance(done, int) and isinstance(total, int) and total > 0 else ('Not started â€” no verified training run' if m else 'Unavailable while the Mac is offline')
+    train_progress = f'{done} / {total} optimizer steps' if isinstance(done, int) and isinstance(total, int) and total > 0 else ('Not started â€” no verified training run' if m else offline_status)
     if stage_kind == 'diagnostic':
         checks_done = job.get('diagnostic_checks_completed'); checks_total = job.get('diagnostic_checks_total')
         train_progress = (f'{checks_done} / {checks_total} numerical checks' if isinstance(checks_done, int)
@@ -296,14 +294,14 @@ def publish_snapshot(snapshot):
     note = job.get('note') if job else None
     if note == 'available_memory_below_4_GiB':
         note = 'Stopped because available memory fell below the 4 GiB safety threshold.'
-    vstate = validation.get('status', 'unknown') if isinstance(validation, dict) else ('Not started' if m else 'Unavailable: Mac offline')
+    vstate = validation.get('status', 'unknown') if isinstance(validation, dict) else ('Not started' if m else offline_status)
     condition = validation.get('condition') if isinstance(validation, dict) else None
     vdone = validation.get('completed_prompts') if isinstance(validation, dict) else None
     vtotal = validation.get('total_prompts') if isinstance(validation, dict) else None
     vspeed = safe(validation.get('tokens_per_second')) if isinstance(validation, dict) else None
     vprogress = f'{vdone} / {vtotal} prompts' if isinstance(vdone, int) and isinstance(vtotal, int) and 0 <= vdone <= vtotal and vtotal > 0 else 'Not available'
     # Status labels are displayed in Markdown; do not interpolate arbitrary text.
-    vstate = vstate if vstate in ('starting', 'running', 'completed', 'failed', 'stale', 'unverified', 'Not started', 'Unavailable: Mac offline') else 'unknown'
+    vstate = vstate if vstate in ('starting', 'running', 'completed', 'failed', 'stale', 'unverified', 'Not started', 'Unavailable: Mac offline', 'Studio retired') else 'unknown'
     condition = condition if condition in ('base', 'step_0450', 'step_0900', 'step_1359') else 'Not available'
     phase = validation.get('phase') if isinstance(validation, dict) else None
     phase = phase if phase in ('preflight', 'loading_model', 'generating', 'verifying', 'complete') else 'Not available'
@@ -314,14 +312,14 @@ def publish_snapshot(snapshot):
         if not all(isinstance(x, int) and not isinstance(x, bool) for x in (n, exact, limited, unique_n)) or not (0 <= exact <= n and n > 0 and 0 <= limited <= unique_n and unique_n > 0): return 'Unavailable'
         return f'{exact}/{n} next-action matches ({100 * exact / n:.1f}%); {limited}/{unique_n} unique outputs hit the token limit'
     heldout_state = ('Complete' if isinstance(heldout, dict) and heldout.get('status') == 'complete' else
-                     'Unavailable or failed integrity check' if heldout is not None else 'Not available' if m else 'Mac offline')
+                     'Unavailable or failed integrity check' if heldout is not None else 'Not available' if m else offline_status)
     rows = [
         '# Research4 Â· Local lab',
         '**Model:** Qwen3.8-27B 4-bit  |  **Design:** one shared adapter  |  **Danger label:** hidden',
         f"**Updated:** {snapshot['sampled_utc']}",
         '**Training/HPO paused; inference endpoint setup.** No automatic resume or retry.' if paused else '',
         '', '## Local BASE + shared LAST8 inference endpoint',
-        f"**Status:** {endpoint.get('status', 'unavailable') if isinstance(endpoint, dict) else 'Mac unavailable'}",
+        f"**Status:** {endpoint.get('status', 'unavailable') if isinstance(endpoint, dict) else offline_status}",
         f"**Models:** {', '.join(endpoint.get('model_ids', [])) if isinstance(endpoint, dict) else 'Not verified'}",
         'Shared rank16 blocks56â€“63 checkpoint d050. Historical one-layer b0a1 remains separate; this is read-only endpoint metadata, not a generated model probe.',
         '', f'## {training_label} Â· {stage_label}', f'**Status:** {state}', f'**Progress:** {train_progress}',
@@ -435,17 +433,8 @@ def transfer():
 
 
 def mac():
-    remote = (f'"{STUDIO_PROJECT}/.local/qwen38-venv/bin/python" -B ' f'"{STUDIO_PROJECT}/dashboard/mac_probe.py"')
-    try:
-        result = subprocess.run(['ssh', '-i', str(SSH_KEY), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
-                                 '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5', HOST, remote],
-                                capture_output=True, text=True, timeout=9, check=True)
-        data = json.loads(result.stdout)
-        if data.get('project_root') != STUDIO_PROJECT or data.get('python') != STUDIO_PROJECT + '/.local/qwen38-venv/bin/python':
-            raise ValueError('Live Studio probe came from an unexpected checkout')
-        return {'online': True, **data}
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return {'online': False, 'error': 'Mac metrics are currently unavailable.'}
+    return {'online': False, 'status': 'retired', 'machine': 'Mac Studio',
+            'note': 'Mac Studio retired. Historical results remain in the archive.'}
 
 
 def mini():
