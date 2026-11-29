@@ -1000,11 +1000,29 @@ dialog p {
 }
 #siteList button {
   border-bottom: 1px solid var(--line);
-  padding: 7px 2px;
+  padding: 6px 2px;
   display: grid;
+  grid-template-columns: 64px 1fr;
+  grid-template-rows: auto auto;
+  align-content: center;
+  column-gap: 12px;
+  row-gap: 2px;
   text-align: left;
   width: 100%;
-  gap: 3px;
+}
+.site-thumbnail {
+  grid-row: 1 / 3;
+  width: 64px;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  background: #293135 url("./assets/site-thumbnails.webp") 0 0 / 400% 300%
+    no-repeat;
+}
+#siteList button strong {
+  align-self: end;
+}
+#siteList button small {
+  align-self: start;
 }
 #siteList strong {
   font-size: 14px;

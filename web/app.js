@@ -1,3 +1,4 @@
+import { placeCaption } from "./caption-layout.js";
 import { Playback } from "./playback.js";
 import { PREVIEWS, parseReceipt, parseReplay } from "./feed.js";
 import { SITES, RESOURCES } from "./world.js";
@@ -207,17 +208,14 @@ function renderBubble() {
     stage = $("stage");
   box.hidden = !current || !point?.visible || $("worldView").hidden;
   if (!box.hidden) {
-    const width = box.offsetWidth,
-      left = Math.max(
-        4,
-        Math.min(stage.clientWidth - width - 4, point.x - width / 2),
-      );
-    const top = Math.max(
-      4,
-      Math.min(
-        stage.clientHeight - box.offsetHeight - 7,
-        point.y - box.offsetHeight - 9,
-      ),
+    const width = box.offsetWidth;
+    const { left, top } = placeCaption(
+      point,
+      scene.getDestinationScreenBounds?.(),
+      width,
+      box.offsetHeight,
+      stage.clientWidth,
+      stage.clientHeight,
     );
     box.style.transform =
       "translate(" + Math.round(left) + "px," + Math.round(top) + "px)";
@@ -442,7 +440,13 @@ for (const group of ["Facilities", "Data centers", "Companies"]) {
       detail = document.createElement("small");
     name.textContent = site.name;
     detail.textContent = site.description;
-    b.append(name, detail);
+    const preview = document.createElement("span");
+    preview.className = "site-thumbnail";
+    preview.setAttribute("aria-hidden", "true");
+    const cell = Object.keys(SITES).indexOf(id);
+    preview.style.backgroundPosition =
+      ((cell % 4) * 100) / 3 + "% " + Math.floor(cell / 4) * 50 + "%";
+    b.append(preview, name, detail);
     b.onclick = () => {
       showPage(false);
       setView("orbit");
@@ -513,7 +517,7 @@ startReplay(PREVIEWS.Terra, "preview", "Illustrative replay");
 if (initial.get("feed") === "terra")
   recordedTerra().catch((err) => text("sourceNote", err.message));
 try {
-  const { createScene } = await import("./scene.js");
+  const { createScene } = await import("./scene.js?rev=landmarks");
   scene = createScene($("world"), {
     onError: (err) => {
       console.error(err);

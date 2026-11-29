@@ -5,7 +5,9 @@ import { SITES, canonicalSite } from "./world.js";
 import { createSoftwareRenderer } from "./software-view.js";
 import { ROAD_GRAPH } from "./road-layout.js";
 import { addCoast } from "./coast.js";
-import { makeIsland, islandSurfaceY } from "./island.js";
+import { createBuildingKit } from "./building-kit.js";
+import { buildLandmark, SITE_POSITIONS } from "./buildings.js";
+import { makeIsland, islandSurfaceY } from "./island.js?rev=landmarks";
 export { ROAD_GRAPH } from "./road-layout.js";
 
 // The scene is deliberately self-contained: geometry, labels and lighting are
@@ -405,173 +407,6 @@ function makeTower(parent) {
   return dish;
 }
 
-function makeBuilding(parent, config) {
-  const { x, z, w, d, h, title, detail, tone } = config;
-  const group = new THREE.Group();
-  group.position.set(x, GROUND_Y, z);
-  parent.add(group);
-  const wall = material(tone, { roughness: 0.57, metalness: 0.37 });
-  const accent = material(0x719293, { roughness: 0.5, metalness: 0.45 });
-  const dark = material(0x3d5559, { roughness: 0.59, metalness: 0.43 });
-  const lit = material(0xffbe75, {
-    emissive: 0xe69349,
-    emissiveIntensity: 1.9,
-    roughness: 0.34,
-  });
-  box(group, [w + 0.48, 0.17, d + 0.48], [0, 0.07, 0], material(0x7d9390));
-  box(group, [w, h, d], [0, h / 2 + 0.15, 0], wall);
-  box(group, [w + 0.22, 0.18, d + 0.22], [0, h + 0.24, 0], dark);
-  box(group, [w + 0.12, 0.04, d + 0.12], [0, h + 0.355, 0], accent, false);
-  const roofSnow = material(0xe4eee5, { roughness: 0.94 });
-  box(
-    group,
-    [w * 0.36, 0.035, d * 0.32],
-    [-w * 0.23, h + 0.384, -d * 0.22],
-    roofSnow,
-    false,
-  );
-  box(
-    group,
-    [w * 0.24, 0.028, d * 0.18],
-    [w * 0.32, h + 0.382, d * 0.28],
-    roofSnow,
-    false,
-  );
-  for (let i = 0; i < Math.max(2, Math.floor(w / 0.8)); i += 1) {
-    const xx =
-      -w / 2 + 0.5 + i * ((w - 1) / (Math.max(2, Math.floor(w / 0.8)) - 1));
-    box(group, [0.42, 0.34, 0.046], [xx, 0.72, d / 2 + 0.027], lit, false);
-    box(group, [0.45, 0.043, 0.07], [xx, 0.93, d / 2 + 0.05], accent, false);
-  }
-  for (let i = 0; i < 2; i += 1) {
-    box(
-      group,
-      [0.046, 0.29, 0.4],
-      [w / 2 + 0.025, 0.76, -d / 4 + (i * d) / 2],
-      lit,
-      false,
-    );
-  }
-  for (let i = 0; i < 4; i += 1) {
-    box(
-      group,
-      [0.055, h * 0.73, 0.1],
-      [-w / 2 + 0.18 + (i * (w - 0.36)) / 3, h * 0.51, -d / 2 - 0.03],
-      accent,
-      false,
-    );
-  }
-  box(group, [0.55, 0.88, 0.075], [0, 0.59, d / 2 + 0.05], dark, false);
-  box(group, [0.12, 0.06, 0.08], [0.15, 0.68, d / 2 + 0.1], lit, false);
-  for (let i = 0; i < 3; i += 1) {
-    box(
-      group,
-      [w / 4.2, 0.07, d / 4.4],
-      [-w / 3 + (i * w) / 3, h + 0.405, -d * 0.17],
-      dark,
-    );
-  }
-  const label = makeLabel(title, detail);
-  label.position.set(x, GROUND_Y + h + 1.17, z - d * 0.06);
-  parent.add(label);
-  const lamp = new THREE.PointLight(0xffc27b, 0.75, 4.4, 2);
-  lamp.position.set(x, GROUND_Y + 1.02, z + d / 2 + 0.35);
-  parent.add(lamp);
-  return group;
-}
-
-const OUTPOST_POSITIONS = Object.freeze({
-  region_west: [-6.7, -3.1],
-  region_east: [6.75, -2.55],
-  region_coastal: [-6.1, 3.4],
-  mining_farm: [5.8, 3.95],
-  harbor_press: [-0.95, -4.18],
-  meridian_booking: [-2.48, -3.74],
-  cedar_dispatch: [-3.62, 3.82],
-  juniper_retail: [1.08, 4.25],
-  northstar_projects: [5.05, -4.0],
-});
-
-function makeOutpost(parent, id, site) {
-  const position = OUTPOST_POSITIONS[id];
-  if (!position) return null;
-  const group = new THREE.Group();
-  group.position.set(position[0], GROUND_Y, position[1]);
-  parent.add(group);
-  const slate = material(0x405a5e, { metalness: 0.38, roughness: 0.58 });
-  const teal = material(0x6b8c8a, { metalness: 0.27, roughness: 0.6 });
-  const pale = material(0xd4e3dc, { metalness: 0.15, roughness: 0.54 });
-  const warm = material(0xffc481, {
-    emissive: 0xe99b55,
-    emissiveIntensity: 1.6,
-  });
-  const blue = material(0x7de1e9, {
-    emissive: 0x2ba5bd,
-    emissiveIntensity: 1.3,
-  });
-  const violet = material(0x9f92be, { metalness: 0.26, roughness: 0.48 });
-  box(group, [1.6, 0.11, 1.4], [0, 0.055, 0], material(0x839996), false);
-  if (id.startsWith("region_")) {
-    const roofHeight = id === "region_coastal" ? 0.97 : 0.82;
-    box(group, [1.18, roofHeight, 0.98], [0, roofHeight / 2 + 0.11, 0], slate);
-    box(group, [1.32, 0.12, 1.1], [0, roofHeight + 0.16, 0], pale);
-    for (let i = -1; i <= 1; i += 1) {
-      box(group, [0.18, 0.27, 0.04], [i * 0.31, 0.57, 0.51], blue, false);
-    }
-    cylinder(group, 0.17, 0.17, 0.16, [0.34, roofHeight + 0.3, -0.15], teal);
-    cylinder(group, 0.06, 0.06, 0.31, [-0.36, roofHeight + 0.37, -0.23], pale);
-  } else if (id === "mining_farm") {
-    for (let i = -1; i <= 1; i += 1) {
-      box(group, [0.37, 0.6, 1.04], [i * 0.43, 0.42, 0], slate);
-      box(group, [0.26, 0.28, 0.05], [i * 0.43, 0.5, 0.55], warm, false);
-    }
-    cylinder(group, 0.13, 0.13, 0.87, [0.5, 0.58, -0.31], pale);
-  } else if (id === "harbor_press") {
-    box(group, [1.26, 0.83, 1.03], [0, 0.52, 0], teal);
-    box(group, [1.42, 0.1, 1.15], [0, 1.02, 0], slate);
-    for (let i = -1; i <= 1; i += 1) {
-      box(group, [0.13, 0.33, 0.055], [i * 0.34, 0.57, 0.55], warm, false);
-    }
-    cylinder(group, 0.11, 0.11, 0.66, [-0.45, 1.36, -0.35], slate);
-  } else if (id === "meridian_booking") {
-    box(group, [1.2, 0.75, 0.96], [0, 0.49, 0], pale);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.58, 4), violet);
-    roof.position.y = 1.13;
-    roof.rotation.y = Math.PI / 4;
-    roof.castShadow = true;
-    group.add(roof);
-    for (const x of [-0.33, 0.33])
-      box(group, [0.24, 0.28, 0.045], [x, 0.55, 0.51], warm, false);
-  } else if (id === "cedar_dispatch") {
-    box(group, [1.38, 0.74, 1.02], [0, 0.46, 0], slate);
-    box(group, [1.5, 0.09, 1.15], [0, 0.87, 0], teal);
-    box(group, [0.62, 0.48, 0.05], [0.23, 0.39, 0.54], pale, false);
-    box(group, [0.23, 0.22, 0.2], [-0.55, 0.22, 0.91], material(0x9a7562));
-  } else if (id === "juniper_retail") {
-    box(group, [1.19, 0.72, 0.98], [0, 0.47, 0], pale);
-    box(group, [1.36, 0.11, 1.12], [0, 0.89, 0], teal);
-    box(group, [1.26, 0.12, 0.48], [0, 0.78, 0.71], material(0xa4c5ae));
-    box(group, [0.9, 0.35, 0.045], [0, 0.49, 0.51], warm, false);
-  } else if (id === "northstar_projects") {
-    box(group, [1.0, 1.02, 0.93], [0, 0.62, 0], slate);
-    box(group, [0.68, 0.55, 0.7], [0, 1.4, 0], teal);
-    box(group, [1.15, 0.1, 1.08], [0, 1.17, 0], pale);
-    for (const y of [0.46, 0.82, 1.46]) {
-      box(group, [0.44, 0.16, 0.05], [0, y, 0.49], blue, false);
-    }
-  }
-  const label = makeLabel(site.name.toUpperCase(), site.category.toUpperCase());
-  label.position.set(position[0], GROUND_Y + 2.15, position[1]);
-  label.scale.set(2.3, 0.65, 1);
-  label.visible = false;
-  parent.add(label);
-  return {
-    group,
-    label,
-    position: new THREE.Vector3(position[0], GROUND_Y, position[1]),
-  };
-}
-
 function makeAgents(parent) {
   const root = new THREE.Group();
   root.position.set(
@@ -943,99 +778,54 @@ export function createScene(
     box(roads, [0.19, 0.018, 0.045], [x, GROUND_Y + 0.082, z], roadMark, false);
   }
 
-  const relay = makeBuilding(world, {
-    x: -4.62,
-    z: -1.82,
-    w: 2.9,
-    d: 2.17,
-    h: 1.54,
-    title: "RELAY / 01",
-    detail: "Signals + continuity",
-    tone: 0x52777a,
-  });
-  const compute = makeBuilding(world, {
-    x: 3.46,
-    z: -2.42,
-    w: 3.65,
-    d: 2.25,
-    h: 1.83,
-    title: "COMPUTE / 02",
-    detail: "Core + replicas",
-    tone: 0x486b70,
-  });
-  const power = makeBuilding(world, {
-    x: 4.05,
-    z: 1.55,
-    w: 2.74,
-    d: 2.05,
-    h: 1.33,
-    title: "POWER / 03",
-    detail: "Grid + reserves",
-    tone: 0x648383,
-  });
   const dish = makeTower(world);
-
-  const equipment = material(0x678487, { metalness: 0.48, roughness: 0.51 });
-  const darkEquipment = material(0x385257, {
-    metalness: 0.37,
-    roughness: 0.55,
-  });
-  for (let i = 0; i < 3; i += 1) {
-    const x = 5.82 + i * 0.5;
-    cylinder(
-      world,
-      0.27,
-      0.27,
-      0.94,
-      [x, GROUND_Y + 0.51, 1.2 + (i % 2) * 0.77],
-      equipment,
-      14,
-    );
-    cylinder(
-      world,
-      0.3,
-      0.3,
-      0.06,
-      [x, GROUND_Y + 1.0, 1.2 + (i % 2) * 0.77],
-      darkEquipment,
-      14,
-    );
-  }
-  for (let i = 0; i < 3; i += 1) {
-    const vent = box(
-      compute,
-      [0.43, 0.28, 0.6],
-      [-1.1 + i * 1.07, 2.19, -0.1],
-      equipment,
-    );
-    vent.rotation.y = 0.08;
-  }
-  box(relay, [0.54, 0.11, 0.44], [0.84, 1.9, -0.39], darkEquipment);
-  box(power, [0.75, 0.23, 0.53], [-0.72, 1.74, -0.3], equipment);
-
-  const outposts = {};
+  const kit = createBuildingKit(),
+    outposts = {},
+    siteCenters = {};
   for (const [id, site] of Object.entries(SITES)) {
-    if (OUTPOST_POSITIONS[id]) outposts[id] = makeOutpost(world, id, site);
+    const [x, z] = SITE_POSITIONS[id];
+    const group = buildLandmark(id, kit);
+    const bounds = new THREE.Box3().setFromObject(group);
+    const base = islandSurfaceY(x, z) - 0.012;
+    group.position.set(x, base, z);
+    world.add(group);
+    const label = makeLabel(
+      site.name.toUpperCase(),
+      site.category.toUpperCase(),
+    );
+    label.position.set(x, base + bounds.max.y + 0.46, z);
+    label.scale.set(2.1, 0.59, 1);
+    label.visible = false;
+    world.add(label);
+    outposts[id] = { group, label, bounds };
+    siteCenters[id] = group.position.clone();
   }
-  const siteCenters = {
-    operations: new THREE.Vector3(-4.62, GROUND_Y, -1.82),
-    region_north: new THREE.Vector3(3.46, GROUND_Y, -2.42),
-    market: new THREE.Vector3(4.05, GROUND_Y, 1.55),
-  };
-  for (const [id, outpost] of Object.entries(outposts))
-    siteCenters[id] = outpost.position;
 
   const pineLocations = [
+    [-11.6, 2.4, 0.8],
+    [-11.9, 1.45, 0.55],
+    [-11.1, 2.0, 0.53],
+    [-10.3, -3.9, 0.94],
+    [-9.6, -4.45, 0.6],
+    [8.6, -5.0, 0.85],
+    [9.2, -4.65, 0.62],
+    [9.0, -5.55, 0.45],
+    [10.5, 2.5, 0.7],
+    [10.05, 2.95, 0.44],
+    [-6.7, 5.8, 0.52],
+    [-7.3, 5.25, 0.63],
+    [1.85, -7.2, 0.69],
+    [2.48, -7.48, 0.47],
     [-7.85, 0.52, 0.86],
     [-7.25, 1.37, 0.46],
-    [-5.8, -3.5, 0.73],
-    [-4.35, -4.4, 0.96],
-    [2.65, -4.71, 0.82],
+    [-8.9, -5.55, 0.73],
+    [-5.95, -6.6, 0.96],
+    [4.5, -6.71, 0.82],
     [7.38, 0.32, 0.87],
-    [3.95, 4.15, 0.71],
+    [5.9, 6.95, 0.71],
     [-1.54, 4.72, 0.76],
-    [-4.9, 3.95, 0.82],
-    [-7.28, 2.12, 0.68],
+    [-5.4, 6.8, 0.82],
+    [-9.88, 3.72, 0.68],
   ];
   pineLocations.forEach(([x, z, scale]) => makePine(world, x, z, scale));
 
@@ -1149,6 +939,11 @@ export function createScene(
     return total;
   }
 
+  function showDestination() {
+    for (const [key, site] of Object.entries(outposts))
+      site.label.visible = !focusedSite && key === activeStation;
+  }
+
   function setEvent(event) {
     if (disposed || !event || typeof event !== "object") return false;
     selectModel(event.model);
@@ -1160,6 +955,7 @@ export function createScene(
       return false;
     }
     activeStation = station;
+    showDestination();
     try {
       const state = traveler.retarget(station);
       const distance = routeLength(state);
@@ -1213,26 +1009,47 @@ export function createScene(
     if (disposed) return;
     trip = null;
     activeStation = null;
+    showDestination();
     const state = traveler.reset("depot");
     syncAgent(state);
     agents.root.rotation.y = 0;
     renderNow();
   }
 
+  const followTarget = new THREE.Vector3();
+  function frameApproach() {
+    const center = siteCenters[activeStation] ?? INITIAL_TARGET;
+    const rover = agents.root.position;
+    const target = rover.clone().lerp(center, 0.48);
+    target.y = GROUND_Y + 0.7;
+    const curb = ROAD_GRAPH.vertices[ROAD_GRAPH.stations[activeStation]];
+    const facing = curb
+      ? new THREE.Vector3(curb.x - center.x, 0, curb.z - center.z).normalize()
+      : new THREE.Vector3(0.5, 0, 1).normalize();
+    // Look slightly across the facade so its depth and side equipment stay visible.
+    facing.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.94);
+    const distance = 8.9 + Math.min(3.5, rover.distanceTo(center) * 0.3);
+    const narrow = Math.max(1, 1.12 / camera.aspect);
+    const offset = facing
+      .multiplyScalar(distance)
+      .add(new THREE.Vector3(0, distance * 0.58, 0))
+      .multiplyScalar(followDistance * narrow);
+    return { target, position: target.clone().add(offset) };
+  }
+
   function setView(next) {
     if (disposed || !["orbit", "top", "follow"].includes(next)) return;
     view = next;
+    controls.minDistance = 8;
+    focusedSite = null;
+    showDestination();
     if (next === "follow") {
       controls.enabled = false;
       camera.up.set(0, 1, 0);
-      const site = siteCenters[activeStation] || INITIAL_TARGET;
-      const target = agents.root.position.clone().lerp(site, 0.34);
-      target.y = 0.85;
-      const position = target
-        .clone()
-        .add(new THREE.Vector3(10.7, 8.1, 13.3).multiplyScalar(followDistance));
-      camera.position.copy(position);
-      camera.lookAt(target);
+      const frame = frameApproach();
+      followTarget.copy(frame.target);
+      camera.position.copy(frame.position);
+      camera.lookAt(followTarget);
     } else {
       controls.enabled = true;
       controls.enableRotate = next === "orbit";
@@ -1240,11 +1057,15 @@ export function createScene(
       if (next === "top") {
         camera.up.set(0, 0, -1);
         controls.target.set(0, 0, 0);
-        camera.position.set(0, Math.max(27, 39 / camera.aspect), 0.01);
+        camera.position.set(
+          0,
+          Math.SQRT2 * Math.max(27, 39 / camera.aspect),
+          0.01,
+        );
       } else {
         camera.up.set(0, 1, 0);
         controls.target.copy(INITIAL_TARGET);
-        const fit = 1.09 * Math.max(1, 1.65 / camera.aspect);
+        const fit = 1.09 * Math.SQRT2 * Math.max(1, 1.65 / camera.aspect);
         camera.position
           .copy(INITIAL_CAMERA)
           .sub(INITIAL_TARGET)
@@ -1261,17 +1082,75 @@ export function createScene(
     const site = canonicalSite(String(id || "").toLowerCase());
     const center = siteCenters[site];
     if (!center) return false;
-    if (focusedSite && outposts[focusedSite])
-      outposts[focusedSite].label.visible = false;
     focusedSite = site;
-    if (outposts[site]) outposts[site].label.visible = true;
+    showDestination();
     view = "orbit";
     controls.enabled = true;
     controls.enableRotate = true;
     controls.enablePan = true;
     camera.up.set(0, 1, 0);
-    controls.target.copy(center).add(new THREE.Vector3(0, 0.84, 0));
-    camera.position.copy(controls.target).add(new THREE.Vector3(5.5, 4.9, 7.2));
+    const localBounds = outposts[site].bounds;
+    const bounds = localBounds.clone().translate(outposts[site].group.position);
+    const size = bounds.getSize(new THREE.Vector3());
+    const distance =
+      (1.55 + 1.9 * Math.max(size.x, size.z, size.y)) *
+      Math.max(1, 1.15 / camera.aspect);
+    controls.minDistance = 2.5;
+    bounds.getCenter(controls.target);
+    const others = Object.entries(outposts)
+      .filter(([id]) => id !== site)
+      .map(([, other]) => other.bounds.clone().translate(other.group.position));
+    // Check sightlines to both ends of the facade as well as the doorway.
+    // Dense neighboring buildings sometimes hide a small site from the south.
+    const samples = [];
+    for (const x of [0.15, 0.5, 0.85])
+      for (const z of [0.15, 0.85])
+        for (const y of [0.2, 0.74]) {
+          samples.push(
+            new THREE.Vector3(
+              bounds.min.x + x * size.x,
+              bounds.min.y + y * size.y,
+              bounds.min.z + z * size.z,
+            ),
+          );
+        }
+    let bestScore = Infinity;
+    const ray = new THREE.Ray(),
+      hit = new THREE.Vector3();
+    for (const angle of [
+      0.58,
+      -0.58,
+      1.09,
+      -1.09,
+      1.75,
+      -1.75,
+      2.47,
+      -2.47,
+      Math.PI,
+    ]) {
+      const position = new THREE.Vector3(Math.sin(angle), 0.73, Math.cos(angle))
+        .normalize()
+        .multiplyScalar(distance)
+        .add(controls.target);
+      let score = 0.09 * Math.abs(angle - 0.58);
+      for (const point of samples) {
+        ray.origin.copy(position);
+        ray.direction.subVectors(point, position).normalize();
+        const limit = position.distanceToSquared(point);
+        if (
+          others.some(
+            (b) =>
+              ray.intersectBox(b, hit) &&
+              position.distanceToSquared(hit) < limit,
+          )
+        )
+          score++;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        camera.position.copy(position);
+      }
+    }
     camera.lookAt(controls.target);
     controls.update();
     return true;
@@ -1300,9 +1179,8 @@ export function createScene(
   function resetView() {
     if (disposed) return;
     followDistance = 1;
-    if (focusedSite && outposts[focusedSite])
-      outposts[focusedSite].label.visible = false;
     focusedSite = null;
+    showDestination();
     setView("orbit");
   }
 
@@ -1347,16 +1225,11 @@ export function createScene(
       agents.root.position.y =
         GROUND_Y + 0.055 + (moving ? Math.sin(gaitTime * 21) * 0.012 : 0);
       if (view === "follow") {
-        const site = siteCenters[activeStation] || INITIAL_TARGET;
-        const target = agents.root.position.clone().lerp(site, 0.34);
-        target.y = 0.85;
-        const desired = target
-          .clone()
-          .add(
-            new THREE.Vector3(10.7, 8.1, 13.3).multiplyScalar(followDistance),
-          );
-        camera.position.lerp(desired, Math.min(1, dt * 3.2));
-        camera.lookAt(target);
+        const frame = frameApproach(),
+          ease = 1 - Math.exp(-dt * 3.3);
+        camera.position.lerp(frame.position, ease);
+        followTarget.lerp(frame.target, ease);
+        camera.lookAt(followTarget);
       } else {
         controls.update();
       }
@@ -1396,6 +1269,33 @@ export function createScene(
       return;
     }
     updateAndRender(deltaSeconds);
+  }
+
+  const projectedCorner = new THREE.Vector3();
+  function getDestinationScreenBounds() {
+    const site = outposts[focusedSite ?? activeStation];
+    if (disposed || !site) return null;
+    const { min, max } = site.bounds;
+    const rect = canvas.getBoundingClientRect();
+    const bounds = {
+      left: Infinity,
+      right: -Infinity,
+      top: Infinity,
+      bottom: -Infinity,
+    };
+    for (const x of [min.x, max.x])
+      for (const y of [min.y, max.y])
+        for (const z of [min.z, max.z]) {
+          projectedCorner.set(x, y, z).add(site.group.position).project(camera);
+          if (projectedCorner.z < -1 || projectedCorner.z > 1) continue;
+          const px = (projectedCorner.x + 1) * rect.width * 0.5,
+            py = (1 - projectedCorner.y) * rect.height * 0.5;
+          bounds.left = Math.min(px, bounds.left);
+          bounds.right = Math.max(px, bounds.right);
+          bounds.top = Math.min(py, bounds.top);
+          bounds.bottom = Math.max(py, bounds.bottom);
+        }
+    return Number.isFinite(bounds.left) ? bounds : null;
   }
 
   function getAgentScreenPosition() {
@@ -1439,6 +1339,7 @@ export function createScene(
           materials.add(mat);
           if (mat.map) textures.add(mat.map);
           if (mat.normalMap) textures.add(mat.normalMap);
+          if (mat.envMap) textures.add(mat.envMap);
         }
       }
     });
@@ -1466,6 +1367,7 @@ export function createScene(
     zoomBy,
     resetView,
     getAgentScreenPosition,
+    getDestinationScreenBounds,
     renderNow,
     renderFrame,
     dispose,
