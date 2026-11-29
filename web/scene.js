@@ -5,14 +5,15 @@ import { SITES, canonicalSite } from "./world.js";
 import { createSoftwareRenderer } from "./software-view.js";
 import { ROAD_GRAPH } from "./road-layout.js";
 import { addCoast } from "./coast.js";
+import { makeIsland, islandSurfaceY } from "./island.js";
 export { ROAD_GRAPH } from "./road-layout.js";
 
 // The scene is deliberately self-contained: geometry, labels and lighting are
-// generated locally, and the public page never needs a model or texture URL.
+// generated locally, and the surface scans are bundled with the viewer.
 const TAU = Math.PI * 2;
 const GROUND_Y = 0.52;
 const INITIAL_CAMERA = new THREE.Vector3(11.9, 10.4, 16.4);
-const INITIAL_TARGET = new THREE.Vector3(0, 1.0, 0);
+const INITIAL_TARGET = new THREE.Vector3(0.5, 0.1, 0.25);
 
 function randomFrom(seed) {
   let state = seed >>> 0;
@@ -112,21 +113,6 @@ function makeLabel(title, detail) {
   return sprite;
 }
 
-function ringLine(parent, points, color, opacity = 0.5) {
-  const geometry = new THREE.BufferGeometry().setFromPoints(points);
-  const line = new THREE.LineLoop(
-    geometry,
-    new THREE.LineBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-    }),
-  );
-  parent.add(line);
-  return line;
-}
-
 function ribbon(parent, coordinates, width, color, heightOffset = 0.045) {
   // Straight edges are critical: RoadTraveler travels on the same centerline.
   const [start, finish] = coordinates;
@@ -156,250 +142,138 @@ function ribbon(parent, coordinates, width, color, heightOffset = 0.045) {
   return mesh;
 }
 
-function addIceFloe(parent, x, z, radius, seed) {
+function makePine(parent, x, z, scale = 1) {
+  // One merged, faceted mesh per tree: an exposed leaning trunk and uneven
+  // swept boughs. Snow is a thin top surface, never a second cone shell.
+  const seed =
+    (Math.round((x + 32) * 1193) ^ Math.round((z + 32) * 3761)) >>> 0;
   const rng = randomFrom(seed);
-  const n = 7;
-  const top = [];
-  const side = [];
-  for (let i = 0; i < n; i += 1) {
-    const a = (TAU * i) / n;
-    const r = radius * (0.72 + rng() * 0.38);
-    top.push(
-      new THREE.Vector3(
-        x + Math.cos(a) * r,
-        -1.235 + rng() * 0.025,
-        z + Math.sin(a) * r * 0.68,
-      ),
-    );
-  }
-  const topVertices = [];
-  for (let i = 0; i < n; i += 1) {
-    const a = top[i];
-    const b = top[(i + 1) % n];
-    topVertices.push(x, -1.215, z, a.x, a.y, a.z, b.x, b.y, b.z);
-    side.push(a.x, a.y, a.z, b.x, b.y, b.z, a.x, -1.29, a.z);
-    side.push(b.x, b.y, b.z, b.x, -1.29, b.z, a.x, -1.29, a.z);
-  }
-  const topGeometry = new THREE.BufferGeometry();
-  topGeometry.setAttribute(
-    "position",
-    new THREE.Float32BufferAttribute(topVertices, 3),
+  const group = new THREE.Group();
+  group.position.set(x, islandSurfaceY(x, z) + 0.012, z);
+  group.scale.set(
+    scale * (0.92 + rng() * 0.16),
+    scale * (0.91 + rng() * 0.23),
+    scale,
   );
-  topGeometry.computeVertexNormals();
-  parent.add(
-    new THREE.Mesh(
-      topGeometry,
-      material(0xecf4e9, { side: THREE.DoubleSide, roughness: 0.48 }),
-    ),
-  );
-  const sideGeometry = new THREE.BufferGeometry();
-  sideGeometry.setAttribute(
-    "position",
-    new THREE.Float32BufferAttribute(side, 3),
-  );
-  sideGeometry.computeVertexNormals();
-  parent.add(
-    new THREE.Mesh(
-      sideGeometry,
-      material(0xaec9c7, { side: THREE.DoubleSide, roughness: 0.42 }),
-    ),
-  );
-}
-
-function makeIsland(parent) {
-  const rng = randomFrom(70321);
-  const count = 48;
-  const radii = [];
-  for (let i = 0; i < count; i += 1) {
-    const a = (TAU * i) / count;
-    radii.push(
-      1 +
-        0.045 * Math.sin(3 * a + 0.5) +
-        0.037 * Math.sin(7 * a - 0.4) +
-        (rng() - 0.5) * 0.045,
-    );
-  }
-  const levels = [
-    { y: -1.23, scale: 0.78, color: 0x21343c },
-    { y: -1.08, scale: 0.88, color: 0x294047 },
-    { y: -0.77, scale: 0.96, color: 0x34474a },
-    { y: -0.47, scale: 1.0, color: 0x1f343b },
-    { y: -0.17, scale: 0.98, color: 0x3b5153 },
-    { y: 0.2, scale: 0.945, color: 0x263d43 },
-    { y: 0.38, scale: 0.91, color: 0x4c6767 },
-    { y: 0.48, scale: 0.895, color: 0xdbe9e1 },
-  ];
-  const ringAt = (level, index) => {
-    const a = (TAU * index) / count;
-    const warp = radii[index % count];
-    return new THREE.Vector3(
-      Math.cos(a) * 9.25 * level.scale * warp,
-      level.y + Math.sin(a * 5 + level.y) * 0.032,
-      Math.sin(a) * 6.36 * level.scale * warp,
-    );
-  };
-
-  const vertices = [];
+  group.rotation.y = (rng() - 0.5) * 0.35;
+  parent.add(group);
+  const height = 1.68 + rng() * 0.28;
+  const lean = 0.11 + rng() * 0.11;
+  const positions = [];
   const colors = [];
-  for (let band = 0; band < levels.length - 1; band += 1) {
-    const base = new THREE.Color(levels[band].color);
-    const upper = new THREE.Color(levels[band + 1].color);
-    for (let i = 0; i < count; i += 1) {
-      const a = ringAt(levels[band], i);
-      const b = ringAt(levels[band], (i + 1) % count);
-      const c = ringAt(levels[band + 1], i);
-      const d = ringAt(levels[band + 1], (i + 1) % count);
-      const shade = 0.78 + rng() * 0.36;
-      const bottomColor = base.clone().multiplyScalar(shade);
-      const topColor = upper.clone().multiplyScalar(shade);
-      for (const [p, color] of [
-        [a, bottomColor],
-        [b, bottomColor],
-        [c, topColor],
-        [b, bottomColor],
-        [d, topColor],
-        [c, topColor],
-      ]) {
-        vertices.push(p.x, p.y, p.z);
-        colors.push(color.r, color.g, color.b);
+  const forest = [0x244a49, 0x2f5b56, 0x37635b, 0x467167].map(
+    (v) => new THREE.Color(v),
+  );
+  const underside = new THREE.Color(0x19383b);
+  const snow = [new THREE.Color(0xd8e5df), new THREE.Color(0xedf4e9)];
+  const bark = new THREE.Color(0x394d4d);
+  const addFace = (a, b, c, tone) => {
+    positions.push(...a, ...b, ...c);
+    for (let i = 0; i < 3; i += 1) colors.push(tone.r, tone.g, tone.b);
+  };
+  const trunkAt = (y) => [lean * (y / height) ** 1.3, y, -0.045 * (y / height)];
+  const radial = (origin, angle, distance, dy = 0) => [
+    origin[0] + Math.cos(angle) * distance,
+    origin[1] + dy,
+    origin[2] + Math.sin(angle) * distance,
+  ];
+
+  // A tapered six-sided trunk stays visible through the open crown.
+  const sides = 6;
+  for (let tier = 0; tier < 2; tier += 1) {
+    const lowY = tier ? height * 0.58 : 0;
+    const highY = tier ? height : height * 0.58;
+    const low = trunkAt(lowY);
+    const high = trunkAt(highY);
+    const lowRadius = tier ? 0.055 : 0.095;
+    const highRadius = tier ? 0.018 : 0.055;
+    for (let i = 0; i < sides; i += 1) {
+      const a = (TAU * i) / sides;
+      const b = (TAU * (i + 1)) / sides;
+      const p0 = radial(low, a, lowRadius);
+      const p1 = radial(low, b, lowRadius);
+      const p2 = radial(high, a, highRadius);
+      const p3 = radial(high, b, highRadius);
+      addFace(p0, p1, p2, bark);
+      addFace(p1, p3, p2, bark);
+    }
+  }
+
+  const whorls = 7;
+  const spin = rng() * TAU;
+  for (let level = 0; level < whorls; level += 1) {
+    const fraction = level / (whorls - 1);
+    const y = 0.3 + fraction * (height - 0.44);
+    const branches = level < 2 ? 7 : level < 5 ? 6 : 5;
+    const baseReach =
+      (0.65 * (1 - fraction) ** 0.84 + 0.14) * (0.9 + rng() * 0.18);
+    const levelTurn = spin + level * 0.37;
+    for (let i = 0; i < branches; i += 1) {
+      const angle = levelTurn + (TAU * i) / branches + (rng() - 0.5) * 0.14;
+      const windReach = 0.86 + Math.cos(angle) * 0.23;
+      const reach = baseReach * windReach * (0.84 + rng() * 0.27);
+      const drop = (0.15 + (1 - fraction) * 0.15) * (0.8 + rng() * 0.35);
+      const root = trunkAt(y);
+      const ridge = radial(root, angle, reach * 0.43, 0.11 - fraction * 0.03);
+      const left = radial(root, angle - 0.25, reach * 0.76, -drop * 0.55);
+      const right = radial(root, angle + 0.25, reach * 0.76, -drop * 0.55);
+      const tip = radial(root, angle, reach, -drop);
+      const lower = radial(root, angle, reach * 0.51, -0.14 - drop * 0.26);
+      const green = forest[(level + i) % forest.length];
+      addFace(root, left, ridge, green);
+      addFace(root, ridge, right, green);
+      addFace(ridge, left, tip, green);
+      addFace(ridge, tip, right, green);
+      addFace(root, lower, left, underside);
+      addFace(root, right, lower, underside);
+      addFace(lower, tip, left, underside);
+      addFace(lower, right, tip, underside);
+      if (level >= 2 && (i + level) % 3 !== 0) {
+        const snowRoot = radial(
+          root,
+          angle,
+          reach * 0.41,
+          0.118 - fraction * 0.03,
+        );
+        const snowLeft = radial(
+          root,
+          angle - 0.17,
+          reach * 0.7,
+          -drop * 0.46 + 0.025,
+        );
+        const snowRight = radial(
+          root,
+          angle + 0.17,
+          reach * 0.7,
+          -drop * 0.46 + 0.025,
+        );
+        const snowTip = radial(root, angle, reach * 0.84, -drop * 0.73 + 0.025);
+        const frost = snow[(i + level) % snow.length];
+        addFace(snowRoot, snowLeft, snowTip, frost);
+        addFace(snowRoot, snowTip, snowRight, frost);
       }
     }
   }
-  const cliffs = new THREE.BufferGeometry();
-  cliffs.setAttribute(
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
     "position",
-    new THREE.Float32BufferAttribute(vertices, 3),
+    new THREE.Float32BufferAttribute(positions, 3),
   );
-  cliffs.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  cliffs.computeVertexNormals();
-  const cliffMesh = new THREE.Mesh(
-    cliffs,
-    material(0xffffff, {
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(
+    geometry,
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
       vertexColors: true,
+      side: THREE.DoubleSide,
       flatShading: true,
-      roughness: 0.98,
-      side: THREE.DoubleSide,
+      roughness: 0.96,
     }),
   );
-  cliffMesh.castShadow = true;
-  cliffMesh.receiveShadow = true;
-  parent.add(cliffMesh);
-
-  for (const band of [1, 2, 3, 4, 5]) {
-    const points = [];
-    for (let i = 0; i < count; i += 1) {
-      const point = ringAt(levels[band], i);
-      point.y += 0.012;
-      points.push(point);
-    }
-    ringLine(
-      parent,
-      points,
-      band % 2 ? 0x14272e : 0x8fa2a0,
-      band % 2 ? 0.44 : 0.28,
-    );
-  }
-
-  const snowVertices = [];
-  const snowColors = [];
-  const center = new THREE.Vector3(0, 0.505, 0);
-  for (let i = 0; i < count; i += 1) {
-    const a = ringAt(levels[levels.length - 1], i);
-    const b = ringAt(levels[levels.length - 1], (i + 1) % count);
-    const tint = new THREE.Color(i % 3 === 0 ? 0xeaf2e8 : 0xdceae1);
-    for (const p of [center, a, b]) {
-      snowVertices.push(p.x, p.y, p.z);
-      snowColors.push(tint.r, tint.g, tint.b);
-    }
-  }
-  const snow = new THREE.BufferGeometry();
-  snow.setAttribute(
-    "position",
-    new THREE.Float32BufferAttribute(snowVertices, 3),
-  );
-  snow.setAttribute("color", new THREE.Float32BufferAttribute(snowColors, 3));
-  snow.computeVertexNormals();
-  const snowMesh = new THREE.Mesh(
-    snow,
-    material(0xffffff, {
-      vertexColors: true,
-      roughness: 0.93,
-      side: THREE.DoubleSide,
-    }),
-  );
-  snowMesh.receiveShadow = true;
-  snowMesh.castShadow = true;
-  parent.add(snowMesh);
-
-  const flecks = [
-    [-2.5, 4.6, 1.45, 0.36],
-    [6.55, -2.9, 1.2, 0.32],
-    [-6.8, -3.6, 0.9, 0.35],
-    [4.7, 4.2, 0.9, 0.28],
-    [-0.4, -4.4, 0.92, 0.21],
-    [7.4, 1.6, 0.65, 0.27],
-  ];
-  const snowDrift = material(0xf3f6ed, { roughness: 0.97 });
-  for (const [x, z, sx, sz] of flecks) {
-    const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8), snowDrift);
-    mound.scale.set(sx, 0.13, sz);
-    mound.position.set(x, 0.51, z);
-    mound.receiveShadow = true;
-    parent.add(mound);
-  }
-
-  const floes = [
-    [-11.3, -3.8, 0.66],
-    [-10.8, 3.7, 0.85],
-    [-8.5, 6.0, 0.55],
-    [-4.1, 7.6, 0.9],
-    [-0.5, 8.1, 0.68],
-    [4.2, 7.0, 0.74],
-    [9.3, 5.1, 0.98],
-    [11.7, 2.3, 0.52],
-    [11.5, -2.5, 0.82],
-    [8.5, -5.6, 0.55],
-    [4.8, -7.1, 0.74],
-    [-0.5, -8.4, 0.85],
-    [-5.0, -7.0, 0.55],
-    [-8.6, -5.3, 0.74],
-    [12.5, -0.1, 0.42],
-  ];
-  floes.forEach(([x, z, radius], i) =>
-    addIceFloe(parent, x, z, radius, 100 + i * 17),
-  );
-}
-
-function makePine(parent, x, z, scale = 1) {
-  const group = new THREE.Group();
-  group.position.set(x, GROUND_Y, z);
-  group.scale.setScalar(scale);
-  parent.add(group);
-  const bark = material(0x425556, { roughness: 1 });
-  const needle = material(0x386563, { roughness: 1 });
-  const deepNeedle = material(0x2c5759, { roughness: 1 });
-  const snow = material(0xdcece4, { roughness: 1 });
-  cylinder(group, 0.065, 0.085, 0.43, [0, 0.26, 0], bark, 7);
-  for (const [y, radius, height, tone] of [
-    [0.55, 0.49, 0.74, deepNeedle],
-    [0.88, 0.4, 0.7, needle],
-    [1.2, 0.31, 0.64, deepNeedle],
-  ]) {
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(radius, height, 7),
-      tone,
-    );
-    cone.position.y = y;
-    cone.castShadow = true;
-    group.add(cone);
-    const cap = new THREE.Mesh(
-      new THREE.ConeGeometry(radius * 0.58, height * 0.29, 7),
-      snow,
-    );
-    cap.position.y = y + height * 0.38;
-    cap.castShadow = true;
-    group.add(cap);
-  }
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  group.add(mesh);
   return group;
 }
 
@@ -1153,13 +1027,14 @@ export function createScene(
 
   const pineLocations = [
     [-7.85, 0.52, 0.86],
-    [-6.85, -4.35, 0.73],
-    [-4.5, -4.8, 0.96],
+    [-7.25, 1.37, 0.46],
+    [-5.8, -3.5, 0.73],
+    [-4.35, -4.4, 0.96],
     [2.65, -4.71, 0.82],
     [7.38, 0.32, 0.87],
-    [4.13, 4.76, 0.71],
+    [3.95, 4.15, 0.71],
     [-1.54, 4.72, 0.76],
-    [-5.2, 4.38, 0.82],
+    [-4.9, 3.95, 0.82],
     [-7.28, 2.12, 0.68],
   ];
   pineLocations.forEach(([x, z, scale]) => makePine(world, x, z, scale));
@@ -1203,9 +1078,11 @@ export function createScene(
   let gaitTime = 0;
   let reportedError = false;
 
+  let previousWidthFit;
   function resize() {
     if (disposed) return;
     const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
     const width = Math.max(
       1,
       Math.round(rect.width || canvas.clientWidth || 850),
@@ -1217,6 +1094,18 @@ export function createScene(
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
+    const widthFit = Math.max(1, 1.65 / camera.aspect);
+    if (
+      previousWidthFit &&
+      view !== "follow" &&
+      widthFit !== previousWidthFit
+    ) {
+      camera.position
+        .sub(controls.target)
+        .multiplyScalar(widthFit / previousWidthFit)
+        .add(controls.target);
+    }
+    previousWidthFit = widthFit;
     camera.updateProjectionMatrix();
   }
   const observer =
@@ -1351,11 +1240,16 @@ export function createScene(
       if (next === "top") {
         camera.up.set(0, 0, -1);
         controls.target.set(0, 0, 0);
-        camera.position.set(0, 27, 0.01);
+        camera.position.set(0, Math.max(27, 39 / camera.aspect), 0.01);
       } else {
         camera.up.set(0, 1, 0);
         controls.target.copy(INITIAL_TARGET);
-        camera.position.copy(INITIAL_CAMERA);
+        const fit = 1.09 * Math.max(1, 1.65 / camera.aspect);
+        camera.position
+          .copy(INITIAL_CAMERA)
+          .sub(INITIAL_TARGET)
+          .multiplyScalar(fit)
+          .add(INITIAL_TARGET);
       }
       camera.lookAt(controls.target);
       controls.update();
@@ -1544,6 +1438,7 @@ export function createScene(
           : [object.material]) {
           materials.add(mat);
           if (mat.map) textures.add(mat.map);
+          if (mat.normalMap) textures.add(mat.normalMap);
         }
       }
     });
