@@ -1,6 +1,6 @@
 # Research5 collaboration guidance
 
-Read [the Study 05 plan](PLAN.md) before changing this checkout. This independent branch is not intended to merge into `main`. It currently contains a plan, not a running R5 system. Keep claims about runs, deployment, hardware, or improvement tied to recorded evidence.
+Read [the Study 05 plan](PLAN.md) before changing this checkout. This independent branch is not intended to merge into `main`. The branch includes the research plan and the local spectator under `web/`. Keep claims about runs, deployment, hardware, or improvement tied to recorded evidence.
 
 ## Research and compute
 

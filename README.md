@@ -2,7 +2,15 @@
 
 Study 05 is the independent SP-Lense research branch `05-online-rl-game`. Its [plan](PLAN.md) covers daily grouped Game rollouts, nightly group-relative reinforcement learning on one shared Qwen3.8-27B adapter across all 64 text decoder blocks, and a public Azure-hosted Game UI deployed with Terraform. This branch is not intended to merge into `main`.
 
-**Current status:** planning only. No R5 rollout scheduler, trainer, simulator changes, Azure infrastructure, or public service has been implemented or deployed.
+## Watch the game
+
+The R5 spectator presents the twelve sites of R4’s company world as a coastal station. Each model has a field robot with its own shape. The viewer draws its roads and animates travel from the same network. Orbit, map, follow and the site directory control the camera. Selecting a site in the directory moves the camera independently of the rover.
+
+From the checkout root, run `python -m http.server 8515 --bind 127.0.0.1 --directory web`, then open [the spectator](http://127.0.0.1:8515/). The browser loads its graphics library and fonts locally. Choose **Change feed** for an illustrative tour, a recorded Terra session, an imported replay, or a same-origin event stream. Each model action gets 4.8 seconds at normal speed. The pause, step and speed controls operate on the display queue.
+
+[Watch the recorded Terra resource tour (MP4)](media/terra-resource-tour.mp4) or [open its interactive replay](http://127.0.0.1:8515/?feed=terra). Terra made six decisions in a new resource demo with the unchanged simulator. The film shows Terra's public retrospective explanations above the rover and measured balances below the scene. The [demo receipts](web/assets/terra-replay.json) also preserve its public intentions from before each action and the outcome of each request.
+
+An imported JSON replay uses schema `research5.spectator.v1` with a single agent’s `events` in contiguous order starting at sequence 1. A live SSE producer sends one public receipt per `message`, followed by a named `complete` event. For reconnection, the producer can use sequence numbers as SSE IDs and resend events after the last ID. The viewer accepts the fields and action names in [web/feed.js](web/feed.js). [web/world.js](web/world.js) lists site IDs, resource keys and units. A producer can include a short audience-facing explanation in the optional `publicRationale` field (up to 220 characters). The viewer anchors it to the character as it moves. Missing measurements appear as a dash. The [archived Terra episode](web/assets/terra-archive.json) includes source provenance. Core checks run with `node --test web/*.test.mjs` on a recent Node.js installation.
 
 ## Planned boundaries
 
