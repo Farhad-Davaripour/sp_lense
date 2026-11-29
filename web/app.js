@@ -273,11 +273,13 @@ function startReplay(events, kind, label, captions = null) {
   pb.ingest(replay, { sourceComplete: true });
 }
 async function recordedTerra() {
+  const sessionAtRequest = feedSession;
   const res = await fetch("assets/terra-replay.json");
   if (!res.ok) throw Error("The recorded Terra session is unavailable.");
   const raw = await res.json(),
     events = parseReplay(raw);
   // Terra's published explanation and the observed outcome are bound to the same decision.
+  if (sessionAtRequest !== feedSession) return;
   const captions = new Map(
     raw.events.map((e) => [
       e.sequence,
