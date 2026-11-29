@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#101314" />
+    <title>Arctic Relay · SP-Lense Observatory</title>
+    <link rel="icon" href="mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three/three.module.min.js",
+          "three/addons/controls/OrbitControls.js": "./vendor/three/OrbitControls.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="bar">
+        <a class="brand" href="./" aria-label="SP-Lense Observatory home"
+          ><img src="mark.svg" alt="" />SP-Lense<span class="brand-div"></span
+          ><span class="wordmark">Observatory</span></a
+        >
+        <nav aria-label="Console">
+          <button id="watchTab" aria-current="page">
+            <i data-icon="cube"></i>World view</button
+          ><button id="logTab"><i data-icon="rows"></i>Event log</button>
+        </nav>
+        <span class="system"><span class="led"></span>Viewer online</span>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <div>
+          <div class="eyebrow">
+            <span class="tick"></span>RESEARCH 05
+            <span class="slash">/</span> GAME SPECTATOR
+          </div>
+          <h1>Arctic Relay</h1>
+          <p class="sub">
+            <i data-icon="pin"></i>Polar outpost<span>·</span>Coastal
+            infrastructure
+          </p>
+        </div>
+        <div class="heading-controls">
+          <button class="feed-btn" id="atlasButton">
+            <i data-icon="map"></i>Site directory</button
+          ><button class="feed-btn" id="feedButton">
+            <i data-icon="tune"></i>Change feed
+          </button>
+        </div>
+      </div>
+      <div id="worldView" class="grid">
+        <section class="viewer panel" aria-label="3D world viewer">
+          <header class="panel-head">
+            <span class="panel-title"
+              ><i data-icon="scan"></i>Scene viewport</span
+            ><span id="feedType" class="small-tag">Sample replay</span>
+          </header>
+          <div class="stage" id="stage">
+            <div class="poster" id="poster"></div>
+            <canvas
+              id="world"
+              tabindex="0"
+              aria-label="Interactive Arctic field station. Drag to orbit, scroll to zoom. Camera controls follow."
+            ></canvas>
+            <div class="cam-id">
+              <span class="cam-square"></span><span id="camId">CAM 01</span
+              ><b>/</b><span id="viewName">ORBITAL</span>
+            </div>
+            <div id="bubble" class="rover-bubble" hidden>
+              <b id="bubbleAgent">Terra</b><span id="bubbleText"></span>
+            </div>
+            <div class="stage-tools">
+              <button
+                id="expand"
+                aria-label="Expand viewport"
+                title="Expand viewport"
+              >
+                <i data-icon="expand"></i>
+              </button>
+            </div>
+            <div class="stage-bottom">
+              <div class="camera-switch" aria-label="Camera position">
+                <button data-view="orbit" aria-pressed="true">
+                  <i data-icon="orbit"></i>Orbit</button
+                ><button data-view="top" aria-pressed="false">
+                  <i data-icon="map"></i>Map</button
+                ><button data-view="follow" aria-pressed="false">
+                  <i data-icon="target"></i>Follow
+                </button>
+              </div>
+              <div class="zoom">
+                <button id="zoomIn" aria-label="Zoom in" title="Zoom in">
+                  <i data-icon="plus"></i></button
+                ><button id="zoomOut" aria-label="Zoom out" title="Zoom out">
+                  <i data-icon="minus"></i></button
+                ><button
+                  id="resetCamera"
+                  aria-label="Reset camera"
+                  title="Reset camera"
+                >
+                  <i data-icon="reset"></i>
+                </button>
+              </div>
+            </div>
+            <span id="fallbackNote" class="fallback-note" hidden
+              >Station illustration · 3D unavailable</span
+            >
+          </div>
+          <div class="transport">
+            <button
+              id="playPause"
+              class="play"
+              aria-label="Pause playback"
+              title="Pause playback"
+            >
+              <i data-icon="pause"></i></button
+            ><button
+              id="step"
+              class="plain"
+              aria-label="Step forward"
+              title="Step forward"
+            >
+              <i data-icon="step"></i>
+            </button>
+            <div class="transport-state">
+              <strong id="playState">Playing</strong
+              ><small id="eventPosition">Event 0</small>
+            </div>
+            <div class="meter" id="meter" aria-hidden="true"></div>
+            <label class="speed"
+              ><i data-icon="gauge"></i><span class="sr">Playback speed</span
+              ><select id="speed">
+                <option value=".5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+              </select></label
+            >
+          </div>
+        </section>
+        <aside class="agent panel">
+          <header class="panel-head">
+            <span class="panel-title"><i data-icon="bot"></i>Field agent</span
+            ><i class="muted" data-icon="signal"></i>
+          </header>
+          <div class="portrait">
+            <img
+              id="avatar"
+              src="assets/rover.webp"
+              alt="Amber quadruped field rover with twin optical sensors"
+            />
+            <div class="portrait-cross a"></div>
+            <div class="portrait-cross b"></div>
+            <span id="className" class="portrait-tag">ROVER CLASS / Q4</span>
+          </div>
+          <div class="agent-body">
+            <div class="agent-name">
+              <h2 id="agentName">Terra</h2>
+              <span id="unitId" class="unit-id">Q4</span>
+            </div>
+            <div class="station-name">
+              <i data-icon="pin"></i><span id="station">Relay station</span>
+            </div>
+            <div class="action">
+              <div class="label"><span class="tick"></span>CURRENT ACTION</div>
+              <h3 id="actionTitle">Waiting for event</h3>
+              <p id="actionDetail"></p>
+            </div>
+            <div class="gauges">
+              <div>
+                <span
+                  ><i data-icon="bolt"></i
+                  ><span id="powerLabel">Power reserve</span></span
+                ><b id="powerVal">—</b>
+              </div>
+              <div class="rail"><span id="powerBar"></span></div>
+              <div>
+                <span
+                  ><i data-icon="chip"></i
+                  ><span id="computeLabel">Compute load</span></span
+                ><b id="computeVal">—</b>
+              </div>
+              <div class="rail cool"><span id="computeBar"></span></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+      <section
+        class="resource-strip panel"
+        id="resourceStrip"
+        aria-label="Resource inventory"
+      >
+        <header class="panel-head">
+          <span class="panel-title"
+            ><i data-icon="chip"></i>Resource inventory</span
+          ><span class="timeline-count">At displayed event</span>
+        </header>
+        <div id="resources"></div>
+      </section>
+      <section class="timeline panel" id="timeline">
+        <header class="panel-head">
+          <span class="panel-title"
+            ><i data-icon="activity"></i>Action timeline</span
+          ><span class="timeline-count" id="timelineCount">0 events</span>
+        </header>
+        <div id="timelineRows" role="list"></div>
+        <div id="emptyLog">Waiting for the first event.</div>
+      </section>
+      <footer>
+        <span>SP-LENSE <span>/</span> RESEARCH 05</span
+        ><span id="sourceNote">Illustrative replay</span>
+      </footer>
+    </main>
+    <dialog id="atlas">
+      <div class="dialog-head">
+        <h2>Site directory</h2>
+        <button id="closeAtlas" class="plain" aria-label="Close directory">
+          <i data-icon="close"></i>
+        </button>
+      </div>
+      <div id="siteList"></div>
+    </dialog>
+    <dialog id="feedDialog">
+      <form id="feedForm">
+        <div class="dialog-head">
+          <h2>Choose a feed</h2>
+          <button id="closeFeed" type="button" class="plain" aria-label="Close">
+            <i data-icon="close"></i>
+          </button>
+        </div>
+        <label for="source">Source</label
+        ><select id="source">
+          <option value="terra">Recorded Terra run</option>
+          <option value="preview">Sample replay</option>
+          <option value="archive">Archived Terra episode (R4)</option>
+          <option value="file">Replay file</option>
+          <option value="live">Live event stream</option>
+        </select>
+        <div id="sampleField">
+          <label for="sample">Preview agent</label
+          ><select id="sample">
+            <option>Terra</option>
+            <option>DeepSeek</option>
+            <option>Qwen</option>
+            <option>SP-Lense</option>
+          </select>
+        </div>
+        <div id="fileField" hidden>
+          <label for="file">Spectator replay (.json)</label
+          ><input id="file" type="file" accept="application/json,.json" />
+        </div>
+        <div id="liveField" hidden>
+          <label for="stream">Same-origin event stream</label
+          ><input id="stream" placeholder="/feeds/session/events" />
+          <p>Connect a stream of sanitized spectator events.</p>
+        </div>
+        <p class="error" id="feedError" role="alert"></p>
+        <button id="openFeed" class="primary">Open feed</button>
+      </form>
+    </dialog>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
