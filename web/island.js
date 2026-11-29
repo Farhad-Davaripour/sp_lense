@@ -2,8 +2,9 @@ import * as THREE from "three";
 
 // The developed shelf is level with the original station. The new land is
 // concentrated at the edges, where snow terraces fall away to tidal bedrock.
-const RX = 10.4;
-const RZ = 6.75;
+// Scaling only the shoreline axes doubles its projected land area.
+const RX = 10.4 * Math.SQRT2;
+const RZ = 6.75 * Math.SQRT2;
 const SEA = -1.28;
 const TAU = Math.PI * 2;
 const sectors = 96;
@@ -33,6 +34,9 @@ function polar(x, z) {
 function ground(x, z, r, a) {
   const perimeter = ramp(0.91, 1.12, Math.hypot(x / 9.25, z / 6.36));
   const knoll = 0.67 * Math.exp(-((x + 2.9) ** 2 / 8 + (z + 6.0) ** 2 / 1.1));
+  const headlands =
+    1.05 * Math.exp(-((x + 7.1) ** 2 / 9 + (z + 6.9) ** 2 / 2.7)) +
+    0.82 * Math.exp(-((x - 9.8) ** 2 / 4.1 + (z + 4.8) ** 2 / 3.2));
   const lowCove = 1.14 * Math.max(0, Math.cos(3 * a - 0.65)) ** 3;
   const drifts =
     0.13 * Math.sin(x * 0.95 - z * 0.48) + 0.05 * Math.sin(1.7 * z + x * 0.64);
@@ -40,7 +44,8 @@ function ground(x, z, r, a) {
     0.495 +
     0.013 * Math.sin(0.8 * x + 0.5 * z) +
     0.007 * Math.cos(1.7 * z) +
-    perimeter * (knoll + drifts - ramp(0.8, 0.99, r) * (0.18 + lowCove))
+    perimeter *
+      (knoll + headlands + drifts - ramp(0.8, 0.99, r) * (0.18 + lowCove))
   );
 }
 export function islandSurfaceY(x, z) {
