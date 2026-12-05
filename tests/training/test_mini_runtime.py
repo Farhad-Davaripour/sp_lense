@@ -232,6 +232,43 @@ class EndpointContractTests(unittest.TestCase):
             self.assertFalse(receipt["owned_cleanup_confirmed"])
             self.assertFalse(receipt["lease_released"])
 
+    def test_owner_stop_waits_for_worker_exit_before_owned_cleanup(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            state = root / "state"
+            lease = root / "shared/inference.lock"
+            lease.parent.mkdir()
+            spec = {
+                "run_id": "case-one-01", "worker_deadline_seconds": 60,
+                "source_sha256": "a" * 64, "plan_sha256": "b" * 64,
+            }
+
+            def launch(slot, command, **kwargs):
+                slot.process = SimpleNamespace(pid=123)
+                (state / "serving/runs/case-one-01/STOP").touch()
+                return []
+
+            with patch.object(endpoint, "ROOT", root), patch.object(endpoint, "STATE", state), patch.object(
+                    endpoint, "_preflight"), patch.object(mini, "LEASE", lease), patch.object(
+                    mini, "LEGACY_LEASE", root / "legacy.lock"), patch.object(
+                    endpoint.owned, "defer_termination_signals",
+                    side_effect=lambda: nullcontext([])), patch.object(
+                    endpoint.owned, "launch", side_effect=launch), patch.object(
+                    endpoint.owned, "peek_exited",
+                    side_effect=[False, False, True, True]), patch.object(
+                    endpoint.owned, "cleanup", return_value=(0, [], [])) as cleanup, patch.object(
+                    endpoint.time, "sleep"):
+                result = endpoint._supervise(spec, {}, root / "spec.json", "c" * 64, "token")
+            cleanup.assert_called_once()
+            self.assertEqual((result["reason"], result["worker_exit_code"]),
+                             ("owner_stop", 0))
+            self.assertFalse(lease.exists())
+            release = json.loads((state / "serving/runs/case-one-01/RELEASE.json").read_text())
+            self.assertEqual((release["reason"], release["worker_exit_code"]),
+                             ("owner_stop", 0))
+            self.assertTrue(release["owned_cleanup_confirmed"])
+            self.assertTrue(release["lease_released"])
+
 
 if __name__ == "__main__":
     unittest.main()

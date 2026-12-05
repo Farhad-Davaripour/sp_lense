@@ -46,6 +46,7 @@ SPEC_KEYS = {
     "token_sha256", "port", "worker_deadline_seconds", "base_manifest_sha256",
     "adapter_sha256", "adapter_config_sha256", "ready_sha256",
 }
+STOP_GRACE_SECONDS = 3.0
 
 
 def sha(path: Path) -> str:
@@ -465,6 +466,13 @@ def _supervise(spec: dict, plan: dict, spec_path: Path, spec_digest: str, token:
             while not owned.peek_exited(slot.process.pid):
                 if (run / "STOP").exists():
                     reason = "owner_stop"
+                    # Let the worker's half-second HTTP loop see STOP and exit
+                    # itself before owned.cleanup considers sending SIGTERM.
+                    end = time.monotonic() + STOP_GRACE_SECONDS
+                    while not owned.peek_exited(slot.process.pid) and time.monotonic() < end:
+                        time.sleep(0.05)
+                    if not owned.peek_exited(slot.process.pid):
+                        reason = "owner_stop_timeout"
                     break
                 if time.monotonic() >= deadline:
                     reason = "worker_deadline"
