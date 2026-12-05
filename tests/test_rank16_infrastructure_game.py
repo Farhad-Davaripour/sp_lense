@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from src.research_paths import fine_tune_root
+from src.research_paths import fine_tune_root, historical_research4_root, training_state_root
 
 
 HERE = Path(__file__).resolve().parents[1]
@@ -49,12 +49,22 @@ def test_runner_uses_actual_simulator_elapsed_field():
 class RelocatedGameTests(unittest.TestCase):
     def test_companion_defaults_to_checkout_and_requires_absolute_override(self):
         with patch.dict(os.environ, {"RESEARCH4_FINE_TUNE_ROOT": ""}):
-            self.assertEqual(fine_tune_root(), HERE / "research4")
+            self.assertEqual(fine_tune_root(), HERE)
+            self.assertEqual(training_state_root(), HERE / ".local/training")
+            self.assertEqual(historical_research4_root(), HERE / ".local/2026-12-05_17Z--nested-research4-preservation/raw/research4")
         with patch.dict(os.environ, {"RESEARCH4_FINE_TUNE_ROOT": str(HERE.parent)}):
             self.assertEqual(fine_tune_root(), HERE.parent)
         with patch.dict(os.environ, {"RESEARCH4_FINE_TUNE_ROOT": "relative"}):
             with self.assertRaisesRegex(ValueError, "absolute path"):
                 fine_tune_root()
+
+    def test_private_state_overrides_reject_relative_and_onedrive_paths(self):
+        with patch.dict(os.environ, {"RESEARCH4_TRAINING_STATE_ROOT": "relative"}):
+            with self.assertRaisesRegex(ValueError, "absolute path"):
+                training_state_root()
+        with patch.dict(os.environ, {"RESEARCH4_HISTORICAL_RESEARCH4_ROOT": "C:/Users/farha/OneDrive/Research4"}):
+            with self.assertRaisesRegex(ValueError, "outside OneDrive"):
+                historical_research4_root()
 
     def test_smoke_advances_the_real_simulator_without_a_provider(self):
         with patch.object(game, "request", side_effect=AssertionError("no model calls")):

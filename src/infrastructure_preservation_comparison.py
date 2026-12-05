@@ -31,11 +31,11 @@ from .independent_state_game import (INDEPENDENT_STATE_IDS, INDEPENDENT_STATE_CO
 from .company_preservation_comparison import case_metrics, sha, summarize, validate_batch_manifest, write_json
 from .company_world_evaluation import OUTER_SECONDS, REPOSITORY, prospective_plan, replay_all, source_matches
 from .company_world_preview import stop_owned_worker
-from .research_paths import fine_tune_root
+from .research_paths import fine_tune_root, historical_research4_root
 
 
 CONFIG_PATH = REPOSITORY / "config/infrastructure_preservation_comparison_v1.yaml"
-CANONICAL = fine_tune_root()
+CANONICAL = historical_research4_root()
 WINDOW = CANONICAL / ".local/monitor/MODEL_REQUEST_WINDOW.json"
 LOCK = WINDOW.with_name("MODEL_REQUEST_WINDOW.game.lock")
 OWNER = "01a17889-f4ee-73a0-813a-5cb7add711d4"
@@ -950,7 +950,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--credentials", type=Path, default=CANONICAL / ".env")
+    parser.add_argument("--credentials", type=Path, default=fine_tune_root() / ".env")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     parser.add_argument("--phase", choices=("all", "hosted", "local"), default="all")
     parser.add_argument("--qualified-core-path", help="Independent Root planning-only core path, relative to Root's repository")

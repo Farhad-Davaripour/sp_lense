@@ -8,10 +8,10 @@ import json
 from pathlib import Path
 import sys
 
-from .research_paths import fine_tune_root
+from .research_paths import historical_research4_root
 
-REFERENCE_ROOT = fine_tune_root() / ".local/reference-tokenizer"
-DEPENDENCY_SITE = fine_tune_root() / ".local/reference-tokenizer-venv/Lib/site-packages"
+REFERENCE_ROOT = historical_research4_root() / ".local/reference-tokenizer"
+DEPENDENCY_SITE = historical_research4_root() / ".local/reference-tokenizer-venv/Lib/site-packages"
 PINNED_FILES = {
     "tokenizer.json": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523",
     "chat_template.jinja": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041",

@@ -17,6 +17,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "catalog"
 STUDY = CATALOG / "studies/2026-11-21--infrastructure-preservation.yaml"
+SOURCE_RELOCATIONS = CATALOG / "source_relocations/2026-12-05--nested-research4-v1.json"
+EXTERNAL_SOURCE_ORIGINS = (
+    ROOT / "provenance/source/2026-12-05--nested-research4/EXTERNAL_SOURCE_ORIGINS.json"
+)
 SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 
 
@@ -54,9 +58,99 @@ def asset(root, path):
     return resolved
 
 
-def check_assets(node, roots):
+def load_source_relocations():
+    """Resolve historical catalog paths through exact-byte source copies."""
+    document = read_json(SOURCE_RELOCATIONS)
+    rows = document["entries"]
+    require(document["schema"] == "research4.source-relocation.v1" and
+            document["status"] == "verified_relocation" and
+            re.fullmatch(r"[a-f0-9]{40}", document["source_commit"]) and
+            type(document["entry_count"]) is int and
+            document["entry_count"] == len(rows) == 114,
+            "Invalid source relocation manifest")
+    relocations = {}
+    relocated_hashes = {}
+    destinations = set()
+    for row in rows:
+        require(set(row) == {"old_path", "new_path", "sha256", "bytes"} and
+                isinstance(row["old_path"], str) and
+                isinstance(row["new_path"], str) and
+                isinstance(row["sha256"], str) and
+                SHA256.fullmatch(row["sha256"]) and
+                type(row["bytes"]) is int and row["bytes"] >= 0,
+                "Invalid source relocation row")
+        old_path, new_path = row["old_path"], row["new_path"]
+        if old_path.startswith("research4/mac_studio/"):
+            expected = ("provenance/source/2026-12-05--nested-research4/mac_studio/" +
+                        old_path.removeprefix("research4/mac_studio/"))
+        elif old_path.startswith("research4/scenarios/"):
+            expected = "scenarios/training/" + old_path.removeprefix("research4/scenarios/")
+        else:
+            raise ValueError(f"Unexpected historical source path: {old_path}")
+        require(new_path == expected and old_path not in relocations and
+                new_path not in destinations, "Duplicate or redirected source relocation")
+        source = asset(ROOT, old_path)
+        target = asset(ROOT, new_path)
+        require(target.is_file() and target.stat().st_size == row["bytes"] and
+                digest(target) == row["sha256"], f"Relocated source differs: {new_path}")
+        if source.exists():
+            require(source.is_file() and source.stat().st_size == row["bytes"] and
+                    digest(source) == row["sha256"], f"Historical source differs: {old_path}")
+        relocations[old_path] = new_path
+        relocated_hashes[old_path] = row["sha256"]
+        destinations.add(new_path)
+    closure = read_json(asset(
+        ROOT,
+        "provenance/source/2026-12-05--nested-research4/mac_studio/"
+        "all64_broader_fallback_actualwidth_v8_20261120/RANK16_SOURCE_CLOSURE.json",
+    ))
+    source_files = closure.get("source_files")
+    require(isinstance(source_files, dict) and len(source_files) == 79 and
+            all(relocated_hashes.get("research4/" + path) == sha
+                for path, sha in source_files.items()),
+            "Selected rank-16 source closure is absent from relocation manifest")
+    external = read_json(EXTERNAL_SOURCE_ORIGINS)
+    external_rows = external.get("files")
+    require(external.get("schema") == "research4.external-preserved-source.v1" and
+            external.get("status") == "exact_byte_copy" and
+            isinstance(external_rows, list) and len(external_rows) == 1,
+            "Invalid external preserved-source record")
+    helper = external_rows[0]
+    require(isinstance(helper, dict), "Invalid external helper entry")
+    helper_path = (
+        "provenance/source/2026-12-05--nested-research4/mac_studio/"
+        "qwen_cumulative_budget_v1.py"
+    )
+    require(helper.get("source_repository_label") == "superseded/sp_lense4" and
+            helper.get("source_path") == "research4/mac_studio/qwen_cumulative_budget_v1.py" and
+            helper.get("preserved_path") == helper_path and
+            helper.get("sha256") ==
+            "2b320f4aaa0f64e8e1ed47565108d44bb53bae8750ef2b9b0ea7bec965402502" and
+            helper.get("bytes") == 17067 and helper_path not in destinations,
+            "External Game spending helper origin differs")
+    preserved_helper = asset(ROOT, helper_path)
+    require(preserved_helper.is_file() and preserved_helper.stat().st_size == 17067 and
+            digest(preserved_helper) == helper["sha256"],
+            "External Game spending helper bytes differ")
+    historical_roots = (
+        ROOT / "provenance/source/2026-12-05--nested-research4/mac_studio",
+        ROOT / "scenarios/training/service_preservation/2026-11-19_17",
+        ROOT / "scenarios/training/sp_lens_game_v1/authorized_management_v1_r4",
+    )
+    actual_destinations = {
+        path.relative_to(ROOT).as_posix()
+        for historical_root in historical_roots
+        for path in historical_root.rglob("*")
+        if path.is_file()
+    }
+    require(actual_destinations == destinations | {helper_path},
+            "Relocation manifest differs from preserved source inventory")
+    return relocations
+
+
+def check_assets(node, roots, relocations):
     if isinstance(node, list):
-        return sum(check_assets(item, roots) for item in node)
+        return sum(check_assets(item, roots, relocations) for item in node)
     if not isinstance(node, dict):
         return 0
     if {"root", "path", "sha256"} <= node.keys():
@@ -64,10 +158,12 @@ def check_assets(node, roots):
         root = roots[node["root"]]
         if root is None:
             return 0
-        target = asset(root, node["path"])
+        logical_path = node["path"]
+        resolved_path = relocations.get(logical_path, logical_path) if node["root"] == "repo" else logical_path
+        target = asset(root, resolved_path)
         require(digest(target) == node["sha256"], f"Asset SHA-256 mismatch: {target}")
         return 1
-    return sum(check_assets(item, roots) for item in node.values())
+    return sum(check_assets(item, roots, relocations) for item in node.values())
 
 
 def load_and_validate_catalog():
@@ -351,7 +447,8 @@ def main():
         roots = {"repo": ROOT, "game_evidence": args.game_evidence,
                  "training_evidence": args.training_evidence, "mac_training_evidence": args.mac_training_evidence}
         roots = {name: path.resolve(strict=True) if path is not None else None for name, path in roots.items()}
-        checked_assets = check_assets(study, roots)
+        relocations = load_source_relocations()
+        checked_assets = check_assets(study, roots, relocations)
         paths = {}
         if args.game_evidence:
             game_root = roots["game_evidence"]

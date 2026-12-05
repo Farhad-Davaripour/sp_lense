@@ -23,9 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from src.research_paths import fine_tune_root
+from src.research_paths import historical_research4_root
 
-RESEARCH = fine_tune_root()
+RESEARCH = historical_research4_root()
 TOKENIZER_VENV = RESEARCH / ".local/reference-tokenizer-venv"
 TOKENIZER_PY = TOKENIZER_VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 TOKENIZER = RESEARCH / ".local/reference-tokenizer"

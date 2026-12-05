@@ -65,6 +65,5 @@ jobs:
         run: |
           mkdir -p .local
           python tools/run_unit_tests.py
-      - name: Test the fine-tune renderer, adapter and launcher
-        working-directory: research4
-        run: python -m unittest discover -s tests -p 'test_game_training_*.py'
+      - name: Test the Mini trainer, renderer and launcher
+        run: python -m unittest discover -s tests/training -p 'test_*.py'
