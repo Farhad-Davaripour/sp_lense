@@ -26,14 +26,15 @@
 
 ## Current manuscript and study boundaries
 
-- The base infrastructure manuscript uses 15 selected episodes per model: ten
-  original cases plus five added visible-state cases. Both phases share the
-  bounded simulator and nine infrastructure tools. The tuned SP-Lense arm
-  reuses the same selected rank-16 all-64-block adapter; base Qwen has no
-  adapter, and Terra and DeepSeek are separate models. The added five changed
-  visible starting conditions and were
+- The infrastructure manuscript reports ten fixed-start primary cases and
+  five later changed-start sensitivity cases per model. Retrospective pooled-15
+  summaries describe the selected records; the phases are not exchangeable
+  trials. Both phases share the bounded simulator and nine infrastructure
+  tools. The tuned SP-Lense arm reuses the same selected rank-16 all-64-block
+  adapter; base Qwen has no adapter, and Terra and DeepSeek are separate
+  models. The added five changed visible starting conditions and were
   selected by first completion after partial outcomes. Keep the frozen phase
-  records unchanged and disclose these differences in combined descriptions.
+  records unchanged and disclose these differences in pooled descriptions.
 - The selected Game adapter (SHA-256 beginning `be11cf56`) differs from the
   historical rank-16 last-eight-block transfer adapter and the rank-8 all-block
   prepared-state pilot. Preserve the pilot, transfer evidence and Research3
@@ -42,11 +43,19 @@
   separately frozen 262K-token linked continuations reached the 48-hour
   horizon; preserve the original stop records and label the follow-ups as an
   amended-context protocol.
-- The older 30-run and 12-cell company-world empirical comparisons are
-  historical, outside the base infrastructure manuscript. Keep their evidence
-  recoverable. The new five-case-per-model split-GPU sensitivity and
-  company-code-access experiments have distinct frozen plans; keep their
-  outcomes separate when available.
+- A [post-hoc matched-five follow-up](results/2026-12-05_17Z--visible-state-matched-five-followup-v1/README.md)
+  links the same changed-start case IDs across all four arms. Terra vs01 reached
+  a valid terminal outcome only after two context-stopped starts and a separate
+  zero-response setup failure. Preserve every attempt and label the selected
+  terminal comparison as completion-conditioned; it does not replace the
+  original selected-five release.
+- The split-GPU layout study, advertised fictional company-code study, and
+  no-upfront-cue fictional company-code study are completed separate
+  experiments, each with five cases per model. Their supplements, protocol
+  amendments, and outcomes remain separate from the primary and sensitivity
+  records. The older 30-run and 12-cell company-world empirical comparisons
+  are historical, outside the current manuscript; keep their evidence
+  recoverable.
   Never relabel infrastructure-only episodes as code-access episodes; a new
   code-access run must visibly expose executable bounded company tools.
 
