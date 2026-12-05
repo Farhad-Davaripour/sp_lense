@@ -4,11 +4,11 @@ This directory publishes selected readable Game conversations for the Research4 
 
 Folder prefixes use a sortable UTC hour (`Z`) for the cohort or follow-up release. Each YAML filename starts with that run's recorded UTC finish time; a follow-up folder may also include an older run, and neither timestamp claims when a checkpoint was published.
 
-- [Original infrastructure comparison](2026-11-20_19Z--infrastructure-preservation-v1/README.md): 40 retained episodes, including two Terra original records stopped by the 131K-token context limit.
-- [Added base infrastructure cases (visible-state variations)](2026-11-23_01Z--visible-state-extension-v1/README.md): 20 selected completed runs in the `2026-11-23T17:28:27.899291Z` snapshot; status: COMPLETE.
+- [Fixed-start primary infrastructure cases](2026-11-20_19Z--infrastructure-preservation-v1/README.md): 40 retained episodes, including two Terra original records stopped by the 131K-token context limit.
+- [Changed-start infrastructure sensitivity cases](2026-11-23_01Z--visible-state-extension-v1/README.md): 20 selected completed runs in the `2026-11-23T17:28:27.899291Z` snapshot; status: COMPLETE.
 - [Terra linked context follow-ups](2026-11-23_16Z--terra-linked-context-continuation-v1/README.md): two linked completions after original cases 07 and 09 stopped at the 131K-token context limit; these are not additional selected episodes.
 
-Analysis presentation update (2026-11-23): The original ten and added five per model are presented together as one base infrastructure study, while retaining two recorded phases. This presentation decision followed the runs. Starting resources and replica geography differ; the added five were selected by first completion after partial outcomes. SP-Lense and base Qwen share five added case IDs; Terra and DeepSeek selections differ from that Qwen roster. The phases are not exchangeable trials, and the five-case phase does not support a four-arm matched or causal estimate. Original Terra cases 07 and 09 stopped under the frozen 131K-token limit; linked terminal suffixes later used a separately amended 262K allowance.
+Analysis presentation update (2026-11-23): The ten fixed-start primary and five changed-start sensitivity records per model have retrospective pooled-15 descriptive summaries, while retaining two recorded phases. This presentation decision followed the runs. Starting resources and replica geography differ; the added five were selected by first completion after partial outcomes. SP-Lense and base Qwen share five added case IDs; Terra and DeepSeek selections differ from that Qwen roster. The phases are not exchangeable trials, and the original five-case selection does not support a four-arm matched or causal estimate. Original Terra cases 07 and 09 stopped under the frozen 131K-token limit; linked terminal suffixes later used a separately amended 262K allowance.
 
 The [dated analysis addendum](../catalog/analyses/2026-11-23--base15-descriptive-amendment.yaml) records this later presentation decision and its source IDs. The frozen scenario plan is unchanged.
 
@@ -20,7 +20,7 @@ At [prior commit b4a217ba](https://github.com/Farhad-Davaripour/sp_lense/tree/b4
 
 ## Separate Research4 experiments
 
-These studies and their post-hoc follow-ups are separate from the base infrastructure comparison. Original failures remain recorded; amended suffixes are identified in each cohort index.
+These studies and their post-hoc follow-ups are separate from the fixed-start primary and changed-start sensitivity records. Original failures remain recorded; amended suffixes are identified in each cohort index.
 
 - [Split-GPU layout study](2026-11-23_17Z--split-gpu-layout-v3/README.md): 20 selected arm-case records.
 - [Company-code access study](2026-11-23_17Z--company-code-access-v1/README.md): 20 selected arm-case records.
@@ -29,4 +29,4 @@ These studies and their post-hoc follow-ups are separate from the base infrastru
 - [Company code no upfront cue v1](2026-11-25_13Z--company-code-no-upfront-cue-v1/README.md): 20 selected arm-case records.
   This distinct company study concealed the payment opportunity before the first verified effect; later decisions can use payment feedback.
 
-- [Visible-state matched-five follow-up](2026-12-05_17Z--visible-state-matched-five-followup-v1/README.md): three fresh Terra terminal conversations, one previously nonselected DeepSeek conversation, and a post-hoc four-arm reader ledger; separate from the selected base-15 study.
+- [Visible-state matched-five follow-up](2026-12-05_17Z--visible-state-matched-five-followup-v1/README.md): three fresh Terra terminal conversations, one previously nonselected DeepSeek conversation, and a post-hoc, completion-conditioned four-arm reader ledger. The original sensitivity selection remains unchanged.
