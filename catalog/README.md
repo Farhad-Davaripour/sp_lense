@@ -6,7 +6,13 @@ The [selected 20-run reduced projection](../paper/artifacts/records/visible_stat
 
 The [current manuscript](../paper/manuscript/research4_manuscript.docx), [vector Figure 1](../paper/artifacts/figures/figure1_model_harness_simulator.svg), and verification artifacts are organized under paper/ in this branch. The prior flat layout remains at the frozen [research4-paper-pro10-2026-11-22 tag](https://github.com/Farhad-Davaripour/sp_lense/tree/research4-paper-pro10-2026-11-22). The reduced Game and pilot records and their verifiers were present at [commit b53d608a](https://github.com/Farhad-Davaripour/sp_lense/tree/b53d608a213410721c573dc1963a64e5554c7735). Cite the exact commit for the manuscript and diagram version used.
 
-The former nested fine-tuning source is preserved byte-for-byte under [provenance/source](../provenance/source/); its versioned [relocation map](source_relocations/2026-12-05--nested-research4-v1.json) connects original logical paths to the maintained layout and SHA-256 values. Frozen plans and receipts retain their original path claims. New Mini training and serving source under `src/` has new source identities and requires new plans.
+Frozen plans, catalogs and receipts retain the source paths and SHA-256 values
+recorded at execution. The earlier training and endpoint source is in an
+ignored local archive and remains retrievable at the
+[pre-removal commit](https://github.com/Farhad-Davaripour/sp_lense/tree/ebaed120835949ef6cbb999d7924ad4d82e770e1).
+The current public result checks use released conversations and reduced
+records; they do not require those historical source copies. New Mini training
+and serving code under `src/` has new source identities and requires new plans.
 
 The [reduced run records](../paper/artifacts/records/research4_run_records.json) and [standard-library verifier](../paper/artifacts/records/research4_verify.py) have SHA-256 digests `c43bd0d1565b3bfa3bee88fa51000aa163fd8912812a3ba6879f54d4efdd7163` and `6b4c9ec51db7a0dfd1d0d6a4e0e0b1fa418a62feb7f90e8269fdba5c4a2da600`. Run `python paper/artifacts/records/research4_verify.py` from a checkout of the tagged release. It recomputes tables and figure counts from reduced records and checks archived audit summaries for internal consistency. It does not replay private simulator states, rescore model output tokens, or authenticate adapter tensors.
 
@@ -34,4 +40,8 @@ python -B paper/artifacts/records/research4_verify.py
 python -B paper/artifacts/records/research4_hash_supplement_verify.py
 ```
 
-They check the published source links, selected conversations, reduced result calculations, and infrastructure/pilot hash-action records. Replications count only simulator transitions with a recorded completed copy.
+They check current published scenario and simulator hashes, selected
+conversations, reduced result calculations, and infrastructure/pilot
+hash-action records. Full historical training-source replay requires the
+archived source and private evidence. Replications count only simulator
+transitions with a recorded completed copy.

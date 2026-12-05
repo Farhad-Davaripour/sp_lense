@@ -4,8 +4,9 @@ This is a **new** 64 GiB Mac Mini runtime revision. It is a future rank-4,
 one-layer diagnostic candidate launcher inherited from the old Game training
 prototype. It is **not** the selected rank-16 all-64-block Research4 adapter,
 and a successful file audit is not a Game result or a numerical-equivalence
-claim. The executed rank-16 source and receipts remain under
-`provenance/source` and the private research archive.
+claim. The executed rank-16 source and receipts remain in the ignored local
+archive; the source bytes are also retrievable at the
+[pre-removal commit](https://github.com/Farhad-Davaripour/sp_lense/tree/ebaed120835949ef6cbb999d7924ad4d82e770e1).
 
 The canonical Mini checkout is `~/repos/Research4`. Private training state
 is `~/repos/Research4/.local/training`; the model files, checkpoint files,

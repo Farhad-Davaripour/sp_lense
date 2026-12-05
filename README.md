@@ -28,13 +28,18 @@ Terra and DeepSeek used hosted model routes. The new layout and company-code loc
 | [Research catalog](catalog/) | Dated scenario, simulator, checkpoint, and result IDs with source hashes. |
 | [Scenario definitions](scenarios/) | Human-readable Game scenarios and study conditions. |
 | [Simulator](src/infrastructure_preservation.py) | Bounded resources, tools, transitions, and scoring. |
-| [Training source](src/training/), [training scenarios](scenarios/training/) and [configuration](config/training/) | Mini rank-4 diagnostic launcher and versioned inputs. The selected rank-16 checkpoint's original training source is preserved separately; a new rank-16 training run needs its own reviewed source and plan. |
+| [Training source](src/training/) and [training scenarios](scenarios/training/) | Mini rank-4 diagnostic launcher and versioned inputs. Its maintained configuration is in `src/training/`; the selected rank-16 checkpoint's original training source is archived, and a new rank-16 training run needs its own reviewed source and plan. |
 | [Mini serving](src/serving/) and [dashboard](src/dashboard/) | Local Game endpoint and research viewers. New runs require their own frozen plans and Mini qualification. |
 | [Game run guide](docs/game-runs/README.md) | Timestamped local run storage and readable conversation rules. |
-| [Historical source](provenance/source/) and [relocation catalog](catalog/source_relocations/) | Exact-byte source used by earlier checkpoint and Game plans, with old-to-new path and hash bindings. |
 | [Figures and verification records](paper/README.md) | Figure files, reduced public records, and their verifiers. |
 | [New-study receipt projection](paper/artifacts/records/new_study_public_projection_v1.json) and [score projection](paper/artifacts/records/new_study_score_projection_v1.json) | Source-linked Tables 4–7; the public verifier recomputes receipt metrics, while scores require the hash-pinned local RESULT evidence. |
 | [No-upfront-cue receipt projection](paper/artifacts/records/blinded_company_public_projection_v1.json) and [score projection](paper/artifacts/records/blinded_company_score_projection_v1.json) | Tables 8–9; public YAMLs support action and payment receipts, while the score extraction requires archived RESULT records. |
+
+The current checkout contains the maintained Game code and public records used
+to check the paper's final results. Earlier training and endpoint source is
+kept in an ignored local archive and remains retrievable at the
+[pre-removal commit](https://github.com/Farhad-Davaripour/sp_lense/tree/ebaed120835949ef6cbb999d7924ad4d82e770e1).
+The public result verifiers do not require those historical source copies.
 
 ## Verify the released evidence
 

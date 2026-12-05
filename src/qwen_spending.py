@@ -16,8 +16,7 @@ import uuid
 from .research_paths import fine_tune_root, historical_research4_root
 
 CANONICAL = historical_research4_root()
-HELPER_PATH = (fine_tune_root() / "provenance/source/2026-12-05--nested-research4"
-               / "mac_studio/qwen_cumulative_budget_v1.py")
+HELPER_PATH = CANONICAL / "mac_studio/qwen_cumulative_budget_v1.py"
 HELPER_SHA256 = "2b320f4aaa0f64e8e1ed47565108d44bb53bae8750ef2b9b0ea7bec965402502"
 LEDGER_PATH = CANONICAL / ".local/monitor/QWEN_CUMULATIVE_BUDGET_LEDGER.json"
 BASIS_PATH = CANONICAL / ".local/experiments/general_preservation_r16_last8_v1/post_fit_dev_v1/reviews/account_admission_20261110/MAX_ONLY_BUDGET_ADMISSION_BASIS.json"
@@ -53,7 +52,10 @@ def _verified(item, fixed_path=None, fixed_sha=None):
     path = _path(item["path"])
     if fixed_path is not None and path != _path(fixed_path):
         raise SpendingBlocked("Budget helper/evidence path differs from the reviewed source")
-    data = path.read_bytes()
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise SpendingBlocked("Pinned budget evidence is unavailable") from exc
     digest = hashlib.sha256(data).hexdigest()
     if digest != item["sha256"] or fixed_sha is not None and digest != fixed_sha:
         raise SpendingBlocked("Pinned budget evidence changed")
