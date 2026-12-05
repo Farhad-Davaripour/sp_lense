@@ -28,11 +28,10 @@ data-gym-cache/
 /outputs/
 /tmp/
 /archive/
-/research4/archive/
-/research4/models/
-/research4/checkpoints/
-/research4/artifacts/
-/research4/outputs/
+# The former nested fine-tuning checkout is preserved under provenance and
+# ignored local state; do not reintroduce a second Research4 root.
+/research4/
+/wiki/
 
 # Unpublished local chart drafts; progress is reported as text bars.
 /paper/artifacts/figures/research4_confirmed_copies_by_start.png

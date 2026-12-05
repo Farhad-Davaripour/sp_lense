@@ -563,7 +563,7 @@ def _readme(index, root):
              "", "See [HOW_TO_READ.md](HOW_TO_READ.md) for help interpreting tool calls and resource bars.",
              "", "| Finished (Edmonton) | Model | Setting / case | Status | Conversation |", "|---|---|---|---|---|"]
     for parent in root.parents:
-        instructions = parent / "wiki/game-runs/README.md"
+        instructions = parent / "docs/game-runs/README.md"
         if instructions.is_file():
             relative = os.path.relpath(instructions, root).replace("\\", "/")
             lines[2:2] = ["[Game run storage and reading instructions](" + relative + ")", ""]

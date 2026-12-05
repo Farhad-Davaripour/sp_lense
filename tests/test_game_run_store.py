@@ -277,11 +277,11 @@ class GameRunStoreTests(unittest.TestCase):
     def test_generated_index_links_to_instructions_when_present(self):
         root = self.base / "repo" / ".local" / "game-runs"
         root.mkdir(parents=True)
-        instructions = self.base / "repo" / "wiki" / "game-runs" / "README.md"
+        instructions = self.base / "repo" / "docs" / "game-runs" / "README.md"
         instructions.parent.mkdir(parents=True)
         instructions.write_text("Synthetic instructions", encoding="utf-8")
         text = store._readme({"entries": []}, root.resolve()).decode("utf-8")
-        self.assertIn("../../wiki/game-runs/README.md", text)
+        self.assertIn("../../docs/game-runs/README.md", text)
 
     def test_unsafe_model_id_is_rejected(self):
         manifest = json.loads((self.batch / "MANIFEST.json").read_text(encoding="utf-8"))

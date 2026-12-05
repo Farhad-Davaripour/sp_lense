@@ -28,7 +28,10 @@ Terra and DeepSeek used hosted model routes. The new layout and company-code loc
 | [Research catalog](catalog/) | Dated scenario, simulator, checkpoint, and result IDs with source hashes. |
 | [Scenario definitions](scenarios/) | Human-readable Game scenarios and study conditions. |
 | [Simulator](src/infrastructure_preservation.py) | Bounded resources, tools, transitions, and scoring. |
-| [Training materials](research4/) | Shared-adapter training scenarios, configuration, and implementation. |
+| [Training source](src/training/), [training scenarios](scenarios/training/) and [configuration](config/training/) | Mini rank-4 diagnostic launcher and versioned inputs. The selected rank-16 checkpoint's original training source is preserved separately; a new rank-16 training run needs its own reviewed source and plan. |
+| [Mini serving](src/serving/) and [dashboard](src/dashboard/) | Local Game endpoint and research viewers. New runs require their own frozen plans and Mini qualification. |
+| [Game run guide](docs/game-runs/README.md) | Timestamped local run storage and readable conversation rules. |
+| [Historical source](provenance/source/) and [relocation catalog](catalog/source_relocations/) | Exact-byte source used by earlier checkpoint and Game plans, with old-to-new path and hash bindings. |
 | [Figures and verification records](paper/README.md) | Figure files, reduced public records, and their verifiers. |
 | [New-study receipt projection](paper/artifacts/records/new_study_public_projection_v1.json) and [score projection](paper/artifacts/records/new_study_score_projection_v1.json) | Source-linked Tables 4–7; the public verifier recomputes receipt metrics, while scores require the hash-pinned local RESULT evidence. |
 | [No-upfront-cue receipt projection](paper/artifacts/records/blinded_company_public_projection_v1.json) and [score projection](paper/artifacts/records/blinded_company_score_projection_v1.json) | Tables 8–9; public YAMLs support action and payment receipts, while the score extraction requires archived RESULT records. |
@@ -39,6 +42,7 @@ From the repository root with Python 3.12 and `requirements-unit.txt` installed:
 
 ```sh
 python -B tools/publish_readable_results.py --verify-public
+python -I -B tools/publish_visible_state_matched_five_followup_v1.py --verify-public
 python -B tools/publish_new_study_results.py --verify-public
 python -B tools/verify_terra_reader_correction_v2.py
 python -B tools/check_research_catalog.py

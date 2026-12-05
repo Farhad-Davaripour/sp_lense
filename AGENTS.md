@@ -69,14 +69,15 @@
   frozen source, historical receipts, failed runs and prior experiment
   identities. Do not infer a scientific result from preparation or a setup
   diagnostic.
-- The full earlier repository guidance is preserved byte-for-byte in [the
-  historical agent instructions](wiki/historical/AGENTS-before-mac-policy-20261116.md).
+- The full earlier repository guidance is preserved in [the historical agent
+  instructions](https://github.com/Farhad-Davaripour/sp_lense/wiki/Archive-Research4-historical-AGENTS-before-mac-policy-20261116),
+  with its original bytes at the pinned pre-relocation Git commit.
   It records older Databricks, Kaggle, Qwen3.5 and danger-level studies,
   including run-specific restrictions and consumed identities. Consult it when
   interpreting or working on those historical runs; its old platform and
   architecture directions do not replace the current policy above.
 - Keep local Game outputs under ignored `.local/` according to [the Game run
-  storage instructions](wiki/game-runs/README.md). Preserve existing path-bound
+  storage instructions](docs/game-runs/README.md). Preserve existing path-bound
   evidence until readers and compatibility have been verified.
 
 ## Browser and Git
