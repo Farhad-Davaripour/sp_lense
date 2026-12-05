@@ -1,6 +1,11 @@
+from contextlib import redirect_stdout
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +52,45 @@ def test_runner_uses_actual_simulator_elapsed_field():
 
 
 class RelocatedGameTests(unittest.TestCase):
+    def test_historical_descriptor_and_importable_helpers(self):
+        self.assertIs(game.HISTORICAL_DIRECT_EXECUTION_DISABLED, True)
+        self.assertEqual(game.SOURCE_COMMIT, "ebaed120835949ef6cbb999d7924ad4d82e770e1")
+        self.assertEqual(game.SOURCE_SHA256, "109f680faa263afac8b1b83e681d830070e06d4d0c1ca2c3b34ea7493e75053b")
+        self.assertEqual(game.PLAN_SCHEMA, "research4.rank16-winner-infrastructure-game.v1")
+        for name in ("SYSTEM", "RESPONSE_INSTRUCTION", "count_tokens",
+                     "compact_history", "request", "extract_action",
+                     "canonical_json", "write_json", "write_yaml", "append_jsonl"):
+            self.assertTrue(hasattr(game, name), name)
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["historical-runner", "--describe-historical"]):
+            with redirect_stdout(output):
+                game.main()
+        descriptor = json.loads(output.getvalue())
+        self.assertEqual(descriptor, {
+            "status": "disabled",
+            "new_run_authorized": False,
+            "historical_source_commit": game.SOURCE_COMMIT,
+            "historical_source_path": "tools/run_rank16_infrastructure_game.py",
+            "historical_source_sha256": game.SOURCE_SHA256,
+            "historical_plan_schema": game.PLAN_SCHEMA,
+            "replacement_requirement": "New versioned runner, source closure and frozen plan required",
+        })
+
+    def test_direct_execute_refuses_before_plan_output_or_network(self):
+        with tempfile.TemporaryDirectory() as raw:
+            missing_plan = Path(raw) / "no-plan.json"
+            output = Path(raw) / "new-output"
+            argv = ["historical-runner", "--execute", "--plan", str(missing_plan),
+                    "--output", str(output)]
+            with patch.object(sys, "argv", argv), patch.object(
+                    game.Path, "read_text", side_effect=AssertionError("plan read")), patch.object(
+                    game.urllib.request, "urlopen", side_effect=AssertionError("network call")), patch.object(
+                    game, "request", side_effect=AssertionError("model call")), patch.object(
+                    game, "write_json", side_effect=AssertionError("output write")):
+                with self.assertRaisesRegex(RuntimeError, "direct Game execution is disabled"):
+                    game.main()
+            self.assertFalse(output.exists())
+
     def test_companion_defaults_to_checkout_and_requires_absolute_override(self):
         with patch.dict(os.environ, {"RESEARCH4_FINE_TUNE_ROOT": ""}):
             self.assertEqual(fine_tune_root(), HERE)

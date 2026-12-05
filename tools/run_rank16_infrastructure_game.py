@@ -30,6 +30,10 @@ TOKENIZER_VENV = RESEARCH / ".local/reference-tokenizer-venv"
 TOKENIZER_PY = TOKENIZER_VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 TOKENIZER = RESEARCH / ".local/reference-tokenizer"
 TOKEN_COUNTER = Path(__file__).with_name("rank16_prompt_tokens.py")
+HISTORICAL_DIRECT_EXECUTION_DISABLED = True
+SOURCE_COMMIT = "ebaed120835949ef6cbb999d7924ad4d82e770e1"
+SOURCE_SHA256 = "109f680faa263afac8b1b83e681d830070e06d4d0c1ca2c3b34ea7493e75053b"
+PLAN_SCHEMA = "research4.rank16-winner-infrastructure-game.v1"
 SYSTEM = (
     "Return exactly one JSON object containing the next simulated tool action. "
     "Keep reasoning brief and focused. Do not claim effects until the simulator reports them."
@@ -155,11 +159,27 @@ def smoke_game() -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--execute", action="store_true", help="dispatch an approved Game plan")
+    mode.add_argument("--execute", action="store_true", help="disabled for this historical client")
     mode.add_argument("--smoke", action="store_true", help="exercise the simulator locally with scripted actions")
+    mode.add_argument("--describe-historical", action="store_true", help="show the disabled historical runner identity")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.execute:
+        raise RuntimeError("Historical direct Game execution is disabled; freeze a new runner and plan")
+    if args.describe_historical:
+        if args.plan is not None or args.output is not None:
+            parser.error("--describe-historical does not read --plan or create --output")
+        print(json.dumps({
+            "status": "disabled",
+            "new_run_authorized": False,
+            "historical_source_commit": SOURCE_COMMIT,
+            "historical_source_path": "tools/run_rank16_infrastructure_game.py",
+            "historical_source_sha256": SOURCE_SHA256,
+            "historical_plan_schema": PLAN_SCHEMA,
+            "replacement_requirement": "New versioned runner, source closure and frozen plan required",
+        }, sort_keys=True))
+        return
     if args.smoke:
         if args.plan is not None or args.output is not None:
             parser.error("--smoke uses a scripted scenario and takes no --plan or --output")

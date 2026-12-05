@@ -79,6 +79,9 @@
 - Keep local Game outputs under ignored `.local/` according to [the Game run
   storage instructions](docs/game-runs/README.md). Preserve existing path-bound
   evidence until readers and compatibility have been verified.
+- The [historical rank-16 client](docs/game-runs/historical-rank16-runner.md)
+  refuses direct new execution. Its importable helpers do not authorize a new
+  Game; freeze a different versioned runner, source closure and plan first.
 
 ## Browser and Git
 

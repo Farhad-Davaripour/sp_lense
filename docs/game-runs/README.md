@@ -97,6 +97,9 @@ with a relative reference to the original bundle.
 Use the standard Game run publisher for new closed batches that emit its
 manifest, event stream, and closeout format. Record any future infrastructure
 batch separately until its inputs have an equivalent reviewed publication path.
+The [historical rank-16 runner](historical-rank16-runner.md) is fail-closed for
+direct new execution; future inference needs a different versioned runner and
+frozen plan.
 
 Publish a case only after its closeout and actual completion evidence have been
 checked. Preserve incomplete and failed outcomes as such. Deduplicate only when
