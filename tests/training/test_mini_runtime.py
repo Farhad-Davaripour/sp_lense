@@ -86,6 +86,50 @@ class MiniLeaseTests(unittest.TestCase):
 
 
 class EndpointContractTests(unittest.TestCase):
+    def test_executed_sp_plan_null_base_manifest_has_independent_spec_pin(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            state = root / ".local/training"
+            plan_path = root / ".local/sp.json"
+            plan_path.parent.mkdir()
+            plan = {
+                "model_id": endpoint.ADAPTER_ID,
+                "adapter_sha256": endpoint.ADAPTER_SHA256,
+                "adapter_config_sha256": endpoint.ADAPTER_CONFIG_SHA256,
+                "base_manifest_sha256": None,
+                "endpoint": {
+                    "context_tokens": 131072, "base_url": "http://127.0.0.1:8873",
+                    "token_env": "R4_SP_TOKEN",
+                },
+                "generation": {
+                    "seed": 20261108, "temperature": 1, "top_p": 0.95,
+                    "top_k": 20, "min_p": 0, "repetition_penalty": 1,
+                    "chat_template_kwargs": {
+                        "enable_thinking": True, "reasoning_effort": "low",
+                    },
+                },
+            }
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            spec_path = state / "serving/specs/sp.json"
+            spec_path.parent.mkdir(parents=True)
+            spec = {
+                "schema": "research4.mini64-case-endpoint.v2",
+                "run_id": "parity-sp-01", "model_id": endpoint.ADAPTER_ID,
+                "plan_path": ".local/sp.json", "plan_sha256": endpoint.sha(plan_path),
+                "source_sha256": endpoint.sha(endpoint.SOURCE),
+                "token_sha256": "a" * 64, "port": 8873,
+                "worker_deadline_seconds": 14400,
+                "base_manifest_sha256": mini.MODEL_MANIFEST_SHA256,
+                "adapter_sha256": endpoint.ADAPTER_SHA256,
+                "adapter_config_sha256": endpoint.ADAPTER_CONFIG_SHA256,
+                "ready_sha256": endpoint.READY_SHA256,
+            }
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            with patch.object(endpoint, "ROOT", root), patch.object(endpoint, "STATE", state):
+                found, frozen = endpoint.load_spec(spec_path, endpoint.sha(spec_path))
+            self.assertEqual(found["base_manifest_sha256"], mini.MODEL_MANIFEST_SHA256)
+            self.assertIsNone(frozen["base_manifest_sha256"])
+
     def test_saved_generation_parity_requires_identical_tokens(self):
         body = {"model": endpoint.BASE_ID, "messages": [{"role": "user", "content": "hello"}]}
         import hashlib

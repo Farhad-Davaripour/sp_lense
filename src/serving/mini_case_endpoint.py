@@ -139,11 +139,18 @@ def load_spec(path: Path, digest: str) -> tuple[dict, dict]:
     if (plan["model_id"] != spec["model_id"]
             or plan["adapter_sha256"] != spec["adapter_sha256"]
             or plan.get("adapter_config_sha256") != spec["adapter_config_sha256"]
-            or plan["base_manifest_sha256"] != mini.MODEL_MANIFEST_SHA256
             or endpoint["context_tokens"] != 131072
             or endpoint["base_url"] != f"http://127.0.0.1:{spec['port']}"
             or type(endpoint["token_env"]) is not str or not endpoint["token_env"]):
         raise ValueError("Spec differs from the frozen Game plan")
+    # The executed SP-Lense plans leave this field null; their adapter and the
+    # independent endpoint spec still pin the exact 4-bit base manifest.
+    # The adapter-free control plans explicitly carry the manifest digest.
+    base_binding = plan.get("base_manifest_sha256")
+    if (spec["model_id"] == BASE_ID and base_binding != mini.MODEL_MANIFEST_SHA256
+            or spec["model_id"] == ADAPTER_ID
+            and base_binding not in (None, mini.MODEL_MANIFEST_SHA256)):
+        raise ValueError("Game base-manifest binding differs")
     generation = plan["generation"]
     expected_generation = {
         "seed", "temperature", "top_p", "top_k", "min_p", "repetition_penalty",
