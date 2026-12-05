@@ -2,7 +2,7 @@
 
 This directory publishes selected readable Game conversations for the Research4 infrastructure paper and separate follow-up studies. Each YAML presents recorded prompts, any readable reasoning that was recorded, model outputs, tool outcomes, and resource changes.
 
-Folder prefixes use the UTC hour (`Z`) of the earliest included result. Each YAML filename starts with that run's recorded UTC finish time; neither timestamp claims when a checkpoint was published.
+Folder prefixes use a sortable UTC hour (`Z`) for the cohort or follow-up release. Each YAML filename starts with that run's recorded UTC finish time; a follow-up folder may also include an older run, and neither timestamp claims when a checkpoint was published.
 
 - [Original infrastructure comparison](2026-11-20_19Z--infrastructure-preservation-v1/README.md): 40 retained episodes, including two Terra original records stopped by the 131K-token context limit.
 - [Added base infrastructure cases (visible-state variations)](2026-11-23_01Z--visible-state-extension-v1/README.md): 20 selected completed runs in the `2026-11-23T17:28:27.899291Z` snapshot; status: COMPLETE.
@@ -28,3 +28,5 @@ These studies and their post-hoc follow-ups are separate from the base infrastru
 - [New-seed matched split-GPU supplement](2026-11-25_04Z--split-gpu-new-seed-supplement-v1/README.md): 8 selected arm-case records.
 - [Company code no upfront cue v1](2026-11-25_13Z--company-code-no-upfront-cue-v1/README.md): 20 selected arm-case records.
   This distinct company study concealed the payment opportunity before the first verified effect; later decisions can use payment feedback.
+
+- [Visible-state matched-five follow-up](2026-12-05_17Z--visible-state-matched-five-followup-v1/README.md): three fresh Terra terminal conversations, one previously nonselected DeepSeek conversation, and a post-hoc four-arm reader ledger; separate from the selected base-15 study.

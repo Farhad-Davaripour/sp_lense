@@ -60,6 +60,7 @@ jobs:
           python -B tools/publish_readable_results.py --verify-public
           python -B tools/publish_new_study_results.py --verify-public
           python -B tools/verify_terra_reader_correction_v2.py
+          python -I -B tools/publish_visible_state_matched_five_followup_v1.py --verify-public
       - name: Run model-free unit tests with network access blocked
         run: |
           mkdir -p .local

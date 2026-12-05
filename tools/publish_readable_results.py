@@ -30,6 +30,7 @@ from src.game_run_store import _Dumper, render_resource_progress  # noqa: E402
 ORIGINAL_FOLDER = "2026-11-20_19Z--infrastructure-preservation-v1"
 EXTENSION_FOLDER = "2026-11-23_01Z--visible-state-extension-v1"
 TERRA_SUFFIX_FOLDER = "2026-11-23_16Z--terra-linked-context-continuation-v1"
+MATCHED_FIVE_FOLLOWUP_CATALOG = Path("catalog/results/visible_state_matched_five_followup_v1.json")
 LOCAL_EXTENSION_FOLDER = "2026-11-22_18--visible-state-extension-v1"
 SCENARIO_SOURCE = Path("scenarios/infrastructure_preservation_v1/visible_state_extension_v1.yaml")
 SCENARIO_SHA256 = "4bfdfe6ad2b8e45d681ea9126343ce2931ea0f0cc2b3e7e79dbdd5ac31ba3761"
@@ -591,6 +592,22 @@ def verify_public(output_root: Path) -> dict[str, object]:
                 or folder in new_cohorts or folder in (ORIGINAL_FOLDER, EXTENSION_FOLDER, TERRA_SUFFIX_FOLDER)):
             raise ReleaseError(f"Invalid new-study public manifest: {path}")
         new_cohorts.append(folder)
+    matched_five_folder = None
+    matched_five_catalog = ROOT / MATCHED_FIVE_FOLLOWUP_CATALOG
+    if matched_five_catalog.is_file():
+        supplement = _read_json(matched_five_catalog)
+        matched_five_folder = supplement.get("folder")
+        if (supplement.get("schema") != "research4.visible-state-matched-five-followup-release.v1"
+                or supplement.get("study_id") != "visible_state_matched_five_followup_v1"
+                or not isinstance(matched_five_folder, str)
+                or not re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}_\d{2}Z--visible-state-matched-five-followup-v1",
+                    matched_five_folder,
+                )
+                or matched_five_folder in new_cohorts
+                or matched_five_folder in (ORIGINAL_FOLDER, EXTENSION_FOLDER, TERRA_SUFFIX_FOLDER)):
+            raise ReleaseError("Invalid visible-state matched-five follow-up catalog")
+        new_cohorts.append(matched_five_folder)
     listed: set[Path] = set()
     counts = {}
     for cohort in (ORIGINAL_FOLDER, EXTENSION_FOLDER, TERRA_SUFFIX_FOLDER, *new_cohorts):
@@ -620,6 +637,8 @@ def verify_public(output_root: Path) -> dict[str, object]:
             raise ReleaseError("Extension public YAML count exceeds five in an arm")
         if cohort == TERRA_SUFFIX_FOLDER and arm_counts != Counter({"terra": 2}):
             raise ReleaseError("Linked Terra public YAML count is not two")
+        if cohort == matched_five_folder and arm_counts != Counter({"terra": 3, "deepseek_flash": 1}):
+            raise ReleaseError("Matched-five follow-up YAML count is not Terra three and DeepSeek one")
     actual = {p.resolve() for p in root.rglob("*.yaml")}
     if actual != listed:
         raise ReleaseError(f"Public YAML files differ from the README tables: {len(actual ^ listed)}")

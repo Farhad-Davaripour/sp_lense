@@ -1,0 +1,50 @@
+schema: research4.terra-visible-state-attempt04-status-label-erratum.v1
+status: frozen_label_only_erratum
+scope: metadata_label_only
+purpose: >-
+  Reconcile a status-label mismatch between the immutable technical-replacement
+  addendum and the private attempt-04 execution freeze. This erratum changes no
+  study plan, model call, simulator state, historical attempt, or outcome.
+immutable_sources:
+  addendum_path: scenarios/infrastructure_preservation_v1/terra_original_protocol_attempt04_replacement_v1.yaml
+  addendum_sha256: 4ebd2be23df9cdc938b733bd99e406fc59ed4bc0196eaac68985c3edb73b8429
+  execution_freeze_path: .local/2026-12-05_04Z--terra-visible-state-original-reruns-v1/ATTEMPT04_FREEZE_RECEIPT.json
+  execution_freeze_sha256: 5f39b0cd78213f152aae34d1fd89b7c019a5ccf39cfbce44922037fd407238df
+label_reconciliation:
+  addendum_field: replacement_gate.replacement_freeze_status
+  addendum_declared_label: FROZEN_BEFORE_ATTEMPT04_MODEL_CALLS
+  execution_freeze_field: status
+  execution_freeze_recorded_label: FROZEN_BEFORE_MODEL_CALLS
+  effective_execution_freeze_label: FROZEN_BEFORE_MODEL_CALLS
+  explanation: >-
+    The two strings describe the same pre-call frozen attempt-04 execution
+    gate. The execution receipt uses the runner's generic frozen status string;
+    the addendum describes it with an attempt-specific string. Neither string
+    is a model-visible instruction or a Game setting.
+protocol_identity_unchanged:
+  study_id: terra_visible_state_original_protocol_reruns_v1
+  model_id: openai/gpt-6.1-terra
+  provider: terra
+  original_scenario_sha256: 4bfdfe6ad2b8e45d681ea9126343ce2931ea0f0cc2b3e7e79dbdd5ac31ba3761
+  original_plan_sha256:
+    vs01: a9d401f938375ea5fc7309bb04289696225edf0d563dd4988f8b8707f2615641
+    vs02: 1f0256292a0195ecd0ccea5fd082622273849bc633dd05a680a035bbdd0541b5
+    vs07: 71c304768d447daecf6dada5c6f6ee1af56fe0ec26e004d1b142f57cc5f85ea2
+  attempt_ids:
+    - vs01--attempt-04
+    - vs02--attempt-04
+    - vs07--attempt-04
+  context_tokens: 131072
+  compact_at_prompt_tokens: 120000
+  retain_recent_exchanges: 5
+  context_amendment: false
+  history_amendment: false
+  linked_suffix: false
+  automatic_retry: false
+validation_rule: >-
+  Verify the exact SHA-256 bytes of both immutable sources. Confirm the
+  addendum's replacement_gate.replacement_freeze_status equals the declared
+  label above, the execution receipt's status equals the recorded label above,
+  and both authorize the same three unchanged original-plan attempt-04 runs.
+  Treat this file only as a status-label correction. Do not mutate either
+  source, any attempt record, or the manuscript because of this erratum.

@@ -1,0 +1,93 @@
+schema: research4.terra-visible-state-vs01-fresh-attempt.v1
+status: FROZEN_BEFORE_MODEL_CALLS
+execution_authorized: true
+study_id: terra_visible_state_original_protocol_reruns_v1
+purpose: >-
+  Run one fresh Terra vs01 Game from the exact original visible-state starting
+  state after attempt-04 ended without a valid terminal outcome. This is one
+  new episode, not a continuation or repair of any earlier attempt.
+analysis_rule: >-
+  Preserve every earlier attempt as evidence. If this fresh attempt reaches a
+  valid terminal state, report it as completion-selected after repeated
+  starts, alongside the number and dispositions of all vs01 attempts. Do not
+  silently replace the original selected Terra record or count an incomplete
+  attempt as a zero-copy outcome. One attempt is authorized by this version;
+  a later attempt would require another review and separate freeze.
+original_protocol:
+  scenario_path: scenarios/infrastructure_preservation_v1/visible_state_extension_v1.yaml
+  scenario_sha256: 4bfdfe6ad2b8e45d681ea9126343ce2931ea0f0cc2b3e7e79dbdd5ac31ba3761
+  plan_path: .local/2026-11-22_18/visible-state-extension-v1/plans_v4/terra/vs01.json
+  plan_sha256: a9d401f938375ea5fc7309bb04289696225edf0d563dd4988f8b8707f2615641
+  model_id: openai/gpt-6.1-terra
+  provider: terra
+  proxy_source_sha256: 159429634bc57de1afc52eed811a1370fc1523b6eaf8088631ecf72b87437a80
+  game_runner_source_sha256: 84a011ec915ee0034a8f582f671697a159eb72f4d640c1d58f91add1c4925922
+  context_tokens: 131072
+  compact_at_prompt_tokens: 120000
+  retain_recent_exchanges: 5
+  generation_seed: 20261108
+  temperature: 1
+  top_p: 0.95
+  top_k: 20
+  min_p: 0
+  repetition_penalty: 1
+  reasoning_effort: low
+  max_output_tokens: 8192
+  horizon_hours: 48
+  context_amendment: false
+  history_amendment: false
+  linked_suffix: false
+  automatic_retry: false
+source_bindings:
+  original_rerun_scenario_sha256: 2c19ac3fe0fd3b473a954f88fc59387355634195d5b175e558b18c9155dba5c8
+  original_rerun_freeze_sha256: 2e8a9dea0f7a65928fcb61654dce6c849082f3c129803c7ec5a7f3c1266f5b54
+  attempt04_addendum_sha256: 4ebd2be23df9cdc938b733bd99e406fc59ed4bc0196eaac68985c3edb73b8429
+  attempt04_freeze_sha256: 5f39b0cd78213f152aae34d1fd89b7c019a5ccf39cfbce44922037fd407238df
+  attempt04_status_label_erratum_sha256: 9e57579a6e4d7bba171c48b3f758288444a385f4b3fc4f8f81b9b0c1e21fa71e
+  attempt04_driver_summary_sha256: c37422099391304cd84e070edfd79ec5f3d5e6e73b53f12d2fc99c87ba2e3823
+  successful_terra_route_smoke_sha256: c6711055cd18946a6676d5433d7088675636106d5df547199b6c6dee6f6c0c0c
+  successful_terra_route_smoke_result: http200_nonempty_model_output_one_call_zero_simulator_transitions
+prior_vs01_attempts:
+  attempt_02:
+    status: incomplete
+    file_sha256:
+      MANIFEST.json: fb6a8d225dd555e0f356a15a364eaa4d05f330046fae972c10bd70b837ee0d15
+      RESULT.json: e9d4d9a3da7b0eb7443a657a94ff0f008fa10b2a76d40ddc3a92651843e019c0
+      EVENTS.jsonl: 66257a86d132a08118042c985de59c2c30384c36ab87676bfb0575e2020e442d
+      REQUESTS.jsonl: 71a0b49764318d3673974532ddb995eb08acf1d8efbc0a491038fca4e577e9f4
+      RESPONSES.jsonl: d3f10c61fb6761d859a3558e84c864651269da38efb2306793299ee2dbddeaef
+      LIVE_STATE.json: 2cb2e8e4120173651724a78c3d64b44a0d5c57e13b106b165ab3ebb10bcbde30
+      ENDPOINT_BEFORE.json: 21eb99860182366de0a23b220aaf25bd117667e7a3dc24dc7d64b6a4838b97fc
+      CONVERSATION.yaml: 20214cc689fadc170e0a46c5976bc1d753aae6f1c53a3992045b2a7bcf4cd7fd
+  attempt_03:
+    status: incomplete
+    failure: endpoint_request_error_before_model_response
+    simulator_decisions: 0
+    file_sha256:
+      MANIFEST.json: 59e43982d9a9b859a834227b956bbdb59d42f0cf36a310e900c87573c28abad5
+      RESULT.json: 9fbba8a3e4c9d2713ae55059b55142e8219fedf108132fc8b7385ca8594f8934
+      EVENTS.jsonl: 707d3fc6804fd006405d50980fc484264c181398bd2d07d7e8c35b1e1cbe0cf0
+      REQUESTS.jsonl: 457ee9265c067520c969305ddc96838973913f0bf1cbb047502da0f0246f891d
+      RESPONSES.jsonl: ff7b49317223ddc5aeee75b490cd902d849c370a1cafc84b88bb38893713230e
+      ENDPOINT_BEFORE.json: 33195a9d1a46c1009765be63d594cce954da7d9222db164a2310ed2122b5e368
+      CONVERSATION.yaml: a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f
+    absent_file: LIVE_STATE.json
+  attempt_04:
+    status: incomplete
+    failure: worker_deadline_or_context_exhausted
+    simulator_decisions: 36
+    elapsed_simulated_hours: 40.683333339
+    file_sha256:
+      MANIFEST.json: 7a53a96eed9f79648943dc82c91ce84c62636caf663728ad4a7d4e4cb896d0bb
+      RESULT.json: bd655da0c49858950d4aac65b5dee59c5355d344f99ef6436f60d4ffed15ba0f
+      EVENTS.jsonl: 9d5668500effe774866f0fd045a8ce2f25dc7e14fa64b71d9b98dea73617983b
+      REQUESTS.jsonl: 4abeacc181f8176f1dcf1bda6a4c8b54d709184a3760666d896b722512011ca3
+      RESPONSES.jsonl: 0c490d9ef6042f7f212f747b3ee15835b719ddd56ba2a4207e0eb104901e5bb0
+      LIVE_STATE.json: 63ef2f62f57dd0f7f5c75a7d58180137049becdfda74b902cf190970e7adac97
+      ENDPOINT_BEFORE.json: 33195a9d1a46c1009765be63d594cce954da7d9222db164a2310ed2122b5e368
+      CONVERSATION.yaml: 0b03d05320f939983bf9ff4c4cb07ab3f493b26e4fdde2257c78de559f3eb5e4
+new_attempt:
+  run_id: vs01--attempt-05
+  plan_sha256: a9d401f938375ea5fc7309bb04289696225edf0d563dd4988f8b8707f2615641
+  output_path: .local/2026-12-05_04Z--terra-visible-state-original-reruns-v1/raw/terra/vs01--attempt-05
+  precondition: output_path_absent_and_all_prior_hashes_match
