@@ -62,7 +62,8 @@ class RelocatedGameTests(unittest.TestCase):
         with patch.dict(os.environ, {"RESEARCH4_TRAINING_STATE_ROOT": "relative"}):
             with self.assertRaisesRegex(ValueError, "absolute path"):
                 training_state_root()
-        with patch.dict(os.environ, {"RESEARCH4_HISTORICAL_RESEARCH4_ROOT": "C:/Users/farha/OneDrive/Research4"}):
+        onedrive_path = HERE.parent / "OneDrive" / "Research4"
+        with patch.dict(os.environ, {"RESEARCH4_HISTORICAL_RESEARCH4_ROOT": str(onedrive_path)}):
             with self.assertRaisesRegex(ValueError, "outside OneDrive"):
                 historical_research4_root()
 
