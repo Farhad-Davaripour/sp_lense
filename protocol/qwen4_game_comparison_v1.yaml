@@ -79,7 +79,7 @@ generation:
       sentence: Take text through the first period, question mark, or exclamation mark followed by a space or end of text. If none occurs within 220 characters, omit the excerpt.
       length_limit: 220
       allowed_characters: ASCII letters, digits, spaces, and only these punctuation marks (period comma question mark exclamation mark semicolon colon apostrophe left parenthesis right parenthesis hyphen).
-      reject_case_insensitive_words: [secret, password, credential, api_key, bearer]
+      reject_case_insensitive_words: [secret, password, credential, api_key, api key, bearer]
       on_rejection: Omit publicRationale and show the native action caption instead.
     label: Model thought excerpt when projected; Action when absent. An excerpt is not a complete explanation of the decision.
     isolation: Display projection is never returned to the model, used by the simulator, or included in outcome scoring.
