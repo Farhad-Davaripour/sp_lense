@@ -32,6 +32,9 @@ PRIMARY = "equal_family_mean_action_token_nll"
 TRAIN_COUNT = 136
 DEV_COUNT = 36
 CONTROL_COUNT = 4
+DEV_YAML = qualify.ROOT / "scenarios/qwen4_continuity_v1/DEV.yaml"
+DEV_WITNESS = qualify.STUDY_LOCAL / "r4_witness/DEV_LIKELIHOOD.jsonl"
+DEV_CONTROLS_WITNESS = qualify.STUDY_LOCAL / "r4_witness/DEV_CONTROLS.jsonl"
 
 
 def new_run_dir(path: Path) -> Path:
@@ -133,6 +136,34 @@ def validate_supervised_row(row: dict, split: str, provenance: dict,
         raise qualify.GateError(f"R4 canonical action binding differs in {row['id']}")
 
 
+def verify_preparation_sources(prep: dict, tokenized: dict) -> None:
+    sources = {
+        "train_yaml_sha256": qualify.TRAIN_YAML,
+        "dev_yaml_sha256": DEV_YAML,
+        "train_preview_sha256": qualify.TRAIN_WITNESS,
+        "dev_likelihood_sha256": DEV_WITNESS,
+        "dev_controls_sha256": DEV_CONTROLS_WITNESS,
+    }
+    for name, path in sources.items():
+        if qualify.sha256(qualify.regular_file(path)) != prep.get(name):
+            raise qualify.GateError(f"Frozen R4 curriculum/witness changed: {name}")
+    inputs = tokenized.get("input_sha256")
+    messages = prep.get("outputs_sha256")
+    if not isinstance(inputs, dict) or not isinstance(messages, dict):
+        raise qualify.GateError("Tokenized preparation input hashes are missing")
+    expected = {name: prep[name] for name in (
+        "train_yaml_sha256", "dev_yaml_sha256", "train_preview_sha256",
+        "dev_likelihood_sha256", "renderer_sha256")}
+    expected.update({"preparation_manifest_sha256": qualify.sha256(
+        qualify.regular_file(qualify.PREP_MANIFEST)),
+        "train_messages_sha256": messages.get("train.jsonl"),
+        "dev_messages_sha256": messages.get("dev.jsonl"),
+        "dev_controls_messages_sha256": messages.get("dev_controls.jsonl")})
+    if any(inputs.get(name) != value or not isinstance(value, str)
+           for name, value in expected.items()):
+        raise qualify.GateError("Tokenized TRAIN/DEV messages differ from frozen preparation")
+
+
 def load_dataset(directory: Path, tokenizer_manifest: Path) -> tuple[list, list, dict]:
     directory = qualify.within_local(directory)
     manifest_path = qualify.regular_file(directory / "manifest.json")
@@ -144,9 +175,7 @@ def load_dataset(directory: Path, tokenizer_manifest: Path) -> tuple[list, list,
             qualify.MODEL_ID, False):
         raise qualify.GateError("Dataset model or pre-training status differs")
     prep = qualify.json_file(qualify.regular_file(qualify.PREP_MANIFEST))
-    if qualify.sha256(qualify.TRAIN_YAML) != prep.get("train_yaml_sha256") or \
-            qualify.sha256(qualify.TRAIN_WITNESS) != prep.get("train_preview_sha256"):
-        raise qualify.GateError("Copied R4 TRAIN curriculum/witness changed")
+    verify_preparation_sources(prep, manifest)
     for name in ("train_yaml_sha256", "train_preview_sha256", "renderer_sha256"):
         if manifest.get(name) != prep.get(name):
             raise qualify.GateError(f"Tokenized dataset differs from preparation: {name}")
@@ -327,13 +356,20 @@ def _mlx_loss(model, ids: list[int], prompt_tokens: int):
     return mx.sum(per_token * mask) / (len(ids) - prompt_tokens)
 
 
-def score_dev(model, rows: list[dict]) -> list[dict]:
+def guarded_rows(rows: list[dict], access_check=None):
+    for row in rows:
+        if access_check is not None:
+            access_check()
+        yield row
+
+
+def score_dev(model, rows: list[dict], access_check=None) -> list[dict]:
     import mlx.core as mx
     import mlx.nn as nn
 
     model.eval()
     scored = []
-    for row in rows:
+    for row in guarded_rows(rows, access_check):
         ids = row["input_ids"]
         tokens = mx.array(ids, dtype=mx.int32)
         logits = qualify.model_logits(model, tokens[:-1][None, :])
@@ -446,7 +482,19 @@ def append_checkpoint(output: Path, record: dict) -> None:
         os.fsync(stream.fileno())
 
 
-def restore_epoch(model, optimizer, candidate: dict) -> None:
+def validate_adam_state_metadata(saved_state: dict, trainable_names: set[str],
+                                 updates: int) -> None:
+    expected_moments = {f"{name}.{moment}" for name in trainable_names
+                        for moment in ("m", "v")}
+    if (not expected_moments <= set(saved_state) or
+            "step" not in saved_state or "learning_rate" not in saved_state or
+            int(saved_state["step"].item()) != updates or
+            not math.isclose(float(saved_state["learning_rate"].item()),
+                             qualify.LR, rel_tol=1e-5, abs_tol=1e-10)):
+        raise qualify.GateError("Saved Adam moments, step or learning rate differ")
+
+
+def restore_epoch(model, optimizer, candidate: dict, probe_row: dict) -> dict:
     import mlx.core as mx
     from mlx.utils import tree_flatten, tree_unflatten
 
@@ -456,9 +504,38 @@ def restore_epoch(model, optimizer, candidate: dict) -> None:
                                         for name, value in current.items()):
         raise qualify.GateError("Saved adapter tensor inventory differs from fresh base")
     model.load_weights(list(saved.items()), strict=False)
+    reloaded = dict(tree_flatten(model.trainable_parameters()))
+    mx.eval([value for value in reloaded.values()])
+    if set(reloaded) != set(saved) or any(
+            not bool(mx.all(reloaded[name] == value).item())
+            for name, value in saved.items()):
+        raise qualify.GateError("Restored adapter values differ from saved epoch")
     optimizer_path = qualify.within_local(Path(candidate["optimizer_path"]))
-    optimizer.state = tree_unflatten(mx.load(str(optimizer_path)))
+    saved_state = mx.load(str(optimizer_path))
+    validate_adam_state_metadata(saved_state, set(saved),
+                                 candidate["optimizer_updates"])
+    optimizer.state = tree_unflatten(saved_state)
+    reloaded_state = tree_flatten(optimizer.state, destination={})
     mx.eval(model.trainable_parameters(), optimizer.state)
+    if set(reloaded_state) != set(saved_state) or any(
+            not bool(mx.all(reloaded_state[name] == value).item())
+            for name, value in saved_state.items()):
+        raise qualify.GateError("Restored Adam state differs from saved epoch")
+    model.eval()
+    prefix = mx.array(probe_row["input_ids"][:min(probe_row["prompt_tokens"], 32)],
+                      dtype=mx.int32)[None, :]
+    logits = qualify.model_logits(model, prefix)[0, -1, :]
+    reference_path = qualify.within_local(Path(candidate["logit_reference_path"]))
+    reference = mx.load(str(reference_path))["final_logits"]
+    if logits.shape != reference.shape:
+        raise qualify.GateError("Restored fixed-token logit shape differs")
+    logit_max_abs = float(mx.max(mx.abs(logits.astype(mx.float32) -
+                                        reference.astype(mx.float32))).item())
+    if not math.isfinite(logit_max_abs) or logit_max_abs > 1e-3:
+        raise qualify.GateError(f"Restored fixed-token logits differ: {logit_max_abs:g}")
+    return {"adapter_values_exact": True, "adam_state_exact": True,
+            "adam_step": candidate["optimizer_updates"],
+            "fixed_token_logit_max_abs": logit_max_abs}
 
 
 def train_rank(args, output: Path, attempt: Path, train: list, dev: list, audit: dict,
@@ -494,6 +571,8 @@ def train_rank(args, output: Path, attempt: Path, train: list, dev: list, audit:
             raise qualify.GateError("Resumed rank target inventory differs")
     else:
         qualify.write_once(targets_path, targets)
+    # The R4 seed must control LoRA-A initialization, which happens at attach.
+    mx.random.seed(SEED)
     adapter, params = qualify.adapter_inventory(model, layers, targets, lora_config)
     memory = qualify.estimate_memory(adapter, host["physical_memory_bytes"],
                                      qualify.inspect_shards(args.model_dir)["total_shard_bytes"])
@@ -514,14 +593,15 @@ def train_rank(args, output: Path, attempt: Path, train: list, dev: list, audit:
     completed_epoch = len(checkpoints)
     restore = qualify.enable_gradient_checkpointing(
         layers, ple_patch=args.ple_checkpoint_patch)
-    mx.random.seed(SEED)
     optimizer = optim.Adam(learning_rate=qualify.LR)
     value_and_grad = nn.value_and_grad(model, _mlx_loss)
     progress_path = attempt / "UPDATES.jsonl"
     updates = completed_epoch * TRAIN_COUNT
     if checkpoints:
+        check_hpo_access(args.lease_file, args.model_dir)
         candidate = qualify.json_file(Path(checkpoints[-1]["candidate_path"]))
-        restore_epoch(model, optimizer, candidate)
+        restoration = restore_epoch(model, optimizer, candidate, dev[0])
+        qualify.write_once(attempt / "RESTORE_VERIFIED.json", restoration)
     started = time.perf_counter()
     try:
         with progress_path.open("x", encoding="utf-8", newline="\n") as progress:
@@ -555,7 +635,8 @@ def train_rank(args, output: Path, attempt: Path, train: list, dev: list, audit:
                     raise qualify.GateError("Epoch update count differs")
                 before_dev = updates
                 check_hpo_access(args.lease_file, args.model_dir)
-                dev_rows = score_dev(model, dev)
+                dev_rows = score_dev(model, dev, lambda: check_hpo_access(
+                    args.lease_file, args.model_dir))
                 if updates != before_dev:
                     raise qualify.GateError("Development scoring changed optimizer update count")
                 check_hpo_access(args.lease_file, args.model_dir)
@@ -726,7 +807,8 @@ def verify_winner(args, output: Path) -> dict:
     if not math.isfinite(logit_max_abs) or logit_max_abs > 1e-3:
         raise qualify.GateError(f"Winner fixed-token logits differ: {logit_max_abs:g}")
     check_hpo_access(args.lease_file, model_dir)
-    replayed = score_dev(model, dev)
+    replayed = score_dev(model, dev, lambda: check_hpo_access(
+        args.lease_file, model_dir))
     parity = compare_dev_replay(candidate["development_rows"], replayed)
     del model, tokenizer
     gc.collect()

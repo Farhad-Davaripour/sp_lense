@@ -219,3 +219,11 @@ gate may a separately frozen held-out and Game evaluation begin. The
 foreign R4/R3 guards are checked before every training update and before
 the winner reload; their absence is not a reservation against future R4
 starts, so the Mini model owner must coordinate the whole HPO window.
+
+The HPO audit also re-hashes copied TRAIN and DEV YAML plus frozen likelihood
+and control witnesses and binds their message hashes to the tokenization
+manifest. The seed is applied before LoRA-A initialization. Resume checks
+saved LoRA values, Adam moments/step/rate, and fixed-token logits before the
+next update. Every DEV row rechecks the Mini lease and foreign workload guard.
+The conservative static memory estimate does not replace the independent
+R5 swap/free-memory watchdog required for a long Mac run.
