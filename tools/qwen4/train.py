@@ -460,6 +460,7 @@ def train_rank(args, output: Path, attempt: Path, train: list, dev: list, audit:
     qualify.install_patch(qualify.regular_file(qualify.within_local(args.patch_file)))
     import mlx_lm
 
+    lora_runtime = qualify.inspect_lora_runtime()
     model, tokenizer = mlx_lm.load(str(qualify.within_local(args.model_dir)), lazy=False)
     check_hpo_access(args.lease_file, args.model_dir)
     for row in train + dev:
@@ -564,6 +565,7 @@ def train_rank(args, output: Path, attempt: Path, train: list, dev: list, audit:
         raise qualify.GateError("Incomplete three-epoch rank trajectory")
     return {"status": "complete", "rank": args.rank, "target_preset": args.preset,
             "identity": identity, "qualification": qualification,
+            "lora_runtime": lora_runtime,
             "dataset": audit, "optimizer_updates": updates,
             "gradient_checkpointing": True,
             "three_epoch_candidates": checkpoints,
@@ -668,6 +670,7 @@ def verify_winner(args, output: Path) -> dict:
     import mlx_lm
     from mlx.utils import tree_flatten
 
+    lora_runtime = qualify.inspect_lora_runtime()
     model, tokenizer = mlx_lm.load(str(model_dir),
                                    adapter_path=str(adapter_path.parent), lazy=False)
     for row in dev:
@@ -710,6 +713,7 @@ def verify_winner(args, output: Path) -> dict:
                 "adapter_tensor_max_abs": adapter_max_abs,
                 "fixed_token_logit_max_abs": logit_max_abs,
                 "development_parity": parity, "optimizer_updates": 0,
+                "lora_runtime": lora_runtime,
                 "host": host, "access": access,
                 "scope": "Saved HPO checkpoint reload only; held-out Game evaluation remains required."}
     qualify.write_once(output / "WINNER_VERIFIED.json", verified)

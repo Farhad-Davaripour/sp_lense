@@ -1,6 +1,7 @@
 """Fail-closed local Qwen4/MLX LoRA qualification; never a study training run.
 
-`metadata` reads local files only. `modules` and `one-step` require a fresh
+`metadata` reads local files only; `runtime` imports pinned MLX-LM without
+loading model weights. `modules` and `one-step` require a fresh
 Mac Mini lease receipt and a hash-pinned Unsloth MLX checkpoint/patch. The
 one-step mode also requires one provenance-bound, already-tokenized R4 TRAIN
 row; message-only preparation is deliberately rejected.
@@ -55,6 +56,11 @@ RANKS = (4, 16)
 PRESETS = ("expert_bank", "shared_block")
 SCALE = 2.0
 LR = 1e-5
+MLX_LM_VERSION = "0.1.dev1+g3c5fda5c2"
+MLX_TUNER_UTILS_SHA256 = "e1260940a0e974ed573ae59f348254b46628be8633347e10818f28b76d7809da"
+MLX_TUNER_LORA_SHA256 = "b9bfcad99c2934cad484f73a21ec9b912756751531efd7aa4c0fa3fd4357f407"
+MLX_MOE_SHA256 = "1084747fb08feb0a63fd5731cd96cbedc77d45cac70500cb92129a0bea8a4f0f"
+MLX_QWEN4_MODEL_SHA256 = "00b0830da486a1be484a98f9706f3f567f6cde1fc95ee933183f6361429c5ddb"
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 LAYER_RE = re.compile(r"(?:^|\.)layers\.(\d+)\.")
@@ -409,12 +415,47 @@ def install_patch(path: Path) -> None:
         raise GateError("Unsloth Qwen4 patch did not activate mlx-lm")
 
 
-def audit_targets(model, text: dict, rank: int, preset: str) -> tuple[list, dict, dict]:
-    from unsloth_zoo.mlx.loader import _mlx_language_layers, linear_to_lora_layers
+def inspect_lora_runtime() -> dict:
+    """Pin the installed official MLX-LM converter without importing Zoo."""
+    import mlx_lm.tuner.utils as tuner_utils
+    import mlx_lm.tuner.lora as tuner_lora
+    import mlx_lm.layers.moe as moe
+    import mlx_lm.models.qwen4_exp.model as qwen4_model
 
-    layers = list(_mlx_language_layers(model))
-    if len(layers) != 40:
-        raise GateError(f"Loaded model exposes {len(layers)} decoder layers, not 40")
+    version = importlib.metadata.version("mlx-lm")
+    files = {"utils.py": tuner_utils.__file__, "lora.py": tuner_lora.__file__,
+             "moe.py": moe.__file__, "qwen4_exp/model.py": qwen4_model.__file__}
+    expected = {"utils.py": MLX_TUNER_UTILS_SHA256,
+                "lora.py": MLX_TUNER_LORA_SHA256, "moe.py": MLX_MOE_SHA256,
+                "qwen4_exp/model.py": MLX_QWEN4_MODEL_SHA256}
+    hashes = {}
+    for name, filename in files.items():
+        path = regular_file(within_local(Path(filename)))
+        hashes[name] = sha256(path)
+    if version != MLX_LM_VERSION or hashes != expected:
+        raise GateError("Installed MLX-LM LoRA converter differs from pinned Qwen4 runtime")
+    if (tuner_utils.linear_to_lora_layers.__module__ != "mlx_lm.tuner.utils" or
+            tuner_lora.LoRASwitchLinear.__module__ != "mlx_lm.tuner.lora"):
+        raise GateError("MLX-LM LoRA converter module identities differ")
+    return {"source": "ml-explore/mlx-lm", "commit":
+            "3c5fda5c25b7a0822fbd5db7d4b9223a6f9a18ca",
+            "version": version, "source_sha256": hashes,
+            "conversion": "mlx_lm.tuner.utils.linear_to_lora_layers"}
+
+
+def language_layers(model) -> list:
+    """The pinned MLX-LM tuner consumes the model's text `layers` property."""
+    layers = getattr(model, "layers", None)
+    if not isinstance(layers, (list, tuple)) or len(layers) != 40:
+        raise GateError("Loaded model does not expose exactly 40 decoder blocks via model.layers")
+    return list(layers)
+
+
+def audit_targets(model, text: dict, rank: int, preset: str) -> tuple[list, dict, dict]:
+    import mlx.nn as nn
+    from mlx_lm.layers.moe import QuantizedSwitchLinear
+
+    layers = language_layers(model)
     inventories = []
     keys = set()
     def module_record(name, module):
@@ -432,8 +473,11 @@ def audit_targets(model, text: dict, rank: int, preset: str) -> tuple[list, dict
             raise GateError(f"Layer {index} has missing Qwen4 targets: {missing}; available={list(modules)[:35]}")
         for name in expected:
             module = modules[name]
-            if name in EXPERT_BANKS and "SwitchLinear" not in type(module).__name__:
-                raise GateError(f"Layer {index} routed {name} is {type(module).__name__}, not SwitchLinear")
+            if name in EXPERT_BANKS:
+                if not isinstance(module, QuantizedSwitchLinear):
+                    raise GateError(f"Layer {index} routed {name} is not pinned QuantizedSwitchLinear")
+            elif not isinstance(module, (nn.Linear, nn.QuantizedLinear)) and not hasattr(module, "to_lora"):
+                raise GateError(f"Layer {index} {name} cannot use pinned MLX-LM LoRA conversion")
             keys.add(name)
         routed = [module_record(name, modules[name])
                   for name in EXPERT_BANKS if name in modules]
@@ -442,9 +486,8 @@ def audit_targets(model, text: dict, rank: int, preset: str) -> tuple[list, dict
                             "routed_expert_banks": routed})
     config = {"rank": rank, "scale": SCALE, "dropout": 0.0, "keys": sorted(keys)}
     expected_count = sum(len(row["targets"]) for row in inventories)
-    dry_count = linear_to_lora_layers(model, 40, config, dry_run=True)
-    if dry_count != expected_count:
-        raise GateError(f"Unsloth Zoo target dry-run counted {dry_count}, expected {expected_count}")
+    if expected_count != (430 if preset == "expert_bank" else 310):
+        raise GateError(f"Qwen4 target count differs: {expected_count}")
     return layers, {"rank": rank, "preset": preset,
                     "mapping_label": ("all40_attention_shared_and_routed_experts"
                                       if preset == "expert_bank" else
@@ -459,18 +502,22 @@ def audit_targets(model, text: dict, rank: int, preset: str) -> tuple[list, dict
 def adapter_inventory(model, layers: list, selected: dict, config: dict) -> tuple[dict, list]:
     import mlx.core as mx
     from mlx.utils import tree_flatten
-    from unsloth_zoo.mlx.loader import linear_to_lora_layers
+    from mlx_lm.tuner.utils import linear_to_lora_layers
+    from mlx_lm.tuner.lora import LoRALinear, LoRASwitchLinear
 
     model.freeze()
-    attached = linear_to_lora_layers(model, 40, config)
-    if attached != selected["expected_module_count"]:
-        raise GateError(f"LoRA attached to {attached} modules, expected {selected['expected_module_count']}")
+    linear_to_lora_layers(model, 40, config)
+    attached = 0
     for row, layer in zip(selected["per_layer"], layers):
         modules = dict(layer.named_modules())
         for target in row["targets"]:
             module = modules.get(target["name"])
-            if not hasattr(module, "lora_a") or not hasattr(module, "lora_b"):
+            expected_type = (LoRASwitchLinear if target["name"] in EXPERT_BANKS else LoRALinear)
+            if not isinstance(module, expected_type) or not hasattr(module, "lora_a") or not hasattr(module, "lora_b"):
                 raise GateError(f"Layer {row['layer']} target did not become LoRA: {target['name']}")
+            attached += 1
+    if attached != selected["expected_module_count"]:
+        raise GateError(f"LoRA attached to {attached} targets, expected {selected['expected_module_count']}")
     params = list(tree_flatten(model.trainable_parameters()))
     if not params or any(not name.endswith((".lora_a", ".lora_b")) for name, _ in params):
         raise GateError("Trainable parameters include non-LoRA weights or are empty")
@@ -761,6 +808,13 @@ def run(args: argparse.Namespace) -> int:
             write_once(output / "RESULT.json", {**result, "finished_utc": utc(),
                                                   "wall_seconds": time.perf_counter() - started})
             return 0
+        if args.mode == "runtime":
+            result.update(status="runtime_import_only", metadata=metadata,
+                          host=host_check(), lora_runtime=inspect_lora_runtime(),
+                          scope="Pinned official MLX-LM LoRA imports only; no model weights loaded")
+            write_once(output / "RESULT.json", {**result, "finished_utc": utc(),
+                                                  "wall_seconds": time.perf_counter() - started})
+            return 0
         if blockers:
             raise GateError("; ".join(blockers))
         patch_path = regular_file(within_local(args.patch_file))
@@ -798,8 +852,7 @@ def run(args: argparse.Namespace) -> int:
 
         result["runtime"] = {
             "mlx": importlib.metadata.version("mlx"),
-            "mlx_lm": importlib.metadata.version("mlx-lm"),
-            "unsloth_zoo": importlib.metadata.version("unsloth-zoo"),
+            "lora": inspect_lora_runtime(),
         }
         model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
         check_lease(args.lease_file, model_dir)
@@ -853,7 +906,7 @@ def run(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("metadata", "modules", "one-step"))
+    parser.add_argument("mode", choices=("metadata", "runtime", "modules", "one-step"))
     parser.add_argument("--model-dir", required=True, type=Path)
     parser.add_argument("--run-dir", required=True, type=Path)
     parser.add_argument("--rank", type=int, choices=RANKS, default=4)

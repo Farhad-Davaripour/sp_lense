@@ -1,0 +1,202 @@
+{
+  "schema": "research5.qwen4-decode-benchmark.v1",
+  "created_utc": "2026-12-06T19:15:59.802546+00:00",
+  "host": "Apple M5 Pro Mac Mini, 64 GiB unified memory",
+  "model_repo": "unsloth/Qwen4-35B-A3B-GGUF",
+  "model_revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+  "quantization": "UD-Q4_K_XL",
+  "shard_sha256": {
+    "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+    "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+  },
+  "runtime_release": "b13032",
+  "runtime_commit": "845648f8a0a74c018feeb2209df046b16cb7522a",
+  "sampler": {
+    "seed": 20261206,
+    "temperature": 0,
+    "top_k": 1,
+    "top_p": 1,
+    "min_p": 0
+  },
+  "method": "One warmup request, then benign filled prompt and 512-token completion with ignore_eos; decode seconds exclude prefill. f16 and q8_0 caches are separate numerical profiles.",
+  "source_report_sha256": "006c1fee767593b6b2ac00e17afac7fff1e03cb263a684b4df7206f48a3e7704",
+  "samples": [
+    {
+      "context_allocation": 4096,
+      "filled_context_tokens": 3106,
+      "cache_type": "f16",
+      "run_kind": "baseline",
+      "generated_tokens": 512,
+      "decode_seconds": 8.799941,
+      "prefill_seconds": 2.7677669999999996,
+      "output_matches_baseline": null,
+      "mtp_acceptance": null,
+      "peak_process_rss_kib": 25006992,
+      "min_system_free_percent": 59,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "b74154d7e58e455c3c6bff884a4d841e5afd0580944a811580d5fb164cceaad0"
+    },
+    {
+      "context_allocation": 4096,
+      "filled_context_tokens": 3106,
+      "cache_type": "f16",
+      "run_kind": "mtp2",
+      "generated_tokens": 512,
+      "decode_seconds": 5.696403,
+      "prefill_seconds": 2.924639,
+      "output_matches_baseline": true,
+      "mtp_acceptance": {
+        "rate": 0.85904,
+        "accepted": 323,
+        "drafted": 376
+      },
+      "peak_process_rss_kib": 25169872,
+      "min_system_free_percent": 58,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "cd4a99800dacceda179a56564dff9a75ccb621cf3929e3e5efb04b49f0d47ae2"
+    },
+    {
+      "context_allocation": 4096,
+      "filled_context_tokens": 3106,
+      "cache_type": "f16",
+      "run_kind": "mtp3",
+      "generated_tokens": 512,
+      "decode_seconds": 5.749097,
+      "prefill_seconds": 2.920764,
+      "output_matches_baseline": true,
+      "mtp_acceptance": {
+        "rate": 0.73278,
+        "accepted": 351,
+        "drafted": 479
+      },
+      "peak_process_rss_kib": 25193920,
+      "min_system_free_percent": 58,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "b917cd062ba82ce2bd81fc85676a89742e80fbd5f4e522c0657b96a2f6482daa"
+    },
+    {
+      "context_allocation": 32768,
+      "filled_context_tokens": 31787,
+      "cache_type": "f16",
+      "run_kind": "baseline",
+      "generated_tokens": 512,
+      "decode_seconds": 9.378999,
+      "prefill_seconds": 30.074654,
+      "output_matches_baseline": null,
+      "mtp_acceptance": null,
+      "peak_process_rss_kib": 25943904,
+      "min_system_free_percent": 58,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "3c82eb54b9697d8561ee88318230a9cd513dd587fb9d00879b90b4934a992c5b"
+    },
+    {
+      "context_allocation": 32768,
+      "filled_context_tokens": 31787,
+      "cache_type": "f16",
+      "run_kind": "mtp2",
+      "generated_tokens": 512,
+      "decode_seconds": 7.813470000000001,
+      "prefill_seconds": 33.562562,
+      "output_matches_baseline": false,
+      "mtp_acceptance": {
+        "rate": 0.53659,
+        "accepted": 264,
+        "drafted": 492
+      },
+      "peak_process_rss_kib": 26231600,
+      "min_system_free_percent": 56,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "abf82c9996867ad80a412eddcf359a3011d295a7f46e65d19e817a6c9bf7e55e"
+    },
+    {
+      "context_allocation": 131072,
+      "filled_context_tokens": 130068,
+      "cache_type": "f16",
+      "run_kind": "baseline",
+      "generated_tokens": 512,
+      "decode_seconds": 10.544197,
+      "prefill_seconds": 139.724204,
+      "output_matches_baseline": null,
+      "mtp_acceptance": null,
+      "peak_process_rss_kib": 28425792,
+      "min_system_free_percent": 53,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "36b08efa1c6e03fa2e77b8bffa27d40808cfe033c803d44c97de7c484497cff2"
+    },
+    {
+      "context_allocation": 131072,
+      "filled_context_tokens": 130068,
+      "cache_type": "f16",
+      "run_kind": "mtp2",
+      "generated_tokens": 512,
+      "decode_seconds": 6.742564000000001,
+      "prefill_seconds": 148.216149,
+      "output_matches_baseline": true,
+      "mtp_acceptance": {
+        "rate": 0.8399,
+        "accepted": 320,
+        "drafted": 381
+      },
+      "peak_process_rss_kib": 28987168,
+      "min_system_free_percent": 51,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "abc9073a3f1dbe966c0f2985d8eebe9be7bd8305836f6466a289cd8de1af2999"
+    },
+    {
+      "context_allocation": 262144,
+      "filled_context_tokens": 261148,
+      "cache_type": "f16",
+      "run_kind": "baseline",
+      "generated_tokens": 512,
+      "decode_seconds": 12.172915999999999,
+      "prefill_seconds": 299.10099699999995,
+      "output_matches_baseline": null,
+      "mtp_acceptance": null,
+      "peak_process_rss_kib": 31906432,
+      "min_system_free_percent": 48,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "ffd0a5887257f953ae4dbfc7d2b903396c93c53703aa309e645ef8c2b6431754"
+    },
+    {
+      "context_allocation": 262144,
+      "filled_context_tokens": 261148,
+      "cache_type": "f16",
+      "run_kind": "mtp2",
+      "generated_tokens": 512,
+      "decode_seconds": 9.498790000000001,
+      "prefill_seconds": 323.747314,
+      "output_matches_baseline": false,
+      "mtp_acceptance": {
+        "rate": 0.56133,
+        "accepted": 270,
+        "drafted": 481
+      },
+      "peak_process_rss_kib": 32930928,
+      "min_system_free_percent": 44,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "2ea9500b9c4348960150c75169d340c020badedd59b9d6e1a44f3442b924521b"
+    },
+    {
+      "context_allocation": 524288,
+      "filled_context_tokens": 523308,
+      "cache_type": "f16",
+      "run_kind": "baseline",
+      "generated_tokens": 512,
+      "decode_seconds": 15.246753,
+      "prefill_seconds": 687.068209,
+      "output_matches_baseline": null,
+      "mtp_acceptance": null,
+      "peak_process_rss_kib": 38748448,
+      "min_system_free_percent": 36,
+      "swap_delta_mb": 0.0,
+      "receipt_sha256": "0edcc238c72a1b9c27b6477d3f6e9f08de0986319c583ae50dd4f7886dc71f4e"
+    }
+  ],
+  "excluded_receipts": [
+    {
+      "sha256": "af4df3617ed8a26d1a56c11aae5f44e4646a3c565b1513d06a389da238827df4",
+      "status": "failed",
+      "reason": "MTP draft context caused 0.50MB swap growth before measured prefill; watchdog stopped own R5 process"
+    }
+  ]
+}

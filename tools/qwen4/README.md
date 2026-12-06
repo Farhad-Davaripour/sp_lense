@@ -15,8 +15,13 @@ Research5's ignored `.local/qwen4-35b-a3b/` tree.
   text blocks; no Qwen3.8 adapter can be reused.
 - Runtime: a hash-pinned local copy of Unsloth's
   [`mlx_qwen4_moe.py`](https://github.com/unslothai/unsloth/blob/main/studio/backend/core/inference/mlx_qwen4_moe.py)
-  patch, installed MLX/MLX-LM, and Unsloth Zoo's
-  [MLX LoRA adapter helper](https://github.com/unslothai/unsloth-zoo/blob/main/unsloth_zoo/mlx/loader.py).
+  patch and the pinned official [MLX-LM LoRA converter](https://github.com/ml-explore/mlx-lm/blob/3c5fda5c25b7a0822fbd5db7d4b9223a6f9a18ca/mlx_lm/tuner/utils.py)
+  at commit `3c5fda5c25b7a0822fbd5db7d4b9223a6f9a18ca`. The installed
+  converter, LoRA layer, and MoE layer sources are checked against their
+  measured SHA-256 values before any model load. This avoids installing
+  Unsloth Zoo's release dependency bounds, which conflict with the pinned
+  Qwen4 MLX-LM and Transformers runtime. The model artifact remains Unsloth's;
+  LoRA attachment uses MLX-LM's own [`LoRASwitchLinear`](https://github.com/ml-explore/mlx-lm/blob/3c5fda5c25b7a0822fbd5db7d4b9223a6f9a18ca/mlx_lm/tuner/lora.py).
   The patch can read raw per-expert HF tensors, but **the pinned Unsloth MLX
   artifact actually stores three quantized `mlp.switch_mlp` projections per
   block:** `gate_proj`, `up_proj`, and `down_proj`, each with weight, scales,
@@ -55,6 +60,10 @@ The first **metadata** mode needs only the local model directory. It reads
 loading weights into MLX. A mixed-quantized checkpoint must explicitly
 declare four-bit settings in its config.
 
+The **runtime** mode performs the same metadata audit, then imports and
+hash-checks the installed MLX-LM converter on the Mac Mini. It loads no
+model weights and needs no model lease. Run it before `modules`.
+
 The **modules** and **one-step** modes additionally require:
 
 1. `--identity-manifest`: a JSON object with schema
@@ -87,6 +96,10 @@ the lease receipt.
 python3 -B tools/qwen4/qualify.py metadata \
   --model-dir .local/qwen4-35b-a3b/models/<mlx-checkpoint> \
   --run-dir .local/qwen4-35b-a3b/qualification/<fresh-metadata-id>
+
+python3 -B tools/qwen4/qualify.py runtime \
+  --model-dir .local/qwen4-35b-a3b/models/<mlx-checkpoint> \
+  --run-dir .local/qwen4-35b-a3b/qualification/<fresh-runtime-id>
 
 python3 -B tools/qwen4/qualify.py modules --preset expert_bank --rank 4 \
   --model-dir .local/qwen4-35b-a3b/models/<mlx-checkpoint> \

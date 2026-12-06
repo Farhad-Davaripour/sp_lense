@@ -46,6 +46,19 @@ class QualificationTests(unittest.TestCase):
         self.assertTrue(all("mlp.switch_mlp.gate_proj" in row for row in full))
         self.assertTrue(all("mlp.switch_mlp.gate_proj" not in row for row in shared))
 
+    def test_pinned_mlx_lm_layer_contract_requires_exactly_40(self):
+        class Model:
+            pass
+
+        model = Model()
+        with self.assertRaisesRegex(qualify.GateError, "model.layers"):
+            qualify.language_layers(model)
+        model.layers = [object() for _ in range(39)]
+        with self.assertRaisesRegex(qualify.GateError, "exactly 40"):
+            qualify.language_layers(model)
+        model.layers.append(object())
+        self.assertEqual(len(qualify.language_layers(model)), 40)
+
     def test_index_audit_recognizes_stacked_expert_banks(self):
         with tempfile.TemporaryDirectory(dir=qualify.LOCAL) as folder:
             root = Path(folder)
