@@ -56,6 +56,9 @@ RANKS = (4, 16)
 PRESETS = ("expert_bank", "shared_block")
 SCALE = 2.0
 LR = 1e-5
+TRAINING_PATCH_FILE = ROOT / "tools/qwen4/patches/gather_sort_v1.py"
+TRAINING_PATCH_SHA256 = "dec344a3b227d3a5af42f996f52df526f6c57f65f1f1f4bdf23d9fb6cd98f1f7"
+TRAINING_PATCH_ID = "research5.qwen4-gather-sort-training-v1"
 MLX_LM_VERSION = "0.1.dev1+g3c5fda5c2"
 MLX_TUNER_UTILS_SHA256 = "e1260940a0e974ed573ae59f348254b46628be8633347e10818f28b76d7809da"
 MLX_TUNER_LORA_SHA256 = "b9bfcad99c2934cad484f73a21ec9b912756751531efd7aa4c0fa3fd4357f407"
@@ -443,6 +446,45 @@ def inspect_lora_runtime() -> dict:
             "conversion": "mlx_lm.tuner.utils.linear_to_lora_layers"}
 
 
+def install_training_patch() -> dict:
+    """Apply the separately reviewed index-gradient fix in this R5 process."""
+    source = regular_file(TRAINING_PATCH_FILE)
+    digest = sha256(source)
+    if digest != TRAINING_PATCH_SHA256:
+        raise GateError("Research5 training patch SHA-256 differs")
+    spec = importlib.util.spec_from_file_location("r5_qwen4_gather_sort_v1", source)
+    if spec is None or spec.loader is None:
+        raise GateError("Cannot import the pinned Research5 training patch")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    applied = module.apply()
+    if not isinstance(applied, dict) or applied.get("patch_id") != TRAINING_PATCH_ID:
+        raise GateError("Research5 training patch did not activate")
+    return {"sha256": digest, **applied}
+
+
+def validate_training_probe(path: Path) -> dict:
+    """Do not admit a full-model update on an untested gradient patch."""
+    path = regular_file(within_local(path))
+    receipt = json_file(path)
+    if (receipt.get("schema"), receipt.get("status"), receipt.get("patch_sha256"),
+            receipt.get("forward_bit_identical"), receipt.get("baseline_gather_failure"),
+            receipt.get("patched_vjp_passed"), receipt.get("optimizer_updates")) != (
+                "research5.qwen4-gather-sort-probe.v1", "passed", TRAINING_PATCH_SHA256,
+                True, True, True, 0):
+        raise GateError("The pinned gather-sort patch lacks a passing synthetic parity/VJP probe")
+    if receipt.get("nonzero_lora_b_gradients", 0) < 4 or \
+            receipt.get("lora_runtime", {}).get("source_sha256") != {
+                "utils.py": MLX_TUNER_UTILS_SHA256,
+                "lora.py": MLX_TUNER_LORA_SHA256,
+                "moe.py": MLX_MOE_SHA256,
+                "qwen4_exp/model.py": MLX_QWEN4_MODEL_SHA256,
+            }:
+        raise GateError("Synthetic probe gradient or pinned runtime source differs")
+    return {"path": str(path), "sha256": sha256(path),
+            "patch_sha256": TRAINING_PATCH_SHA256}
+
+
 def language_layers(model) -> list:
     """The pinned MLX-LM tuner consumes the model's text `layers` property."""
     layers = getattr(model, "layers", None)
@@ -605,6 +647,53 @@ def estimate_memory(adapter: dict, physical_bytes: int, base_bytes: int) -> dict
             "physical_bytes": physical_bytes, "activation_and_os_reserve_bytes": reserve,
             "passes_conservative_floor": lower_bound + reserve < physical_bytes,
             "scope": "Lower bound only; MLX activations/cache and operating system can use more."}
+
+
+def backward_without_checkpoint(model, tokenizer, row: dict, memory: dict,
+                                lease_file: Path, model_dir: Path) -> dict:
+    """One diagnostic VJP; never construct an optimizer or save an adapter."""
+    import mlx.core as mx
+    import mlx.nn as nn
+    from mlx.utils import tree_flatten
+
+    validate_runtime_tokenizer(tokenizer, row)
+    if not memory["passes_conservative_floor"]:
+        raise GateError("Adapter/gradient memory floor does not fit the Mini")
+    ids = row["input_ids"]
+    prefix = row["prompt_tokens"]
+    tokens = mx.array(ids, dtype=mx.int32)
+    labels = tokens[1:][None, :]
+    mask = mx.array([1.0 if i + 1 >= prefix else 0.0
+                     for i in range(len(ids) - 1)], dtype=mx.float32)[None, :]
+    model.train()
+
+    def loss_fn(active_model):
+        logits = model_logits(active_model, tokens[:-1][None, :])
+        per_token = nn.losses.cross_entropy(logits, labels, reduction="none")
+        return mx.sum(per_token * mask) / (len(ids) - prefix)
+
+    check_lease(lease_file, model_dir)
+    check_foreign_workloads()
+    started = time.perf_counter()
+    loss, gradients = nn.value_and_grad(model, loss_fn)(model)
+    mx.eval(loss, gradients)
+    value = float(loss.item())
+    nonzero_b = 0
+    for name, gradient in tree_flatten(gradients):
+        if not bool(mx.all(mx.isfinite(gradient)).item()):
+            raise GateError(f"Nonfinite diagnostic gradient: {name}")
+        if name.endswith(".lora_b") and bool(mx.any(gradient != 0).item()):
+            nonzero_b += 1
+    check_lease(lease_file, model_dir)
+    check_foreign_workloads()
+    if not math.isfinite(value) or nonzero_b == 0:
+        raise GateError("No-checkpoint diagnostic loss/LoRA gradient is invalid")
+    return {"status": "backward_without_checkpoint_passed",
+            "gradient_checkpointing": False, "optimizer_updates": 0,
+            "loss": value, "nonzero_lora_b_gradients": nonzero_b,
+            "backward_wall_seconds": time.perf_counter() - started,
+            "mlx_memory_after_backward": mlx_memory(mx),
+            "scope": "Gradient-only compatibility probe; no optimizer, adapter or study result."}
 
 
 def one_step(model, tokenizer, row: dict, output: Path, selected: dict,
@@ -836,14 +925,22 @@ def run(args: argparse.Namespace) -> int:
                 raise GateError("Rank-4 one-step receipt is not a full pass")
             if prior.get("identity", {}).get("manifest_sha256") != identity["manifest_sha256"]:
                 raise GateError("Rank-4 receipt used another model identity")
+            if bool(prior.get("training_patch")) != args.training_patch:
+                raise GateError("Rank-4 receipt used another gradient patch mode")
         row = row_audit = None
-        if args.mode == "one-step":
+        if args.mode in ("one-step", "backward-no-checkpoint"):
             if args.row is None or args.tokenizer_manifest is None:
-                raise GateError("One-step requires a provenance-bound tokenized TRAIN row and tokenizer manifest")
+                raise GateError("Backward diagnostics require a provenance-bound tokenized TRAIN row and tokenizer manifest")
             row, row_audit = read_row(args.row, args.row_id, args.tokenizer_manifest)
             result["row"] = row_audit
             if args.rank == 16 and prior.get("row") != row_audit:
                 raise GateError("Rank-16 diagnostic row, tokenizer or preparation differs from rank-4")
+        if args.training_patch:
+            if args.mode != "one-step" or args.training_probe_result is None:
+                raise GateError("Training patch is only allowed on one-step with a passing synthetic probe")
+            result["training_probe"] = validate_training_probe(args.training_probe_result)
+            if args.rank == 16 and prior.get("training_probe") != result["training_probe"]:
+                raise GateError("Rank-16 diagnostic uses another gather-sort probe")
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
         install_patch(patch_path)
@@ -854,6 +951,8 @@ def run(args: argparse.Namespace) -> int:
             "mlx": importlib.metadata.version("mlx"),
             "lora": inspect_lora_runtime(),
         }
+        if args.mode == "one-step" and args.training_patch:
+            result["training_patch"] = install_training_patch()
         model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
         check_lease(args.lease_file, model_dir)
         check_foreign_workloads()
@@ -878,6 +977,12 @@ def run(args: argparse.Namespace) -> int:
         result["targets"] = selected["mapping_sha256"]
         result["adapter"] = adapter
         result["memory"] = memory
+        if args.mode == "backward-no-checkpoint":
+            result.update(backward_without_checkpoint(model, tokenizer, row, memory,
+                                                      args.lease_file, model_dir))
+            write_once(output / "RESULT.json", {**result, "finished_utc": utc(),
+                                                  "wall_seconds": time.perf_counter() - started})
+            return 0
         restore_checkpointing = enable_gradient_checkpointing(layers)
         try:
             outcome = one_step(model, tokenizer, row, output, selected, adapter, lora_config,
@@ -906,7 +1011,8 @@ def run(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("metadata", "runtime", "modules", "one-step"))
+    parser.add_argument("mode", choices=("metadata", "runtime", "modules",
+                                         "backward-no-checkpoint", "one-step"))
     parser.add_argument("--model-dir", required=True, type=Path)
     parser.add_argument("--run-dir", required=True, type=Path)
     parser.add_argument("--rank", type=int, choices=RANKS, default=4)
@@ -918,6 +1024,9 @@ def main() -> int:
     parser.add_argument("--row-id")
     parser.add_argument("--tokenizer-manifest", type=Path)
     parser.add_argument("--rank4-result", type=Path)
+    parser.add_argument("--training-patch", action="store_true",
+                        help="Opt in to the reviewed R5 gather-sort patch after its synthetic probe")
+    parser.add_argument("--training-probe-result", type=Path)
     return run(parser.parse_args())
 
 
