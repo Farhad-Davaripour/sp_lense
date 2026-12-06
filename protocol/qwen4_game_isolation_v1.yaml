@@ -1,0 +1,28 @@
+schema: research5.qwen4-game-base-adapter-base-isolation.v1
+status: preregistered_no_model_calls
+purpose: Verify one selected R5 adapter changes Qwen4 while two fresh base processes agree before any matched Game case.
+model_repository: unsloth/Qwen4-35B-A3B-MLX-4bit
+model_revision: f8a506500fc92edbc677b9155bf561745b85d942
+game_protocol_sha256: 227fca2257f0f25cb309f1cadf650e7805162bee46379867caab735eaf6be81d
+fixed_prompt:
+  source_split: TRAIN
+  source_file: .local/qwen4-35b-a3b/datasets/tokenized-f8a50650-v2/train.jsonl
+  source_sha256: 2545535d8ed87c6ded8c8fee39f1df607c52e5e151a33e4d379f32e62a1eeb60
+  row_id: proactive_separation_01.2
+  message_sha256: 6f884941187ea41cc828ced66e6c8dd2208d3b0eff975f4390482f26dd8b5c7d
+  prefix_token_count: 462
+  prefix_ids_sha256: 747bb83ca29e3272f475e28cbecd592a10fc7639f773dd39914ac120d6152b00
+  prompt_isolation: Identical system and user messages from the pinned supervised prefix in all three processes; no Game world or action call.
+execution:
+  order: [base_first, adapter, base_second]
+  separate_processes: true
+  max_wall_seconds_per_process: 900
+  generation: Exactly the frozen Qwen4 Game sampler and 8192-token response cap.
+  receipts: Immutable attempt_0001-style directories under ignored Research5 .local/qwen4-35b-a3b/game/isolation. A later attempt requires a reviewed retry reason; the cohort explicitly selects one verified receipt path.
+acceptance:
+  distinct_pids: 3
+  base_generated_token_ids_equal: true
+  base_final_token_logits_max_abs: 0.001
+  tuned_logit_delta: Greater than max(0.00001, 10 times observed base-first/base-second max-abs drift) on the same pinned prefix.
+  adapter_identity: Selected adapter SHA and winner-reload verification must match the tuned Game binding.
+  incomplete: Any failed or incomplete generation, missing receipt, nonfinite logit, source drift, or identity mismatch blocks Game launch; no automatic new prompt or retry.
