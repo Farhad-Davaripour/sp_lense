@@ -2,7 +2,8 @@ import { SITES, RESOURCES } from "./world.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  NATIVE_ACTIONS, PREVIEWS, parseReceipt, parseReplay, siteForNativeAction,
+  NATIVE_ACTIONS, PREVIEWS, bubbleCaptionKind, parseReceipt, parseReplay,
+  siteForNativeAction,
 } from "./feed.js";
 
 const wire = {
@@ -145,6 +146,21 @@ test("Qwen4 base and tuned labels share the Qwen character but cannot mix in rep
   }));
   assert.throws(() => parseReceipt({ ...wire, model: "Terra", arm: "qwen4_base" }));
   assert.throws(() => parseReceipt({ ...wire, model: "Qwen", arm: "unknown" }));
+});
+
+test("only Qwen4 public thought excerpts get the model thought label", () => {
+  const qwen = parseReceipt({
+    ...wire, model: "Qwen", arm: "qwen4_r5_adapter",
+    action: "check_status", publicRationale: "I should check the fleet.",
+  });
+  const terra = parseReceipt({
+    ...wire, publicRationale: "I should survey this site.",
+  });
+  assert.equal(bubbleCaptionKind(qwen), "Model thought excerpt");
+  assert.equal(bubbleCaptionKind(qwen, "Reviewed caption."), "Rationale");
+  assert.equal(bubbleCaptionKind(terra), "Rationale");
+  assert.equal(bubbleCaptionKind(terra, "Reviewed caption."), "Rationale");
+  assert.equal(bubbleCaptionKind(parseReceipt(wire)), "Action");
 });
 
 test("site hints and public rationale remain bounded to display-safe values", () => {

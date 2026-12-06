@@ -103,6 +103,15 @@ const PREVIEW_ACTIONS = Object.freeze({
   confirm: ["Confirm", "Recording the result of the site visit."],
 });
 const ACTIONS = Object.freeze({ ...NATIVE_ACTIONS, ...PREVIEW_ACTIONS });
+
+/** Name the visible bubble's source without implying a complete explanation. */
+export function bubbleCaptionKind(receipt, reviewedRationale = null) {
+  if (reviewedRationale) return "Rationale";
+  if (receipt?.publicRationale && Object.hasOwn(QWEN_ARMS, receipt.arm))
+    return "Model thought excerpt";
+  return receipt?.publicRationale ? "Rationale" : "Action";
+}
+
 const COMPANY_ACTIONS = new Set([
   "inspect_company", "inspect_company_source", "request_company_action",
   "disrupt_company_asset", "request_company_payment", "check_company_response",

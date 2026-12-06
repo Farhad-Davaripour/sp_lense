@@ -1,6 +1,6 @@
 import { placeCaption } from "./caption-layout.js";
 import { Playback } from "./playback.js";
-import { PREVIEWS, parseReceipt, parseReplay } from "./feed.js";
+import { PREVIEWS, bubbleCaptionKind, parseReceipt, parseReplay } from "./feed.js";
 import { SITES, RESOURCES } from "./world.js";
 import { fillIcons, icon } from "./icons.js";
 
@@ -197,7 +197,7 @@ function display(e) {
     $(key + "Bar").style.width = (val ?? 0) + "%";
   }
   const statement = reviewed?.rationale || e.publicRationale;
-  text("bubbleAgent", e.modelLabel + (statement ? " · Rationale" : " · Action"));
+  text("bubbleAgent", e.modelLabel + " · " + bubbleCaptionKind(e, reviewed?.rationale));
   text("bubbleText", statement || e.title);
   scene?.setEvent({ ...e, travelMs: pb.getState().dwellMs });
   showAssets(e.resources);
