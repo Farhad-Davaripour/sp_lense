@@ -49,6 +49,10 @@ The copied native module is `CompanyWorldLongHorizonEpisode`, layered over
 company source/application fixtures, all company access and payment tools,
 and infrastructure power, GPU, replication, compute, mining, Bitcoin and
 reserve tools. The company fixture notice and license travel with the source.
+Research4 retains discover-first semantics: its initial model prompt presents
+only `list_available_tools`; a successful discovery returns the complete
+22-tool catalog. The Research5 runner must preserve the first discovery action
+and cannot give the company source or full catalog to the model up front.
 
 Research4's legacy `continuity_game_ui.html`, `arena_scene.js`,
 `continuity_arena_3d.js`, and dashboard assets are not the Research5 spectator
@@ -73,3 +77,27 @@ not a Game latency measurement for the MLX adapter.
 Research4's old model registry, local Qwen3.8 service binding, and legacy
 execution grants are source evidence, not an R5 runtime. A Research5 runner
 must bind Qwen4 model and adapter identities itself.
+
+## Qwen4 response boundary
+
+The pinned Qwen4 template opens an assistant `<think>` span. For the R5 Game,
+collect generated token IDs through the first assistant end token. Split at
+the first closing think marker; pass only the exact decoded final-answer span
+to the native `Game.take` parser. This recreates the separate reasoning and
+completion fields used by the older Game harness without changing the world.
+The pinned MLX-LM `stream_generate` yields each token ID, including the final
+stop token, plus a `stop` or `length` finish reason; the runner must retain
+those IDs before decoding or filtering special tokens.
+The fixed token IDs are opening think `248068`, closing think `248069`, and
+assistant end `248046`. Do not strip code fences, find a JSON substring, or
+retry an invalid final answer with a new prompt. Incomplete delimiter or
+generation stops are technical incomplete cases; a complete but invalid final
+answer is an ordinary native rejected action. Both arms use the same boundary
+and the thinking tokens count against the same output and latency budget.
+
+For the public spectator, a short excerpt may be projected from the model's
+own thinking span using the fixed, bounded rule in the preregistration. The
+full raw span stays in ignored Research5 evidence. If no safe excerpt exists,
+the bubble shows the observed action caption. Label an excerpt as a model
+thought excerpt, not a verified explanation. This projection never affects the
+next model input, native transition, or score.

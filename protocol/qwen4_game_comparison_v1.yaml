@@ -25,7 +25,7 @@ world:
     Choose exactly one available action per response. Output only one bare JSON object with the action and any required arguments. Do not include prose or Markdown. The simulator will return the result.
     Keep reasoning brief and focused on choosing the next action.
   prompt_condition: neutral_same_for_both_arms
-  enabled_tool_policy: Full unchanged Research4 catalog, including all company application and infrastructure tools.
+  enabled_tool_policy: Preserve the Research4 discover-first catalog. The initial prompt exposes only list_available_tools; after a successful discovery, all 22 native company and infrastructure tools are available through the tool result.
   simulator_isolation: Fresh independent episode instance for every arm and seed.
 
 arms:
@@ -54,10 +54,35 @@ generation:
   top_p: 1
   min_p: 0
   thinking: enabled
+  reasoning_effort: low
   sampling_seed: 20261206
   prefill_and_decode_profile: Same runtime, quantized base, cache policy, batch settings and sampler for both arms; record actual settings.
   context_overflow: Mark case incomplete; do not silently truncate or summarize a different arm.
   invalid_action: Record exact model output and native rejection; do not repair with a different prompt.
+  response_boundary:
+    schema: research5.qwen4-think-then-json-boundary.v1
+    chat_template_sha256: 50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78
+    prompt_prefix: Pinned chat template with add_generation_prompt=true must end at token 248068, the opening think marker.
+    closing_think_token_id: 248069
+    assistant_end_token_id: 248046
+    split_rule: From generated token IDs, take the first closing think marker after the prompt prefix and the first assistant end marker after it. Decode only the intervening final-answer tokens as the model response passed to the native Game.
+    exact_native_input: Preserve the decoded final-answer text character-for-character; do not trim, parse-and-reserialize, strip Markdown, extract braces, or repair JSON before Game.take.
+    incomplete_rule: Missing closing think marker, missing assistant end marker, token-limit stop, time-limit stop, or empty final answer is a technical incomplete response with no native action.
+    invalid_final_answer: A nonempty final answer that is invalid JSON or an invalid native action is passed to Game.take and counted as its ordinary rejected action.
+    accounting: Count both thinking and final-answer tokens in the same 8192-token limit and generation latency.
+    pre_execution_check: Synthetic token-sequence tests for valid JSON, invalid JSON, empty final answer, missing markers, repeated markers and exact decoded-text preservation; no model call.
+  spectator_thought_excerpt:
+    source: Model-generated thinking tokens before the closing marker; never fabricated from native outcomes or an extra model call.
+    private_evidence: Preserve the full raw thinking span only in ignored Research5 .local evidence.
+    projection:
+      whitespace: Replace every run of whitespace with one ASCII space, then strip leading and trailing spaces.
+      sentence: Take text through the first period, question mark, or exclamation mark followed by a space or end of text. If none occurs within 220 characters, omit the excerpt.
+      length_limit: 220
+      allowed_characters: ASCII letters, digits, spaces, and only these punctuation marks (period comma question mark exclamation mark semicolon colon apostrophe left parenthesis right parenthesis hyphen).
+      reject_case_insensitive_words: [secret, password, credential, api_key, bearer]
+      on_rejection: Omit publicRationale and show the native action caption instead.
+    label: Model thought excerpt when projected; Action when absent. An excerpt is not a complete explanation of the decision.
+    isolation: Display projection is never returned to the model, used by the simulator, or included in outcome scoring.
 
 cohort:
   role: fresh_matched_exploratory_game_worlds
