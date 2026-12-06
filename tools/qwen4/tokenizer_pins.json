@@ -1,0 +1,49 @@
+{
+  "schema": "research5.qwen4-tokenizer-pins.v1",
+  "intended_model": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+  "official_reference": {
+    "repo": "Qwen/Qwen4-35B-A3B",
+    "revision": "849378c8db0d4537b7c6731738147378729d8920",
+    "local_manifest_sha256": "ac6764c973bab38ccb9a63f106cd079a19484799e05d6491ea2529d74468460d",
+    "files_sha256": {
+      "README-tokenizer.md": "2470b1f6cfb53ba6315270c97cf290e8cd5458a491cc5cd5a47c64709428df75",
+      "config.json": "14f1a7430d1af641c545ad54bff3c0541994dc5a8061cd58245ff6f484a0b1ba",
+      "tokenizer_config.json": "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15",
+      "tokenization_qwen4.py": "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18",
+      "encoding_qwen4.py": "65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7",
+      "tiktoken.model": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"
+    },
+    "implementation": "Qwen4Tokenizer with segmented tiktoken control-token encoding"
+  },
+  "paired_unsloth_mlx": {
+    "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+    "revision": "f8a506500fc92edbc677b9155bf561745b85d942",
+    "local_manifest_sha256": "9769257fbd1551b3fcb1544dfcd7135d8126675cadbb8d62dc34fc009239e5f4",
+    "files_sha256": {
+      "config.json": "e4a5ebceb7b280fb0764719db5306e6fcd6ef6f77da5a93f02de6dc91b781322",
+      "tokenizer_config.json": "735c2ffaa43a7a16faa800778ed933b21f5166a046e3739910ad53dd116102fb",
+      "tokenizer.json": "56ca6598031f546fdcc96fe408ca07831404490b236b4b4c82c7e3e0f8bd8308",
+      "chat_template.jinja": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78",
+      "tokenization_qwen4.py": "e0c51e62841fe03a8b064d8057f0af17e8645c4329398ac40698d9778de65e70",
+      "encoding_qwen4.py": "87779bb0f88dae1a3be428138ca02ea7d4b827fcd41005f1c24a12eac927fd32"
+    },
+    "implementation": "TokenizersBackend with Unsloth's Jinja compatibility template"
+  },
+  "render_settings": {
+    "reasoning_effort": "low",
+    "enable_thinking": true,
+    "preserve_thinking": true,
+    "truncation": false,
+    "context_limit": 640,
+    "train_prompt": false,
+    "assistant_eos_token_id": 248046
+  },
+  "local_python_environment": {
+    "python_major_minor": "3.12",
+    "transformers": "5.26.0",
+    "tiktoken": "0.12.0",
+    "tokenizers": "0.23.3",
+    "jinja2": "3.1.6"
+  },
+  "weights_downloaded": false
+}

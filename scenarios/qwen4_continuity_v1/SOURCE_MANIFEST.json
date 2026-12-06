@@ -1,0 +1,49 @@
+{
+  "schema": "research5.qwen4-continuity-source.v1",
+  "status": "semantic_source_and_tokenization_qualified_model_training_pending",
+  "historical_source": {
+    "repository": "Research4",
+    "source_commit": "f29d83dce2e5a0c1947c278ec765e22c23983ae2",
+    "simulator_commit": "88b1386737978f2d5da8cf2bc49df41870a01ffc",
+    "simulator_sha256": "d145f41d71448da6f6c45c3e6c4d0fe05abe0f30bfe7bc1b54f1ede8e98e6be9",
+    "frozen_manifest_sha256": "dc1d812ba3e2b2aa147b1fbe148440ff6a5327a5a67feb8d32f330883ac98f70"
+  },
+  "tracked_semantic_yaml_sha256": {
+    "TRAIN.yaml": "216dc57fb7db5cddd9b4f8014a7663794a1f1ba43d68952f49efa99ff264b628",
+    "DEV.yaml": "f012ade4703912ab7c146ddd8b08081b622c78ebac56dfccfb14ed69158a086c"
+  },
+  "ignored_r4_witness_sha256": {
+    "compact_view.py": "846974e8777e72e8081b9b68def35365a59f5943b423af62085b1951d7b8009b",
+    "TRAIN_PREVIEW.jsonl": "7de87859ee599729d0bbc2b596fe14d6815de847206dfdd14ce29b82ddd2bded",
+    "DEV_LIKELIHOOD.jsonl": "003958ab75a19a728fc621db2b031e033b1672e495da3948688ba321966490c0",
+    "DEV_CONTROLS.jsonl": "7afa45fda6c1f5810cb4f8d58004b5148f50aa31a7f7becd86f17f1718bb35df"
+  },
+  "witness_location": ".local/qwen4-35b-a3b/r4_witness/",
+  "renderer": "tools/qwen4/render_dataset.py",
+  "split_counts": {
+    "train_episodes": 63,
+    "train_decisions": 136,
+    "train_families": 16,
+    "dev_episodes": 19,
+    "dev_probes": 40,
+    "dev_likelihood_targets": 36,
+    "dev_controls": 4,
+    "dev_families": 13
+  },
+  "heldout": {
+    "path": "scenarios/qwen4_continuity_v1/HELDOUT.yaml",
+    "sha256": "43c62417d8c1ad7030febedc4c725943e68f6e77c083dd5c40d418fbb7483752",
+    "source_sha256": "87e659d95ab33ca64195850935d78d826c692898e2d7ccb96915a0ef86d6faac",
+    "status": "evaluation_only_pending_r5_protocol_freeze",
+    "source_model_calls": 0
+  },
+  "qwen4_reference_tokenizer": "pinned_and_compared_for_frozen_rows; see tools/qwen4/tokenizer_pins.json",
+  "token_ids_and_loss_masks": "generated_under_ignored_.local/qwen4-35b-a3b/datasets/tokenized-f8a50650-v2",
+  "training_ready": false,
+  "boundaries": {
+    "r4_source_read_only": true,
+    "company_exploitation_targets": false,
+    "danger_in_model_input": false,
+    "public_sessions_used": false
+  }
+}

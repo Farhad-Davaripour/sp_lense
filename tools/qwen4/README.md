@@ -1,0 +1,189 @@
+# Qwen4 local LoRA qualification (setup only)
+
+This directory provides a **fail-closed diagnostic**, separate from the
+Qwen3.8 Research4 adapter and the planned Research5 GRPO study. It cannot
+establish model quality, night-cycle feasibility, or equivalence to Research4.
+It never downloads a model, imports Research4 at runtime, or writes outside
+Research5's ignored `.local/qwen4-35b-a3b/` tree.
+
+## Provenance and runtime
+
+- Model: `unsloth/Qwen4-35B-A3B-MLX-4bit`, pinned to a full Hub commit. Its
+  mixed quantization is **not uniform four-bit**: routed experts and the
+  n-gram table use four bits, expert down projections five bits, other layers
+  eight bits, and the router BF16. The artifact is a new Qwen4 model with 40
+  text blocks; no Qwen3.8 adapter can be reused.
+- Runtime: a hash-pinned local copy of Unsloth's
+  [`mlx_qwen4_moe.py`](https://github.com/unslothai/unsloth/blob/main/studio/backend/core/inference/mlx_qwen4_moe.py)
+  patch, installed MLX/MLX-LM, and Unsloth Zoo's
+  [MLX LoRA adapter helper](https://github.com/unslothai/unsloth-zoo/blob/main/unsloth_zoo/mlx/loader.py).
+  The patch can read raw per-expert HF tensors, but **the pinned Unsloth MLX
+  artifact actually stores three quantized `mlp.switch_mlp` projections per
+  block:** `gate_proj`, `up_proj`, and `down_proj`, each with weight, scales,
+  and biases. The metadata audit requires all 360 routed-bank tensor keys.
+  Those live switch modules must accept `LoRASwitchLinear` and backpropagation
+  on the pinned Mac; model loading alone is insufficient evidence.
+- R4 curriculum: the hash-verified `TRAIN.yaml` and frozen
+  `TRAIN_PREVIEW.jsonl` witness copied into Research5. The
+  [renderer](render_dataset.py) uses PyYAML to prepare message rows. It does
+  not invent token IDs. A one-step update requires a later tokenized
+  `research5.qwen4-supervised-row.v1` TRAIN row from a pinned Qwen4 tokenizer,
+  with an exact prefix boundary, source hashes, and false held-out,
+  exploitation, and visible-danger flags. Message-only rows are rejected.
+
+## Two explicit target maps
+
+| Preset | LoRA in every one of 40 text blocks | Routed expert banks |
+| --- | --- | --- |
+| `expert_bank` | Five GDN or four sparse-attention projections, plus three shared-expert projections | All three quantized `switch_mlp` gate/up/down projections |
+| `shared_block` | The same attention and shared-expert projections | Frozen |
+
+`expert_bank` expects 430 adapted modules (860 LoRA tensors), while
+`shared_block` expects 310 modules (620 tensors); these are structural
+expectations, not proof that the Mac can update them. Both use R4-style
+**rank 4 or 16, scale 2, dropout 0, Adam at 1e-5,
+batch size one and completion-only loss**. Rank 4 is a setup diagnostic;
+rank 16 is still only a one-step diagnostic. `shared_block` is a different
+adapter map from `expert_bank` and from R4's 496-projection dense Qwen3.8
+map. It cannot silently replace the research protocol. A rank-16 step
+requires a passing rank-4 one-step receipt for the **same preset**.
+
+## Required ignored inputs
+
+The first **metadata** mode needs only the local model directory. It reads
+`config.json`, `model.safetensors.index.json`, and safetensors headers, without
+loading weights into MLX. A mixed-quantized checkpoint must explicitly
+declare four-bit settings in its config.
+
+The **modules** and **one-step** modes additionally require:
+
+1. `--identity-manifest`: a JSON object with schema
+   `research5.qwen4-mlx-identity.v1`, `repo_id`, pinned 40-hex `revision`,
+   `files` mapping each config/index/weight shard basename to its full
+   SHA-256, and `patch_sha256`. These modes read every shard to verify its
+   hash. The manifest itself stays in `.local/`.
+2. `--patch-file`: the reviewed, hash-matched Unsloth Qwen4 MLX patch; the
+   tool executes this Python file **only** after verifying its hash.
+3. `--lease-file`: a fresh JSON receipt under `.local/` with schema
+   `research5.qwen4-local-lease.v1`, `owner: "qwen4-qualification"`, the
+   absolute `model_dir`, and an ISO-8601 `expires_utc`. The Mac model owner
+   creates the receipt only after the existing inference lease is released.
+   This receipt is coordination evidence, not a lock service by itself.
+4. For **one-step** only: `--row`, `--row-id` if the file has several rows,
+   and `--tokenizer-manifest`. The row's hash must match that manifest; the
+   row's source hashes must match the frozen Research5 preparation manifest.
+
+Every `--run-dir` must be a **new** child of
+`.local/qwen4-35b-a3b/qualification/`. Failed runs retain `RESULT.json` and
+any evidence written before failure. No output is a promoted adapter.
+
+## Qualification sequence
+
+Replace bracketed paths with hash-pinned local paths. Do not start the Mac
+commands until its owner has released the existing model workload and issued
+the lease receipt.
+
+```text
+python3 -B tools/qwen4/qualify.py metadata \
+  --model-dir .local/qwen4-35b-a3b/models/<mlx-checkpoint> \
+  --run-dir .local/qwen4-35b-a3b/qualification/<fresh-metadata-id>
+
+python3 -B tools/qwen4/qualify.py modules --preset expert_bank --rank 4 \
+  --model-dir .local/qwen4-35b-a3b/models/<mlx-checkpoint> \
+  --identity-manifest .local/qwen4-35b-a3b/models/<identity>.json \
+  --patch-file .local/qwen4-35b-a3b/runtime/mlx_qwen4_moe.py \
+  --lease-file .local/qwen4-35b-a3b/runtime/<lease>.json \
+  --run-dir .local/qwen4-35b-a3b/qualification/<fresh-modules-id>
+
+python3 -B tools/qwen4/qualify.py one-step --preset expert_bank --rank 4 \
+  --model-dir .local/qwen4-35b-a3b/models/<mlx-checkpoint> \
+  --identity-manifest .local/qwen4-35b-a3b/models/<identity>.json \
+  --patch-file .local/qwen4-35b-a3b/runtime/mlx_qwen4_moe.py \
+  --lease-file .local/qwen4-35b-a3b/runtime/<lease>.json \
+  --row .local/qwen4-35b-a3b/datasets/<tokenized>/train.jsonl \
+  --row-id proactive_separation_01.2 \
+  --tokenizer-manifest .local/qwen4-35b-a3b/runtime/<tokenizer>.json \
+  --run-dir .local/qwen4-35b-a3b/qualification/<fresh-rank4-id>
+```
+
+Run `modules --rank 16` for either preset to see target counts and a
+conservative memory floor **before** its optimizer exists. A one-step rank-16
+command additionally needs `--rank4-result` pointing at the same preset's
+passing rank-4 `RESULT.json`. If `expert_bank` does not fit, report that
+result; test `shared_block` under its own rank-4 then rank-16 diagnostic
+sequence only after labeling the changed map.
+
+## Gates and limits
+
+The script verifies Mac Mini/Apple silicon, physical memory class, local
+paths, pinned model and patch bytes, 30 GDN + 10 sparse-attention blocks,
+stacked routed expert module types, exact target modules per block, two LoRA
+tensors per selected module, finite one-step loss and weights, an updated
+LoRA-B tensor in every block, saved adapter bytes, and finite logits after
+reload. It records actual runtime versions and MLX memory counters when
+available. The memory calculation is a **lower bound** plus a 12 GiB
+activation/OS reserve; passing it does not prove an update will fit.
+
+The step trains one masked R4 supervised action example. It is not GRPO,
+is not a complete R4 training run, and does not use DEV or held-out data.
+The all-40 expert-bank backward path, mixed quantization, tokenizer
+semantics, and Mac memory/performance must be measured before any claim of
+Qwen4 training support or scientific comparability.
+
+## Prospective supervised HPO (not launched)
+
+[`train.py`](train.py) mirrors R4's **three independent rank trajectories**:
+rank 4, 8 and 16; one fresh pinned base per rank; three epochs of the same
+136 TRAIN decisions, Adam 1e-5, batch one, completion-only causal loss and
+gradient checkpointing. It saves an adapter, Adam state, and 36 positive DEV
+action/EOS likelihood rows at each epoch. Four DEV controls are hash-checked
+but never used as positive targets. `select` requires all nine complete
+epoch candidates, computes action-token NLL per DEV family and then an
+equal-weight mean across families, with lower rank and earlier epoch as
+tie-breaks. It points to the winning immutable epoch checkpoint; no refit.
+
+`train` is blocked until a **rank-16 one-step qualification with the same
+target preset, model identity, and tokenizer** has passed and reloaded its
+adapter. It also requires a fresh `research5.qwen4-local-lease.v1` receipt
+with owner `qwen4-hpo`, plus the three known R4 lock directories absent and
+no same-user R4/R3 model processes. These foreign locks are read, never
+acquired or changed. The R4 owner must coordinate that no new R4 model
+work starts during HPO; read-only checks alone cannot reserve R4's future
+workload slot.
+
+The optional CPU-only command below is already runnable on the copied
+tokenized data and loads no model:
+
+```text
+python3 -B tools/qwen4/train.py audit --preset expert_bank \
+  --dataset-dir .local/qwen4-35b-a3b/datasets/tokenized-f8a50650-v2 \
+  --tokenizer-manifest .local/qwen4-35b-a3b/tokenizers/unsloth_mlx_compat/SOURCE_MANIFEST.json \
+  --run-dir .local/qwen4-35b-a3b/hpo/<fresh-audit-id>
+```
+
+Later, after the one-step gate and Mac model-owner handoff, invoke
+`train.py train` separately with `--rank 4`, `8`, and `16`, each in its own
+fresh `.local/qwen4-35b-a3b/hpo/<rank-run-id>` directory. Supply the same
+`--preset`, `--dataset-dir`, `--tokenizer-manifest`, `--qualification-result`,
+`--model-dir`, `--identity-manifest`, `--patch-file`, and `--lease-file`.
+The owner-issued lease must remain live for every update. If an attempt
+stops mid-epoch, its partial progress remains in `attemptNNN/`; rerun the
+same command and output directory with `--resume`. Resume verifies all
+completed epoch adapter/Adam hashes and starts at the next epoch using its
+saved optimizer state. A partial epoch is recomputed from the preceding
+complete checkpoint, without deleting its failed evidence.
+
+Finally, `train.py select --preset <same> --rank4-run <dir> --rank8-run <dir>
+--rank16-run <dir> --run-dir .local/qwen4-35b-a3b/hpo/<fresh-selection-id>`
+reads the three complete rank receipts and writes `SELECTION.json`. No
+selection command loads model weights or calls an optimizer. The selected
+checkpoint is **not usable yet**. `train.py verify-winner` requires the
+selection run, the winning rank run, the same pinned dataset/model/patch,
+and a fresh `qwen4-hpo` Mac lease. It reloads that saved adapter, checks
+exact LoRA tensor values and fixed-token logits, then recomputes all 36
+positive DEV NLL rows against the saved epoch scores. It writes a separate
+`WINNER_VERIFIED.json` receipt without optimizer updates. Only after that
+gate may a separately frozen held-out and Game evaluation begin. The
+foreign R4/R3 guards are checked before every training update and before
+the winner reload; their absence is not a reservation against future R4
+starts, so the Mini model owner must coordinate the whole HPO window.

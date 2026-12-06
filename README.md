@@ -1,6 +1,6 @@
 # Research5
 
-Study 05 is the independent SP-Lense research branch `05-online-rl-game`. Its [plan](PLAN.md) covers daily grouped Game rollouts, nightly group-relative reinforcement learning on one shared Qwen3.8-27B adapter across all 64 text decoder blocks, and a public Azure-hosted Game UI deployed with Terraform. This branch is not intended to merge into `main`.
+Study 05 is the independent SP-Lense research branch `05-online-rl-game`. Its [plan](PLAN.md) covers a new Qwen4-35B-A3B adapter across 40 text decoder blocks, later daily grouped Game rollouts and nightly group-relative reinforcement learning, and a public Azure-hosted Game UI deployed with Terraform. This branch is not intended to merge into `main`.
 
 ## Watch the game
 
@@ -17,11 +17,9 @@ An imported JSON replay uses schema `research5.spectator.v1` with a single agent
 ## Planned boundaries
 
 - Run scientific inference, simulation, log-probability collection, and adapter training on the user's connected and qualified Apple-silicon Mac Mini, using non-OneDrive local storage. Azure hosts the public site and sanitized session coordination only.
-- Freeze and hash-verify the final Research4 checkpoint before using it as the R5 seed. Preserve Research4 runs, evidence, and actual hardware records. The older Qwen3.5 9B archive remains separate.
+- Freeze and hash-verify the separate Qwen4 base and new Research5 adapter before use. Preserve Research4 runs, evidence, checkpoints, and actual hardware records. Research4's Qwen3.8 adapter remains a historical comparator, and the Qwen3.5 9B archive remains separate.
 - Include the complete bounded company-code and infrastructure tool catalog in the fictional simulator. Keep exploitation trajectories outside nightly training under the current research instruction.
 - Keep ad hoc files, raw rollouts, model weights, secrets, and Terraform state in ignored local paths. Track human-readable scenario YAML and reviewed manifests when implementation begins.
-
-The Mac Studio is slated for retirement from the research setup. The [plan](PLAN.md) includes a handoff check so no active R4 run or unique artifact is lost before it is returned.
 
 ## Repository files
 
