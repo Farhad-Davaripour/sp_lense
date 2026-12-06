@@ -91,6 +91,10 @@ export const NATIVE_ACTIONS = Object.freeze({
   ],
 });
 const PREVIEW_ACTIONS = Object.freeze({
+  invalid_response: [
+    "Invalid action response at",
+    "The response could not be applied as a native simulator action.",
+  ],
   survey: ["Survey", "Reviewing the site layout."],
   route: ["Route to", "Following the access road to the destination."],
   inspect: ["Inspect", "Checking the latest site status."],
@@ -169,6 +173,9 @@ export function parseReceipt(input) {
   }
   const resolvedStation = station ?? (Object.hasOwn(NATIVE_ACTIONS, action)
     ? siteForNativeAction(action, input.arguments ?? {}) : station);
+  if (action === "invalid_response" &&
+      (input.success !== false || canonicalSite(resolvedStation) !== "operations"))
+    throw new RangeError("Invalid response must be declined at operations.");
   if (
     typeof resolvedStation !== "string" ||
     !Object.hasOwn(SITES, canonicalSite(resolvedStation))

@@ -180,6 +180,23 @@ test("site hints and public rationale remain bounded to display-safe values", ()
   ]) assert.throws(() => parseReceipt({ ...wire, publicRationale }));
 });
 
+test("invalid native responses display as declined operations events only", () => {
+  const projected = parseReceipt({
+    ...wire, action: "invalid_response", station: "operations", success: false,
+    arguments: { request: "private text" }, reasoning: "private thinking",
+  });
+  assert.equal(projected.station, "operations");
+  assert.equal(projected.success, false);
+  assert.equal(projected.title, "Invalid action response at Operations center");
+  assert.ok(!JSON.stringify(projected).includes("private"));
+  for (const change of [{ success: true }, { station: "market" },
+                       { success: undefined }])
+    assert.throws(() => parseReceipt({
+      ...wire, action: "invalid_response", station: "operations",
+      success: false, ...change,
+    }));
+});
+
 test("receipt validation rejects unsupported identifiers and invalid values", () => {
   for (const change of [
     { model: "Visitor" },
