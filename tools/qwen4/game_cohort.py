@@ -18,6 +18,7 @@ import time
 import game_case
 import game_inference
 import game_isolation
+import game_source_parity
 
 
 COHORT_SCHEMA = "research5.qwen4-game-cohort-attempt.v1"
@@ -161,9 +162,11 @@ def launch_case(path: Path, *, seconds: int, worker: Path | None = None) -> dict
 
 
 def execute(binding_folder: Path, isolation_receipt: Path,
+            source_parity_receipt: Path,
             *, launch=launch_case) -> dict:
     plan = game_case.protocol()
     game_case.imported_source_hashes()
+    parity = game_source_parity.verify_saved_receipt(source_parity_receipt)
     rows = order(plan)
     paths = validate_bindings(binding_folder, rows)
     first_seed = plan["cohort"]["seeds"][0]
@@ -184,6 +187,9 @@ def execute(binding_folder: Path, isolation_receipt: Path,
               "A fixed Game case already has evidence; no overwrite or retry")
     attempt = {"schema": COHORT_SCHEMA, "status": "started",
                "protocol_sha256": game_inference.PROTOCOL_SHA256,
+               "source_parity_receipt_sha256": game_case.sha(
+                   source_parity_receipt.resolve(strict=True).read_bytes()),
+               "source_parity_snapshot_sha256": parity["copied_snapshot_sha256"],
                "isolation_receipt_sha256": game_case.sha(
                    isolation_receipt.resolve(strict=True).read_bytes()),
                "isolation_attempt_id": isolation["attempt_id"],
@@ -221,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bindings-dir", type=Path)
     parser.add_argument("--isolation-receipt", type=Path)
+    parser.add_argument("--source-parity-receipt", type=Path)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -234,9 +241,11 @@ def main(argv: list[str] | None = None) -> int:
                               "order": [{"seed": seed, "arm": arm}
                                         for seed, arm in rows]}, indent=2))
             return 0
-        if args.bindings_dir is None or args.isolation_receipt is None:
-            raise ValueError("--execute requires --bindings-dir and --isolation-receipt")
-        outcome = execute(args.bindings_dir, args.isolation_receipt)
+        if (args.bindings_dir is None or args.isolation_receipt is None
+                or args.source_parity_receipt is None):
+            raise ValueError("--execute requires bindings, isolation and source parity receipts")
+        outcome = execute(args.bindings_dir, args.isolation_receipt,
+                          args.source_parity_receipt)
         print(json.dumps({"status": outcome["status"],
                           "completed_children": outcome["completed_children"]}))
         return 0 if outcome["status"] == "six_cases_exited" else 2

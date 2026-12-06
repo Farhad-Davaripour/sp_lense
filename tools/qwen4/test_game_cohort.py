@@ -103,6 +103,8 @@ class CohortTests(unittest.TestCase):
             with patch.object(game_cohort.game_case, "ROOT", root), \
                  patch.object(game_cohort.game_case, "protocol", return_value=plan), \
                  patch.object(game_cohort.game_case, "imported_source_hashes", return_value={}), \
+                 patch.object(game_cohort.game_source_parity, "verify_saved_receipt",
+                              return_value={"copied_snapshot_sha256": "a" * 64}), \
                  patch.object(game_cohort, "validate_bindings", return_value={
                      (1, "qwen4_base"): root / "base.json",
                      (1, "qwen4_r5_adapter"): root / "tuned.json"}), \
@@ -110,8 +112,25 @@ class CohortTests(unittest.TestCase):
                               side_effect=ValueError("not verified")):
                 with self.assertRaisesRegex(ValueError, "not verified"):
                     game_cohort.execute(root / "bindings", root / "RECEIPT.json",
+                                       root / "SOURCE_PARITY.json",
                                        launch=lambda *a, **k:
                                        self.fail("Case launched before isolation proof"))
+            self.assertFalse((root / ".local").exists())
+
+    def test_source_parity_gate_runs_before_binding_or_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.object(game_cohort.game_case, "protocol", return_value={}), \
+                 patch.object(game_cohort.game_case, "imported_source_hashes", return_value={}), \
+                 patch.object(game_cohort.game_source_parity, "verify_saved_receipt",
+                              side_effect=ValueError("source parity missing")), \
+                 patch.object(game_cohort, "validate_bindings") as bindings:
+                with self.assertRaisesRegex(ValueError, "source parity missing"):
+                    game_cohort.execute(root / "bindings", root / "isolation.json",
+                                       root / "parity.json",
+                                       launch=lambda *a, **k:
+                                       self.fail("Case launched before source parity"))
+                bindings.assert_not_called()
             self.assertFalse((root / ".local").exists())
 
 
