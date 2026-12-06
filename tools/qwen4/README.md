@@ -227,3 +227,35 @@ saved LoRA values, Adam moments/step/rate, and fixed-token logits before the
 next update. Every DEV row rechecks the Mini lease and foreign workload guard.
 The conservative static memory estimate does not replace the independent
 R5 swap/free-memory watchdog required for a long Mac run.
+
+## Matched Game inference binding (not run)
+
+[`game_inference.py`](game_inference.py) defines the local Qwen4 boundary for
+the versioned [matched Game protocol](../../protocol/qwen4_game_comparison_v1.yaml).
+The future Game driver starts a **fresh Python process for each arm and seed**,
+calls `open_case(binding)` once, then calls `session.generate(messages,
+turn_index)` for that case's sequential decisions. The module rejects a
+second case in the same PID. It imports no Research4 code and never executes
+a native Game action; the driver passes the returned exact `action_text` to
+the separately validated native simulator.
+
+The private binding is a JSON mapping with schema
+`research5.qwen4-game-inference-binding.v1`, frozen case ID and arm,
+`protocol_sha256`, exact `generation` settings, and R5 `.local` paths for
+`model_dir`, `identity_manifest`, `patch_file`, `tokenizer_manifest`, and a
+fresh `qwen4-game` `lease_file`. `qwen4_base` requires `adapter: null`.
+`qwen4_r5_adapter` requires `adapter` paths for the selected adapter
+directory, `CANDIDATE.json`, `SELECTION.json`, and `WINNER_VERIFIED.json`.
+Every source, model shard, tokenizer file, and selected adapter is hash
+checked before load; loaded LoRA values are compared with the saved adapter.
+
+Each decision uses the pinned compatibility chat template, greedy
+temperature 0/top-k 1/top-p 1/min-p 0, seed 20261206, no draft model or KV
+quantization, and an 8192-token generation allowance within the 32768-token
+context. Overflow is a technical incomplete case without a model call.
+`mlx_lm.stream_generate` records pass unchanged to
+[`game_response.parse_stream`](game_response.py). The private result contains
+prompt/generated IDs, exact action or technical-incomplete boundary, and
+per-request token, first-token/prefill, decode, wall-time, and memory metrics.
+Thinking text and raw IDs stay only in ignored R5 evidence. This binding has
+mock-only tests and has made no Qwen4 model call.
