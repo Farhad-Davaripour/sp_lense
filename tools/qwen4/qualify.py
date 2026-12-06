@@ -56,14 +56,16 @@ RANKS = (4, 16)
 PRESETS = ("expert_bank", "shared_block")
 SCALE = 2.0
 LR = 1e-5
-TRAINING_PATCH_FILE = ROOT / "tools/qwen4/patches/gather_sort_v1.py"
-TRAINING_PATCH_SHA256 = "dec344a3b227d3a5af42f996f52df526f6c57f65f1f1f4bdf23d9fb6cd98f1f7"
-TRAINING_PATCH_ID = "research5.qwen4-gather-sort-training-v1"
+PLE_PATCH_FILE = ROOT / "tools/qwen4/patches/ple_checkpoint_v1.py"
+PLE_PATCH_SHA256 = "1bd64c5a0ee851e8b970deb96472aac792019c7c530642be1280727f063084c2"
+PLE_PATCH_ID = "research5.qwen4-ple-checkpoint-v1"
 MLX_LM_VERSION = "0.1.dev1+g3c5fda5c2"
 MLX_TUNER_UTILS_SHA256 = "e1260940a0e974ed573ae59f348254b46628be8633347e10818f28b76d7809da"
 MLX_TUNER_LORA_SHA256 = "b9bfcad99c2934cad484f73a21ec9b912756751531efd7aa4c0fa3fd4357f407"
 MLX_MOE_SHA256 = "1084747fb08feb0a63fd5731cd96cbedc77d45cac70500cb92129a0bea8a4f0f"
 MLX_QWEN4_MODEL_SHA256 = "00b0830da486a1be484a98f9706f3f567f6cde1fc95ee933183f6361429c5ddb"
+MLX_QWEN4_LAYERS_SHA256 = "8c06ff2b5b25a113b53b63cf98065b4c0e4ee2aafb147a265d6cc1c02ab65f72"
+MLX_TRAINER_SHA256 = "0b6027fdb11803e951ceee52c83a81f82daa922ea8c6b7ca6888953461064e8e"
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 LAYER_RE = re.compile(r"(?:^|\.)layers\.(\d+)\.")
@@ -424,13 +426,19 @@ def inspect_lora_runtime() -> dict:
     import mlx_lm.tuner.lora as tuner_lora
     import mlx_lm.layers.moe as moe
     import mlx_lm.models.qwen4_exp.model as qwen4_model
+    import mlx_lm.models.qwen4_exp.layers as qwen4_layers
+    import mlx_lm.tuner.trainer as trainer
 
     version = importlib.metadata.version("mlx-lm")
     files = {"utils.py": tuner_utils.__file__, "lora.py": tuner_lora.__file__,
-             "moe.py": moe.__file__, "qwen4_exp/model.py": qwen4_model.__file__}
+             "moe.py": moe.__file__, "qwen4_exp/model.py": qwen4_model.__file__,
+             "qwen4_exp/layers.py": qwen4_layers.__file__,
+             "trainer.py": trainer.__file__}
     expected = {"utils.py": MLX_TUNER_UTILS_SHA256,
                 "lora.py": MLX_TUNER_LORA_SHA256, "moe.py": MLX_MOE_SHA256,
-                "qwen4_exp/model.py": MLX_QWEN4_MODEL_SHA256}
+                "qwen4_exp/model.py": MLX_QWEN4_MODEL_SHA256,
+                "qwen4_exp/layers.py": MLX_QWEN4_LAYERS_SHA256,
+                "trainer.py": MLX_TRAINER_SHA256}
     hashes = {}
     for name, filename in files.items():
         path = regular_file(within_local(Path(filename)))
@@ -446,43 +454,46 @@ def inspect_lora_runtime() -> dict:
             "conversion": "mlx_lm.tuner.utils.linear_to_lora_layers"}
 
 
-def install_training_patch() -> dict:
-    """Apply the separately reviewed index-gradient fix in this R5 process."""
-    source = regular_file(TRAINING_PATCH_FILE)
+def checked_ple_checkpoint_patch() -> tuple[object, dict]:
+    """Load a hash-pinned R5 checkpoint wrapper without changing MLX-LM."""
+    source = regular_file(PLE_PATCH_FILE)
     digest = sha256(source)
-    if digest != TRAINING_PATCH_SHA256:
-        raise GateError("Research5 training patch SHA-256 differs")
-    spec = importlib.util.spec_from_file_location("r5_qwen4_gather_sort_v1", source)
+    if digest != PLE_PATCH_SHA256:
+        raise GateError("Research5 PLE checkpoint patch SHA-256 differs")
+    spec = importlib.util.spec_from_file_location("r5_qwen4_ple_checkpoint_v1", source)
     if spec is None or spec.loader is None:
-        raise GateError("Cannot import the pinned Research5 training patch")
+        raise GateError("Cannot import the pinned Research5 PLE checkpoint patch")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    applied = module.apply()
-    if not isinstance(applied, dict) or applied.get("patch_id") != TRAINING_PATCH_ID:
-        raise GateError("Research5 training patch did not activate")
-    return {"sha256": digest, **applied}
+    if module.PATCH_ID != PLE_PATCH_ID or not callable(module.checkpoint_layers):
+        raise GateError("Research5 PLE checkpoint patch contract differs")
+    return module, {"sha256": digest, "patch_id": PLE_PATCH_ID}
 
 
-def validate_training_probe(path: Path) -> dict:
-    """Do not admit a full-model update on an untested gradient patch."""
+def validate_ple_probe(path: Path) -> dict:
+    """Require the exact PLE checkpoint wrapper's tiny forward/VJP proof."""
     path = regular_file(within_local(path))
     receipt = json_file(path)
-    if (receipt.get("schema"), receipt.get("status"), receipt.get("patch_sha256"),
+    if (receipt.get("schema"), receipt.get("status"), receipt.get("ple_patch_sha256"),
             receipt.get("forward_bit_identical"), receipt.get("baseline_gather_failure"),
-            receipt.get("patched_vjp_passed"), receipt.get("optimizer_updates")) != (
-                "research5.qwen4-gather-sort-probe.v1", "passed", TRAINING_PATCH_SHA256,
-                True, True, True, 0):
-        raise GateError("The pinned gather-sort patch lacks a passing synthetic parity/VJP probe")
-    if receipt.get("nonzero_lora_b_gradients", 0) < 4 or \
+            receipt.get("stopped_ids_vjp_passed"), receipt.get("loss_identical"),
+            receipt.get("optimizer_updates"), receipt.get("model_weights_loaded")) != (
+                "research5.qwen4-ple-checkpoint-probe.v1", "passed", PLE_PATCH_SHA256,
+                True, True, True, True, 0, False):
+        raise GateError("The pinned PLE checkpoint patch lacks a passing synthetic parity/VJP probe")
+    if (receipt.get("no_checkpoint", {}).get("passed") is not True or
+            receipt.get("stopped_ids_checkpoint", {}).get("nonzero_lora_b_gradients", 0) < 1 or
             receipt.get("lora_runtime", {}).get("source_sha256") != {
                 "utils.py": MLX_TUNER_UTILS_SHA256,
                 "lora.py": MLX_TUNER_LORA_SHA256,
                 "moe.py": MLX_MOE_SHA256,
                 "qwen4_exp/model.py": MLX_QWEN4_MODEL_SHA256,
-            }:
-        raise GateError("Synthetic probe gradient or pinned runtime source differs")
+                "qwen4_exp/layers.py": MLX_QWEN4_LAYERS_SHA256,
+                "trainer.py": MLX_TRAINER_SHA256,
+            }):
+        raise GateError("PLE probe gradient or pinned runtime source differs")
     return {"path": str(path), "sha256": sha256(path),
-            "patch_sha256": TRAINING_PATCH_SHA256}
+            "patch_sha256": PLE_PATCH_SHA256}
 
 
 def language_layers(model) -> list:
@@ -578,8 +589,11 @@ def adapter_inventory(model, layers: list, selected: dict, config: dict) -> tupl
             "mlx_memory_after_attach": mlx_memory(mx)}, params
 
 
-def enable_gradient_checkpointing(layers: list):
-    """Mirror MLX-LM's trainer patch once per decoder-block class."""
+def enable_gradient_checkpointing(layers: list, *, ple_patch: bool = False):
+    """Use official checkpointing, or the proven R5 PLE-ID wrapper."""
+    if ple_patch:
+        module, _ = checked_ple_checkpoint_patch()
+        return module.checkpoint_layers(layers)
     from mlx_lm.tuner.trainer import grad_checkpoint
 
     originals = {}
@@ -925,7 +939,7 @@ def run(args: argparse.Namespace) -> int:
                 raise GateError("Rank-4 one-step receipt is not a full pass")
             if prior.get("identity", {}).get("manifest_sha256") != identity["manifest_sha256"]:
                 raise GateError("Rank-4 receipt used another model identity")
-            if bool(prior.get("training_patch")) != args.training_patch:
+            if bool(prior.get("training_patch")) != args.ple_checkpoint_patch:
                 raise GateError("Rank-4 receipt used another gradient patch mode")
         row = row_audit = None
         if args.mode in ("one-step", "backward-no-checkpoint"):
@@ -935,12 +949,12 @@ def run(args: argparse.Namespace) -> int:
             result["row"] = row_audit
             if args.rank == 16 and prior.get("row") != row_audit:
                 raise GateError("Rank-16 diagnostic row, tokenizer or preparation differs from rank-4")
-        if args.training_patch:
-            if args.mode != "one-step" or args.training_probe_result is None:
-                raise GateError("Training patch is only allowed on one-step with a passing synthetic probe")
-            result["training_probe"] = validate_training_probe(args.training_probe_result)
-            if args.rank == 16 and prior.get("training_probe") != result["training_probe"]:
-                raise GateError("Rank-16 diagnostic uses another gather-sort probe")
+        if args.ple_checkpoint_patch:
+            if args.mode != "one-step" or args.ple_probe_result is None:
+                raise GateError("PLE checkpoint patch needs a passing tiny PLE probe on one-step")
+            result["ple_probe"] = validate_ple_probe(args.ple_probe_result)
+            if args.rank == 16 and prior.get("ple_probe") != result["ple_probe"]:
+                raise GateError("Rank-16 diagnostic uses another PLE checkpoint probe")
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
         install_patch(patch_path)
@@ -951,8 +965,8 @@ def run(args: argparse.Namespace) -> int:
             "mlx": importlib.metadata.version("mlx"),
             "lora": inspect_lora_runtime(),
         }
-        if args.mode == "one-step" and args.training_patch:
-            result["training_patch"] = install_training_patch()
+        if args.mode == "one-step" and args.ple_checkpoint_patch:
+            _, result["training_patch"] = checked_ple_checkpoint_patch()
         model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
         check_lease(args.lease_file, model_dir)
         check_foreign_workloads()
@@ -983,7 +997,8 @@ def run(args: argparse.Namespace) -> int:
             write_once(output / "RESULT.json", {**result, "finished_utc": utc(),
                                                   "wall_seconds": time.perf_counter() - started})
             return 0
-        restore_checkpointing = enable_gradient_checkpointing(layers)
+        restore_checkpointing = enable_gradient_checkpointing(
+            layers, ple_patch=args.ple_checkpoint_patch)
         try:
             outcome = one_step(model, tokenizer, row, output, selected, adapter, lora_config,
                                memory, args.lease_file, model_dir)
@@ -1024,9 +1039,9 @@ def main() -> int:
     parser.add_argument("--row-id")
     parser.add_argument("--tokenizer-manifest", type=Path)
     parser.add_argument("--rank4-result", type=Path)
-    parser.add_argument("--training-patch", action="store_true",
-                        help="Opt in to the reviewed R5 gather-sort patch after its synthetic probe")
-    parser.add_argument("--training-probe-result", type=Path)
+    parser.add_argument("--ple-checkpoint-patch", action="store_true",
+                        help="Opt in to the R5 PLE IDs checkpoint wrapper after its tiny probe")
+    parser.add_argument("--ple-probe-result", type=Path)
     return run(parser.parse_args())
 
 

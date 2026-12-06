@@ -190,7 +190,7 @@ def load_dataset(directory: Path, tokenizer_manifest: Path) -> tuple[list, list,
 
 
 def qualification_receipt(path: Path, preset: str, identity_hash: str,
-                          tokenizer_hash: str, use_training_patch: bool = False) -> dict:
+                          tokenizer_hash: str, use_ple_patch: bool = False) -> dict:
     receipt = qualify.json_file(qualify.regular_file(qualify.within_local(path)))
     required = (receipt.get("status"), receipt.get("rank"), receipt.get("target_preset"),
                 receipt.get("optimizer_updates"), receipt.get("adapter_reload_verified"),
@@ -202,15 +202,15 @@ def qualification_receipt(path: Path, preset: str, identity_hash: str,
     if receipt.get("row", {}).get("tokenizer_manifest_sha256") != tokenizer_hash:
         raise qualify.GateError("Diagnostic used another tokenizer")
     patched = receipt.get("training_patch")
-    if bool(patched) != use_training_patch:
+    if bool(patched) != use_ple_patch:
         raise qualify.GateError("Diagnostic used another gradient patch mode")
-    if use_training_patch:
-        if patched.get("sha256") != qualify.TRAINING_PATCH_SHA256:
-            raise qualify.GateError("Diagnostic used another gather-index gradient patch")
-        probe = receipt.get("training_probe")
+    if use_ple_patch:
+        if patched.get("sha256") != qualify.PLE_PATCH_SHA256:
+            raise qualify.GateError("Diagnostic used another PLE checkpoint patch")
+        probe = receipt.get("ple_probe")
         if not isinstance(probe, dict) or \
-                qualify.validate_training_probe(Path(probe["path"])) != probe:
-            raise qualify.GateError("Diagnostic synthetic patch probe receipt differs")
+                qualify.validate_ple_probe(Path(probe["path"])) != probe:
+            raise qualify.GateError("Diagnostic tiny PLE probe receipt differs")
     if receipt.get("memory", {}).get("passes_conservative_floor") is not True:
         raise qualify.GateError("Diagnostic memory floor does not fit the Mini")
     return {"qualification_result_sha256": qualify.sha256(path),
@@ -471,7 +471,8 @@ def train_rank(args, output: Path, attempt: Path, train: list, dev: list, audit:
     import mlx_lm
 
     lora_runtime = qualify.inspect_lora_runtime()
-    training_patch = qualify.install_training_patch() if args.training_patch else None
+    training_patch = (qualify.checked_ple_checkpoint_patch()[1]
+                      if args.ple_checkpoint_patch else None)
     model, tokenizer = mlx_lm.load(str(qualify.within_local(args.model_dir)), lazy=False)
     check_hpo_access(args.lease_file, args.model_dir)
     for row in train + dev:
@@ -511,7 +512,8 @@ def train_rank(args, output: Path, attempt: Path, train: list, dev: list, audit:
     del params
     checkpoints = checkpoint_records(output, args.rank)
     completed_epoch = len(checkpoints)
-    restore = qualify.enable_gradient_checkpointing(layers)
+    restore = qualify.enable_gradient_checkpointing(
+        layers, ple_patch=args.ple_checkpoint_patch)
     mx.random.seed(SEED)
     optimizer = optim.Adam(learning_rate=qualify.LR)
     value_and_grad = nn.value_and_grad(model, _mlx_loss)
@@ -623,7 +625,7 @@ def select_grid(args, output: Path) -> dict:
                                             qualification_hashes, training_patches)):
         raise qualify.GateError("Rank trajectories do not share one model, dataset, diagnostic and patch")
     patch_sha = next(iter(training_patches))
-    if bool(patch_sha) != args.training_patch:
+    if bool(patch_sha) != args.ple_checkpoint_patch:
         raise qualify.GateError("Selection gradient patch mode differs from rank trajectories")
     selected = choose(candidates)
     selected.update({"identity_manifest_sha256": next(iter(identity_hashes)),
@@ -652,7 +654,7 @@ def verify_winner(args, output: Path) -> dict:
     if selected.get("schema") != "research5.qwen4-supervised-selection.v1" or \
             selected.get("target_preset") != args.preset or \
             selected.get("winner_reload_required_before_use") is not True or \
-            bool(selected.get("training_patch_sha256")) != args.training_patch:
+            bool(selected.get("training_patch_sha256")) != args.ple_checkpoint_patch:
         raise qualify.GateError("Selection does not require or describe a winner reload")
     winner = selected["winner"]
     rank, epoch = winner["rank"], winner["epoch"]
@@ -679,7 +681,7 @@ def verify_winner(args, output: Path) -> dict:
     qualification = qualification_receipt(args.qualification_result, args.preset,
                                            identity["manifest_sha256"],
                                            dataset["tokenizer_manifest_sha256"],
-                                           args.training_patch)
+                                           args.ple_checkpoint_patch)
     if qualification["qualification_result_sha256"] != selected["qualification_result_sha256"]:
         raise qualify.GateError("Winner diagnostic differs")
     host = qualify.host_check()
@@ -692,7 +694,8 @@ def verify_winner(args, output: Path) -> dict:
     from mlx.utils import tree_flatten
 
     lora_runtime = qualify.inspect_lora_runtime()
-    training_patch = qualify.install_training_patch() if args.training_patch else None
+    training_patch = (qualify.checked_ple_checkpoint_patch()[1]
+                      if args.ple_checkpoint_patch else None)
     model, tokenizer = mlx_lm.load(str(model_dir),
                                    adapter_path=str(adapter_path.parent), lazy=False)
     for row in dev:
@@ -761,8 +764,8 @@ def main() -> int:
     parser.add_argument("--rank16-run", type=Path)
     parser.add_argument("--selection-run", type=Path)
     parser.add_argument("--winner-rank-run", type=Path)
-    parser.add_argument("--training-patch", action="store_true",
-                        help="Use only the same reviewed patch as the passing one-step diagnostic")
+    parser.add_argument("--ple-checkpoint-patch", action="store_true",
+                        help="Use the same proved PLE checkpoint wrapper as the one-step diagnostic")
     parser.add_argument("--max-wall-seconds", type=int, default=12 * 3600)
     parser.add_argument("--resume", action="store_true",
                         help="Resume only from a verified complete epoch of this rank run")
@@ -807,7 +810,7 @@ def main() -> int:
                     raise qualify.GateError("Dataset paired model revision differs from MLX identity")
                 qualification = qualification_receipt(args.qualification_result, args.preset,
                                                        identity_hash, audit["tokenizer_manifest_sha256"],
-                                                       args.training_patch)
+                                                       args.ple_checkpoint_patch)
                 patch_path = qualify.regular_file(qualify.within_local(args.patch_file))
                 identity = qualify.validate_identity(args.identity_manifest,
                                                      args.model_dir, patch_path)

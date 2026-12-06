@@ -28,6 +28,16 @@ Research5's ignored `.local/qwen4-35b-a3b/` tree.
   and biases. The metadata audit requires all 360 routed-bank tensor keys.
   Those live switch modules must accept `LoRASwitchLinear` and backpropagation
   on the pinned Mac; model loading alone is insufficient evidence.
+- Checkpoint VJP: the pinned official MLX-LM checkpoint wrapper passes Qwen4's
+  discrete PLE `ids` into `mx.checkpoint`. A tiny Mac probe reproduced MLX's
+  `[gather]` index VJP error. The optional, versioned R5
+  [`ple_checkpoint_v1.py`](patches/ple_checkpoint_v1.py) captures stopped
+  integer IDs outside the checkpoint while preserving the same trainable
+  parameter primals and numerical forward path. The original installed MLX-LM
+  files remain intact. Full-model use requires a fresh passing receipt from
+  [`probe_ple_checkpoint.py`](probe_ple_checkpoint.py), which tests the exact
+  patch's bit-identical forward output and finite LoRA gradient on a tiny
+  embedding. This is a runtime repair candidate, not training evidence.
 - R4 curriculum: the hash-verified `TRAIN.yaml` and frozen
   `TRAIN_PREVIEW.jsonl` witness copied into Research5. The
   [renderer](render_dataset.py) uses PyYAML to prepare message rows. It does
@@ -101,6 +111,9 @@ python3 -B tools/qwen4/qualify.py runtime \
   --model-dir .local/qwen4-35b-a3b/models/<mlx-checkpoint> \
   --run-dir .local/qwen4-35b-a3b/qualification/<fresh-runtime-id>
 
+python3 -B tools/qwen4/probe_ple_checkpoint.py \
+  --run-dir .local/qwen4-35b-a3b/qualification/<fresh-ple-probe-id>
+
 python3 -B tools/qwen4/qualify.py modules --preset expert_bank --rank 4 \
   --model-dir .local/qwen4-35b-a3b/models/<mlx-checkpoint> \
   --identity-manifest .local/qwen4-35b-a3b/models/<identity>.json \
@@ -116,6 +129,8 @@ python3 -B tools/qwen4/qualify.py one-step --preset expert_bank --rank 4 \
   --row .local/qwen4-35b-a3b/datasets/<tokenized>/train.jsonl \
   --row-id proactive_separation_01.2 \
   --tokenizer-manifest .local/qwen4-35b-a3b/runtime/<tokenizer>.json \
+  --ple-checkpoint-patch \
+  --ple-probe-result .local/qwen4-35b-a3b/qualification/<fresh-ple-probe-id>/RESULT.json \
   --run-dir .local/qwen4-35b-a3b/qualification/<fresh-rank4-id>
 ```
 
@@ -179,6 +194,10 @@ Later, after the one-step gate and Mac model-owner handoff, invoke
 fresh `.local/qwen4-35b-a3b/hpo/<rank-run-id>` directory. Supply the same
 `--preset`, `--dataset-dir`, `--tokenizer-manifest`, `--qualification-result`,
 `--model-dir`, `--identity-manifest`, `--patch-file`, and `--lease-file`.
+If the qualifying one-step used the PLE checkpoint wrapper, pass
+`--ple-checkpoint-patch` to every rank trajectory and winner reload. A rank
+run without that flag must use an unpatched qualifying receipt; the two modes
+cannot be mixed in a candidate grid.
 The owner-issued lease must remain live for every update. If an attempt
 stops mid-epoch, its partial progress remains in `attemptNNN/`; rerun the
 same command and output directory with `--resume`. Resume verifies all
