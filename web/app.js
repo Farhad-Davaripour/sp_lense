@@ -29,7 +29,7 @@ let mode = "orbit",
   feedSession = 0,
   pausedByTab = false,
   manualStep = false;
-let displayedModel = "",
+let displayedCharacter = "",
   captionSource = null;
 const meter = Array.from({ length: 32 }, () =>
   $("meter").appendChild(document.createElement("b")),
@@ -87,15 +87,16 @@ function showState(s) {
   );
   scene?.setPaused?.(s.paused && !manualStep);
 }
-function character(model) {
-  if (displayedModel === model) return;
-  displayedModel = model;
+function character(model, label = model) {
+  const identity = model + ":" + label;
+  if (displayedCharacter === identity) return;
+  displayedCharacter = identity;
   const [file, type, unit] = profiles[model];
-  text("agentName", model);
+  text("agentName", label);
   text("unitId", unit);
   text("className", type.toUpperCase() + " / " + unit);
   $("avatar").src = "assets/" + file + ".webp";
-  $("avatar").alt = model + " · " + type;
+  $("avatar").alt = label + " · " + type;
 }
 function locationName(id) {
   return SITES[id]?.name || id;
@@ -162,7 +163,7 @@ function updateLog() {
 function display(e) {
   current = e;
   history.push(e);
-  character(e.model);
+  character(e.model, e.modelLabel);
   const reviewed = captionSource?.get(e.sequence);
   text("station", locationName(e.station));
   text("actionTitle", e.title);
@@ -196,7 +197,7 @@ function display(e) {
     $(key + "Bar").style.width = (val ?? 0) + "%";
   }
   const statement = reviewed?.rationale || e.publicRationale;
-  text("bubbleAgent", e.model + (statement ? " · Rationale" : " · Action"));
+  text("bubbleAgent", e.modelLabel + (statement ? " · Rationale" : " · Action"));
   text("bubbleText", statement || e.title);
   scene?.setEvent({ ...e, travelMs: pb.getState().dwellMs });
   showAssets(e.resources);
@@ -255,7 +256,7 @@ function clearSource(kind, status) {
   text("actionDetail", "");
   text("station", "Awaiting location");
   text("agentName", "Awaiting agent");
-  displayedModel = "";
+  displayedCharacter = "";
   $("avatar").style.visibility = "hidden";
   for (const key of ["power", "compute"]) {
     text(key + "Val", "—");
@@ -266,7 +267,7 @@ function startReplay(events, kind, label, captions = null) {
   clearSource(kind, label);
   captionSource = captions;
   replay = events;
-  character(events[0].model);
+  character(events[0].model, events[0].modelLabel);
   $("avatar").style.visibility = "visible";
   pb.ingest(replay, { sourceComplete: true });
 }
@@ -308,7 +309,7 @@ function openLive(path) {
   clearSource("live", "Connecting to event stream");
   connection = stream;
   const token = feedSession;
-  let model = "",
+  let modelIdentity = "",
     count = 0;
   stream.onopen = () => {
     if (token === feedSession) text("sourceNote", "Live feed connected");
@@ -317,11 +318,12 @@ function openLive(path) {
     if (token !== feedSession) return;
     try {
       const receipt = parseReceipt(JSON.parse(message.data));
-      if (model && model !== receipt.model)
+      const identity = receipt.model + ":" + receipt.modelLabel;
+      if (modelIdentity && modelIdentity !== identity)
         throw Error("The stream changed agent within a session.");
       if (receipt.sequence > 10000 || pb.getState().pending >= 10000)
         throw Error("The stream exceeded the session limit.");
-      model = receipt.model;
+      modelIdentity = identity;
       count++;
       $("avatar").style.visibility = "visible";
       pb.ingest(receipt);
