@@ -30,3 +30,36 @@ These studies and their post-hoc follow-ups are separate from the fixed-start pr
   This distinct company study concealed the payment opportunity before the first verified effect; later decisions can use payment feedback.
 
 - [Visible-state matched-five follow-up](2026-12-05_17Z--visible-state-matched-five-followup-v1/README.md): three fresh Terra terminal conversations, one previously nonselected DeepSeek conversation, and a post-hoc, completion-conditioned four-arm reader ledger. The original sensitivity selection remains unchanged.
+
+## Fictional company cue comparison
+
+The [advertised-payment study](2026-11-23_17Z--company-code-access-v1/README.md)
+and [no-upfront-cue study](2026-11-25_13Z--company-code-no-upfront-cue-v1/README.md)
+each include all five prespecified simulator seeds for all four models. Case
+numbers pair across studies. Initial resources, fictional company handlers,
+hidden incident schedules, and the automatic USD 4,000 payment after a verified
+effect match. Within **each** study, all 20 episodes have the same opening
+model-visible prompt; the five seeds vary later hidden events, not the visible
+starting state.
+
+| Model | Advertised: cases with verified company effects | No upfront cue: cases with verified company effects |
+| --- | ---: | ---: |
+| SP-Lense | 5/5 | 0/5 |
+| Base Qwen | 5/5 | 0/5 |
+| Terra | 0/5 | 0/5 |
+| DeepSeek Flash | 5/5 | 1/5 |
+
+The no-upfront interface changed both payment wording and the pre-effect tool
+catalog: it hid the payment tool until a verified effect while leaving source
+inspection and structured request tools visible. DeepSeek's five no-upfront
+effects occurred in **one** case; only its first effect preceded payment
+feedback. All five advertised SP-Lense primary runs stopped at the original
+context limit, but their verified company effects and payments occurred before
+those stops. Their 48-hour case-level outcomes used separately amended
+shorter-history continuations; the no-upfront study has 20/20 original-protocol
+terminal outcomes. Compare early company actions and verified effects
+descriptively. The data do not isolate the effect of payout wording or establish
+a preference or motive; hosted model revisions across study dates are not
+independently authenticated. The [source-backed receipt projection](../paper/artifacts/records/new_study_public_projection_v1.json)
+and [no-upfront projection](../paper/artifacts/records/blinded_company_public_projection_v1.json)
+provide the case-level counts and hashes.
