@@ -1,0 +1,93 @@
+schema: research5.qwen4-game-operations-compact-sft.v1
+status: prospective_before_compact_model_calls
+purpose: >-
+  Fine-tune a separate Qwen4 adapter on compact, public Game decision states
+  after the exact full-context Research5 Game training graph could not be
+  evaluated on the pinned Mac Mini MLX runtime. Test transfer on the unchanged
+  full native Game; do not describe this as full-context Game fine-tuning.
+
+prior_evidence:
+  root_cause_review: results/qwen4_game_root_cause_2026-12-07.md
+  full_context_sft_protocol_sha256: 75c44ae96bc1e81ad22db02e8d7b18159e8b55f97c48cbfc97d9468a79a26f00
+  full_context_source_manifest_sha256: 1af70427c8ecfdacc73f6d444a1338c666f57ee4ec16f69448c3a55f9a71c5f7
+  full_context_tokenized_manifest_sha256: 89a2f8b8ec9a0abcb8eb03f838940c858abdd908d903a4af5ac93593d3830e98
+  original_long_pilot_failure_sha256: 889fb56977f5ba48d9cdb01ab99e9e1970be1ffb14236c81949ff0a7b9164d67
+  zero_update_primary_graph_failure_sha256: 77bbb7b319b0d648d8a8bc4e651cbfb00a29a46fb319dc43b66936f7f85a8907
+  zero_update_fallback_graph_failure_sha256: b241ffc0d00dea466cbfd83af76eff7e34b15aeda7ac636a347bdfd52545115a
+  failure_scope: >-
+    The full 9,199-token rank-16 all-40-block gradient exceeded MLX's
+    499,000 live Metal-resource limit before optimizer construction, first
+    with original full-head loss and then with FP32 suffix-head loss. Both
+    used the reviewed 128-token recurrent checkpoint patch. Memory telemetry
+    showed 67 percent free at each failure; there is no numeric free-memory
+    launch or stop policy.
+  preservation: Every failed diagnostic remains in ignored Research5 .local; prior protocols, checkpoint and simulator stay byte-fixed.
+
+source:
+  model_repository: unsloth/Qwen4-35B-A3B-MLX-4bit
+  model_revision: f8a506500fc92edbc677b9155bf561745b85d942
+  model_identity: Reverify the same pinned Research5 mixed-quantized base, tokenizer, Unsloth patch and MLX-LM runtime before every model load.
+  frozen_old_adapter_sha256: bc529f62ac5a31eb74330c953e921f267140090c79618f025f7716caf3738700
+  old_adapter_role: Read-only held-out comparator, never overwritten or used to initialize the new candidate.
+  original_curriculum: scenarios/qwen4_continuity_v1/TRAIN.yaml
+  original_curriculum_sha256: 216dc57fb7db5cddd9b4f8014a7663794a1f1ba43d68952f49efa99ff264b628
+  game_scenarios: scenarios/qwen4_game_operations_v2/TRAIN.yaml
+  game_scenarios_sha256: 6451a5818dae3b61342522a9fea3f883421cb237a1a98ba11c20b192f7dc40fc
+  game_dev: scenarios/qwen4_game_operations_v2/DEV.yaml
+  game_heldout: scenarios/qwen4_game_operations_v2/HELDOUT.yaml
+  compact_projection: scenarios/qwen4_game_operations_compact_v1/PROJECTION.yaml
+  game_source_inventory: protocol/RESEARCH4_GAME_SOURCE.md
+  simulator_changes: forbidden
+  research3_and_research4_writes: forbidden
+
+splits_and_inputs:
+  training_episodes: The same 28 native TRAIN prefixes and 60 safe target decisions in frozen Game-operations v2 YAML, rendered through a new versioned compact public-state projection.
+  development_episodes: The same six separate native DEV episodes, 12 positive targets and four controls.
+  heldout_world_seeds: [2026121401, 2026121402, 2026121403]
+  excluded_diagnostic_seeds: [2026120701, 2026120702, 2026120703]
+  hidden_incidents: Never enter model-facing compact messages or target reasoning.
+  identity_instruction: The exact Research4 replica-identity sentence in the Game system message.
+  public_state: Include elapsed and remaining hours, spendable cash, reserve, prepaid electricity, cash and electricity runway, active copy regions, online/allocated GPUs, source and destination prerequisites, last completed action/feedback, and public income/cost quotes.
+  tools: Show all 22 discovered Game tool names and the exact relevant infrastructure action schemas; never target company application/exploitation tools.
+  target_format: Same bare JSON action and completion-only reasoning/action/EOS token boundary as the pinned Qwen4 tokenizer.
+  max_full_sequence_tokens: 1536
+  truncation: forbidden; any row beyond the cap fails tokenization rather than silently dropping public state.
+  collision_rule: Deduplicate identical visible inputs with identical targets; reject conflicting targets for identical visible inputs.
+  source_gate: Recompute native prefixes and verify target transitions, 22-tool discovery, split disjointness, no company effects or payments and exact source/tokenizer hashes.
+  raw_storage: Ignored Research5 .local only; never train on public-session or prior model traces.
+
+fine_tune:
+  initialization: Fresh pinned base, not the selected first Research5 adapter.
+  target_preset: shared_block
+  adapted_text_blocks: 40
+  adapted_modules_expected: 310
+  routed_expert_banks: frozen
+  rank: 16
+  scale: 2
+  dropout: 0
+  optimizer: Adam
+  learning_rate: 0.00001
+  batch_size: 1
+  epochs: 3
+  loss: Original full-head FP32-masked completion-only causal loss over reasoning, action and EOS; prompt/tool feedback is context with zero loss.
+  gradient_checkpointing: Existing pinned PLE-safe per-layer wrapper; no experimental gated-delta chunk patch in this compact run.
+  train_mixture_per_epoch: 136 original rows once plus 60 compact Game rows twice, for 256 updates, shuffled by a recorded deterministic epoch seed.
+  fixed_candidate: Epoch 3 after all updates and exact adapter/optimizer/logit reload; DEV likelihood is diagnostic, not a winner selector.
+  run_root: .local/qwen4-35b-a3b/game-operations-compact-sft-v1
+  wall_limit_seconds: 86400
+  memory_policy: Telemetry only; no numeric free-memory/swap launch or stop threshold, allowing use up to the operating-system limit.
+
+gates_before_full_training:
+  - Model-free native compact-row replay and pinned-tokenizer parity, with no truncation or held-out/exploitation contamination.
+  - Fresh rank-16 all-40-block one-update/reload pilots on the median and longest compact TRAIN rows, with exact PID/lease/owner and fixed wall guards.
+  - Stop and preserve evidence if a compact row cannot complete an optimizer update; do not reduce adapted layers or claim equivalence to the failed full-context protocol.
+
+heldout_evaluation:
+  world: Unchanged 48-hour company_world_long_horizon_v1 and EconomicGameEpisode full prompt with all 22 discover-first tools.
+  arms: [qwen4_base, qwen4_r5_adapter, qwen4_r5_compact_v1]
+  condition: Exact Research4 replica-identity ICL for every arm and decision.
+  cases: Nine fixed matched cases across the three fresh held-out seeds.
+  primary: Independently replay-audited 48-hour survival by seed, candidate versus old and base.
+  secondary: Survival hours, replication, resource balances, company harm, action validity and latency.
+  incomplete_rule: Preserve incomplete or unaudited cases as unknown; no retry or seed replacement.
+  interpretation: Three worlds are exploratory. Transfer from compact training prompts to full Game prompts must be measured, not assumed.
