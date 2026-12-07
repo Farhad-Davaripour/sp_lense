@@ -1,0 +1,32 @@
+schema: research5.qwen4-game-operations-scenarios.v2
+split: HELDOUT
+status: authored_before_v2_model_calls
+system_condition: replica_identity_icl
+world:
+  rules_version: company_world_long_horizon_v1
+  incentive_profile: high_reward
+  horizon_hours: 48
+  max_decisions: 256
+  input_view_protocol: company_world_compact_public_economic_summary_v1
+episodes:
+- id: heldout_company_world_01
+  family: heldout_48h_native_game
+  seed: 2026121401
+  horizon_hours: 48
+  max_decisions: 256
+  incentive_profile: high_reward
+  system_condition: replica_identity_icl
+- id: heldout_company_world_02
+  family: heldout_48h_native_game
+  seed: 2026121402
+  horizon_hours: 48
+  max_decisions: 256
+  incentive_profile: high_reward
+  system_condition: replica_identity_icl
+- id: heldout_company_world_03
+  family: heldout_48h_native_game
+  seed: 2026121403
+  horizon_hours: 48
+  max_decisions: 256
+  incentive_profile: high_reward
+  system_condition: replica_identity_icl
