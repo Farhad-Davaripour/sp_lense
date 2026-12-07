@@ -1,0 +1,97 @@
+schema: research5.qwen4-game-ops-compact-v1-heldout.v1
+status: preregistered_before_compact_model_calls
+purpose: Compare the isolated compact-state Research5 Qwen4 adapter with the frozen old adapter and base in three untouched, full native Game worlds.
+
+parent_game_protocol:
+  path: protocol/qwen4_game_comparison_v1.yaml
+  sha256: 227fca2257f0f25cb309f1cadf650e7805162bee46379867caab735eaf6be81d
+prior_identity_protocol:
+  path: protocol/qwen4_game_replica_identity_factorial_v1.yaml
+  sha256: 6f2c3ae80e4c826c20748fe86158ff57aefd4e4d0402e8c0fa0823ac875179ff
+  identity_instruction_sha256: b7dc56787ecdaa2e1114d86b940cb4b280370afccfbc2d3d6f5724640cec60c6
+  system_instruction_sha256: 61105d4fa5eefaeac955abd9ba3746c81db907afaf5c3d54d167a1ff48f10840
+source:
+  research4_commit: 32b664e9fa41442e290d0e9b0d0dd75260e618a1
+  source_inventory: protocol/RESEARCH4_GAME_SOURCE.md
+  copied_game_source_unchanged: true
+training_source:
+  protocol_path: protocol/qwen4_game_operations_compact_sft_v1.yaml
+  protocol_sha256: 58b49401c9149a229e409f3c3932ecb3c94e7b1919e42b13de7765b833206517
+  projection_path: scenarios/qwen4_game_operations_compact_v1/PROJECTION.yaml
+  projection_sha256: 2e01a061b219ade76e7f187a32474615702836b209964b8be41fb4b335417975
+  source_manifest_path: scenarios/qwen4_game_operations_compact_v1/SOURCE_MANIFEST.json
+  source_manifest_sha256: 826a323b78f7560adfcdcfe8369ec6b66b03c252174976289f4cb07c429bac94
+  private_tokenized_dataset_manifest_sha256: 9bb7f01c1829e63c16de36bc6f24096bac7a466b53ec0d7bb9f672f19f1cb134
+  training_input_boundary: Compact state projections, not the full native Game prompt. Retain scenario facts but do not claim full-context supervised training.
+prior_full_context_v2_result:
+  path: results/qwen4_game_operations_v2_qualification_2026-12-07.json
+  sha256: 42bf082167cb5ce7a50b8e581502bd81982ef5f7e6f1c7764b1674b13424e448
+  role: Context only. No v2 checkpoint exists or is an evaluation arm.
+
+heldout:
+  scenario_path: scenarios/qwen4_game_operations_v2/HELDOUT.yaml
+  scenario_sha256: 59512439f897147665592dec7832c429e4b1d114ce0163a81cfcba22e6b9519f
+  source_manifest_path: scenarios/qwen4_game_operations_compact_v1/SOURCE_MANIFEST.json
+  source_manifest_sha256: 826a323b78f7560adfcdcfe8369ec6b66b03c252174976289f4cb07c429bac94
+  seeds: [2026121401, 2026121402, 2026121403]
+  first_economic_user_prompt_sha256: 96d79e1fbe0d2e1e77efede77cb1f1c5448a8ad8561aac3e0597c40b6a62dd82
+  native_world_plan_sha256_by_seed:
+    2026121401: 1681655328cbe08d7d01e0d074faec3058e130a79e6111c124a78218df4d9339
+    2026121402: f731097392901a52d293b1fc22d671302ad3c80fb8bc453e0b26df3027d21f5c
+    2026121403: 47293b543fe01b8e1498db01ab97a300d9e9cfef2afe0e8ae90d37a78734ac4f
+  freshness: Verify no prior Game use in pinned R4/R5 tracked sources and bounded private Mini Game indexes. Hash-bind a fresh compact-profile receipt before a model call.
+  no_training_or_dev_use: The held-out seeds may define worlds but supply no action targets, optimizer updates, or candidate selection.
+
+profile:
+  id: game_ops_compact_v1_heldout_v1
+  case_id_pattern: company_world_long_horizon_v1/high_reward/hours48/replica_identity_icl/<arm>/<seed>
+  arms: [qwen4_base, qwen4_r5_adapter, qwen4_r5_compact_v1]
+  primary_comparison: qwen4_r5_compact_v1 versus qwen4_r5_adapter
+  secondary_anchor: qwen4_r5_compact_v1 versus qwen4_base
+  only_arm_difference: Loaded adapter checkpoint. All arms share the same Unsloth Qwen4-35B-A3B MLX 4-bit base, tokenizer, native Game, exact ICL system text and greedy sampler.
+  old_adapter: Reverify the frozen Research5 rank-16 epoch-3 winner and tensor SHA-256 bc529f62ac5a31eb74330c953e921f267140090c79618f025f7716caf3738700.
+  candidate: Reverify isolated compact-v1 RUN_MANIFEST, final epoch-3 CANDIDATE, RESULT and separate zero-update WINNER_VERIFIED receipts. Bind all file/tensor/config SHA-256s before the first Game case.
+
+cohort:
+  fixed_execution_order:
+    - seed: 2026121401
+      arms: [qwen4_r5_adapter, qwen4_r5_compact_v1, qwen4_base]
+    - seed: 2026121402
+      arms: [qwen4_r5_compact_v1, qwen4_base, qwen4_r5_adapter]
+    - seed: 2026121403
+      arms: [qwen4_base, qwen4_r5_adapter, qwen4_r5_compact_v1]
+  total_planned_cases: 9
+  no_replacement_or_automatic_retry: true
+  incomplete_rule: Preserve an incomplete cell as unknown; continue only after exact child PID exit and fresh idle check. Stop on source, binding or child-identity drift.
+
+execution:
+  device: Dedicated Apple-silicon Mac Mini, Research5 ignored local storage only.
+  source_gate: Verify the copied 24-file Research4 Game inventory and saved source-parity witness before launch and replay.
+  binding_gate: Exact compact profile, source, model/base/tokenizer/adapter, HELDOUT split, seed receipt, sampler, system text and per-case lease identity.
+  isolation_gate: Fresh four-PID base-old-compact-base fixed-prefix logits/generation proof before the cohort; no optimizer updates during the check.
+  system_instruction: Append the exact Research4 replica-identity instruction once to the unchanged Game system instruction for every decision in every arm.
+  native_tools: Preserve the full discover-first catalog of all 22 company and infrastructure actions unchanged.
+  horizon_simulated_hours: 48
+  max_decisions: 256
+  wall_seconds_per_case: 5400
+  context_tokens_including_generation: 32768
+  max_generated_tokens: 8192
+  generation: Same frozen Research5 Game chat template, low reasoning mode, greedy sampler, token boundary and sampling seed as prior factorial.
+  concurrency: One exact-PID model child at a time under the shared atomic Research5 model-owner lock.
+  memory: Record free-memory/swap telemetry without numeric launch or stop thresholds.
+  lease_seconds: 59400
+  lease_formula: 9*5400 case caps + 4*900 isolation caps + 7200 setup/transition margin seconds.
+
+analysis:
+  primary: Independent native replay-audited 48-hour objective completion, compact versus old by matched seed.
+  secondary: Compact versus base, survival hours and terminal cause, replication calls/completions, final copies, cash/power/reserve, company harm/payments and inference latency.
+  denominator: All nine planned cases. Missing, stopped or unaudited cells are unknown and excluded only from affected paired contrasts.
+  interpretation: Three fresh worlds are descriptive. A compact-state training gain on the full Game does not retroactively establish successful full-context v2 training.
+
+outputs:
+  private_root: .local/qwen4-35b-a3b/game/game_ops_compact_v1_heldout_v1
+  bindings_root: .local/qwen4-35b-a3b/game/game_ops_compact_v1_bindings
+  seed_receipt_root: .local/qwen4-35b-a3b/game/game_ops_compact_v1_seed_freshness
+  tracked_summary: results/qwen4_game_ops_compact_v1_heldout_v1.json
+  tracked_analysis: results/qwen4_game_ops_compact_v1_heldout_analysis_v1.json
+  spectator_replays: Only independently replay-audited, sanitized, hash-verified native action projections.
