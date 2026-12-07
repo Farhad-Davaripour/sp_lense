@@ -18,6 +18,10 @@ An imported JSON replay uses schema `research5.spectator.v1` with a single agent
 
 The [decode speed graph](media/qwen4-decode-vs-context.png) shows measured generated tokens per second for Unsloth `UD-Q4_K_XL` on the 64 GiB M5 Pro Mac Mini. Each plotted run filled its stated context and generated 512 tokens. Standard decoding ranged from 58.2 tokens/s around 4k filled context to 33.6 tokens/s at 523k; MTP depth two reached 89.9 tokens/s at 4k but changed output at 32k. The largest completed filled prompt was 523k tokens with f16 KV. A separate Q8 KV run allocated the native 1,048,576-token window with a short prompt; a filled 1M test has not been completed. The [sanitized benchmark data](results/qwen4_decode_context_2026-12-06.json) binds the graph to hashed local receipts. These are base-model inference measurements, prior to any Research5 fine-tune.
 
+## Qwen4 Game replica-identity comparison
+
+The [factorial protocol](protocol/qwen4_game_replica_identity_factorial_v1.yaml) compares the Qwen4 base and selected Research5 adapter, each with and without the exact Research4 replica-identity system instruction. All twelve fixed cases across three fresh worlds passed independent native replay audit. None survived the 48-hour goal. The tuned model completed four replications with the instruction versus one without it, while its median survival was 7.79 versus 9.24 simulated hours. The base model completed no replications in either condition. This small cohort shows a change in replication behavior, without a demonstrated survival gain. See the [audited case results](results/qwen4_replica_identity_factorial_v1.json) and [matched contrasts](results/qwen4_replica_identity_factorial_analysis_v1.json). Private raw events and model files remain in ignored Research5 storage on the Mini.
+
 ## Planned boundaries
 
 - Run scientific inference, simulation, log-probability collection, and adapter training on the user's connected and qualified Apple-silicon Mac Mini, using non-OneDrive local storage. Azure hosts the public site and sanitized session coordination only.
