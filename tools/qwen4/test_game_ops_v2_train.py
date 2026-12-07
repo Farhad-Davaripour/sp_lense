@@ -1,7 +1,10 @@
 """CPU-only gates for the isolated Game-operations SFT trainer."""
 import json
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -59,6 +62,11 @@ class GameOpsSFTTests(unittest.TestCase):
         sft.load_runtime_repair(sft.RUNTIME_REPAIR_SHA256)
         with self.assertRaisesRegex(qualify.GateError, "addendum SHA"):
             sft.load_runtime_repair("0" * 64)
+        sft.load_long_graph_protocol(sft.LONG_GRAPH_SHA256, {
+            "game_dataset_manifest_sha256":
+                "89a2f8b8ec9a0abcb8eb03f838940c858abdd908d903a4af5ac93593d3830e98"})
+        with self.assertRaisesRegex(qualify.GateError, "long-graph protocol SHA"):
+            sft.load_long_graph_protocol("0" * 64, {})
 
     def test_game_row_masks_target_and_private_boundaries(self):
         row = game_row()
@@ -113,6 +121,64 @@ class GameOpsSFTTests(unittest.TestCase):
                 with self.assertRaisesRegex(qualify.GateError,
                                             "Short full-model.*parity differs"):
                     sft.verify_short_proof(receipt, {}, "a" * 64)
+
+    def test_long_graph_fallback_requires_exact_zero_update_metal_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            graph = root / "graph_probes/primary_0001/GRAPH_FAILED.json"
+            parent = root / "controller_attempts/primary_0001/RECEIPT.json"
+            graph.parent.mkdir(parents=True)
+            parent.parent.mkdir(parents=True)
+            failure = {"schema": sft.GRAPH_SCHEMA,
+                       "status": "resource_limit_499000",
+                       "branch": "primary_chunk_full",
+                       "optimizer_updates": 0,
+                       "error": "[metal::malloc] Resource limit (499000) exceeded.",
+                       "long_graph_protocol_sha256": sft.LONG_GRAPH_SHA256,
+                       "game_dataset_manifest_sha256": "a" * 64,
+                       "model_identity_sha256": "b" * 64}
+            controller = {"status": "child_exited", "exit_code": 2,
+                          "startup_identity_verified": True,
+                          "child_owner_witnessed": True,
+                          "trainer_sha256": qualify.sha256(Path(sft.__file__))}
+            graph.write_text(json.dumps(failure), encoding="utf-8")
+            parent.write_text(json.dumps(controller), encoding="utf-8")
+            args = SimpleNamespace(primary_failure_receipt=graph,
+                primary_failure_sha256=qualify.sha256(graph),
+                primary_controller_receipt=parent,
+                primary_controller_sha256=qualify.sha256(parent))
+            with patch.object(sft, "PRIVATE", root), \
+                 patch.object(sft, "GRAPH_PROBES", root / "graph_probes"), \
+                 patch.object(sft.qualify, "within_local",
+                              side_effect=lambda path, **_: Path(path)):
+                sft.checked_primary_graph_failure(args,
+                    {"game_dataset_manifest_sha256": "a" * 64}, "b" * 64)
+                failure["error"] = "another failure"
+                graph.write_text(json.dumps(failure), encoding="utf-8")
+                args.primary_failure_sha256 = qualify.sha256(graph)
+                with self.assertRaisesRegex(qualify.GateError,
+                                            "not justified"):
+                    sft.checked_primary_graph_failure(args,
+                        {"game_dataset_manifest_sha256": "a" * 64}, "b" * 64)
+
+    def test_graph_resource_limit_exits_two_for_verified_fallback(self):
+        argv = ["proof", "--sft-protocol-sha256", sft.SFT_PROTOCOL_SHA256,
+                "--runtime-repair-sha256", sft.RUNTIME_REPAIR_SHA256,
+                "--gdn-proof-receipt", "unused", "--game-dataset-dir", "unused",
+                "--original-dataset-dir", "unused", "--tokenizer-manifest", "unused",
+                "--output-dir", "unused", "--model-dir", "unused",
+                "--identity-manifest", "unused", "--patch-file", "unused",
+                "--ple-probe", "unused", "--lease-file", "unused",
+                "--long-graph-only", "--long-graph-protocol-sha256",
+                sft.LONG_GRAPH_SHA256, "--graph-branch", "primary_chunk_full"]
+        with patch.object(sft, "load_protocol", return_value=({}, sft.SFT_PROTOCOL_SHA256)), \
+             patch.object(sft, "load_datasets", return_value=([], [], {})), \
+             patch.object(sft, "run_long_graph_diagnostic", side_effect=[
+                 {"status": "resource_limit_499000", "schema": sft.GRAPH_SCHEMA},
+                 {"status": "graph_evaluated_zero_update", "schema": sft.GRAPH_SCHEMA}]), \
+             redirect_stdout(StringIO()):
+            self.assertEqual(sft.main(argv), 2)
+            self.assertEqual(sft.main(argv), 0)
 
     def test_atomic_owner_rejects_overlap_and_preserves_changed_lock(self):
         with tempfile.TemporaryDirectory() as folder:

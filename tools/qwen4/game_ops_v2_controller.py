@@ -65,6 +65,19 @@ def command_for(mode: str, worker_args: list[str]) -> list[str]:
             and worker_args[repair_index + 1] == sft.RUNTIME_REPAIR_SHA256
             and "--output-dir" in worker_args,
             "Trainer argv does not bind the frozen SFT protocol/output")
+    if "--long-graph-only" in worker_args:
+        require(mode == "proof"
+                and worker_args.count("--long-graph-protocol-sha256") == 1
+                and worker_args.count("--graph-branch") == 1,
+                "Long-graph argv lacks its fixed proof branch/protocol")
+        graph_index = worker_args.index("--long-graph-protocol-sha256")
+        branch_index = worker_args.index("--graph-branch")
+        require(graph_index + 1 < len(worker_args)
+                and worker_args[graph_index + 1] == sft.LONG_GRAPH_SHA256
+                and branch_index + 1 < len(worker_args)
+                and worker_args[branch_index + 1] in
+                    {"primary_chunk_full", "fallback_chunk_suffix_fp32"},
+                "Long-graph branch or protocol SHA differs")
     return [sys.executable, "-B", str(TRAINER.resolve(strict=True)),
             *worker_args]
 

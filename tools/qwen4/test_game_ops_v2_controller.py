@@ -46,6 +46,11 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(command[3:], args)
         proof = ["proof", *args[1:]]
         self.assertEqual(controller.command_for("proof", proof)[3:], proof)
+        graph = [*proof, "--long-graph-only", "--long-graph-protocol-sha256",
+                 sft.LONG_GRAPH_SHA256, "--graph-branch", "primary_chunk_full"]
+        self.assertEqual(controller.command_for("proof", graph)[3:], graph)
+        with self.assertRaisesRegex(qualify.GateError, "fixed proof"):
+            controller.command_for("proof", graph[:-2])
         with self.assertRaisesRegex(qualify.GateError, "one exact"):
             controller.command_for("train", args)
         with self.assertRaisesRegex(qualify.GateError, "frozen SFT"):

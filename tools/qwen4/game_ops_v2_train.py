@@ -36,17 +36,20 @@ import train as original_train
 PROTOCOL_REL = "protocol/qwen4_game_operations_sft_v2.yaml"
 SOURCE_REL = "scenarios/qwen4_game_operations_v2/SOURCE_MANIFEST.json"
 RUNTIME_REPAIR_REL = "protocol/qwen4_game_operations_sft_v2_runtime_repair_v1.yaml"
+LONG_GRAPH_REL = "protocol/qwen4_game_operations_long_graph_diagnostic_v1.yaml"
 SFT_PROTOCOL_SHA256 = "75c44ae96bc1e81ad22db02e8d7b18159e8b55f97c48cbfc97d9468a79a26f00"
 SOURCE_MANIFEST_SHA256 = "1af70427c8ecfdacc73f6d444a1338c666f57ee4ec16f69448c3a55f9a71c5f7"
 RUNTIME_REPAIR_SHA256 = "f228d07dd30e495fcaddc4cc705a86c2ac2f1a4ce2e39e010182a0572c2e4c96"
 GDN_PATCH_SHA256 = "3073ea3f33455f2a620b97083356074bb258aa485a6eac222a2fa02139fee7e4"
 GDN_PROOF_SHA256 = "4ce373808a3ae3b1f65057331bdb2301d3f5c1cf28eee2ec942694ec9b4d7811"
+LONG_GRAPH_SHA256 = "afc06fac32ab3f7703adb04e3364937657adb6d3c00169b2499176de4929a7df"
 ROOT = qualify.ROOT
 PRIVATE = qualify.STUDY_LOCAL / "game-operations-sft-v2"
 DATASET_ROOT = qualify.STUDY_LOCAL / "datasets/game-operations-v2"
 AUDITS = PRIVATE / "audits"
 PILOTS = PRIVATE / "pilots"
 SHORT_PROOFS = PRIVATE / "short_proofs"
+GRAPH_PROBES = PRIVATE / "graph_probes"
 RUNS = PRIVATE / "runs"
 LEASES = PRIVATE / "leases"
 MODEL_LOCK = qualify.STUDY_LOCAL / "game_ops_v2/MODEL_OWNER.lock"
@@ -59,6 +62,7 @@ ROW_SCHEMA = "research5.qwen4-game-operations-row.v2"
 AUDIT_SCHEMA = "research5.qwen4-game-operations-sft-audit.v2"
 PILOT_SCHEMA = "research5.qwen4-game-operations-sft-pilot.v2"
 SHORT_PROOF_SCHEMA = "research5.qwen4-game-operations-short-loss-parity.v1"
+GRAPH_SCHEMA = "research5.qwen4-game-operations-long-graph-diagnostic.v1"
 RUN_SCHEMA = "research5.qwen4-game-operations-sft-run.v2"
 RESULT_SCHEMA = "research5.qwen4-game-operations-sft-result.v2"
 CANDIDATE_SCHEMA = "research5.qwen4-game-operations-sft-candidate.v2"
@@ -219,6 +223,88 @@ def load_runtime_repair(expected_sha256: str, audit: dict | None = None,
                 and first.get("row_full_tokens") == failed["full_tokens"],
                 "First failed pilot is not a zero-update long-row diagnostic")
     return value
+
+
+def load_long_graph_protocol(expected_sha256: str, audit: dict) -> dict:
+    require(expected_sha256 == LONG_GRAPH_SHA256,
+            "A frozen zero-update long-graph protocol SHA-256 is required")
+    path = tracked_file(LONG_GRAPH_REL)
+    require(qualify.sha256(path) == LONG_GRAPH_SHA256,
+            "Long-graph diagnostic protocol bytes differ")
+    value = yaml.safe_load(path.read_bytes())
+    frozen = value.get("frozen_inputs", {}) if isinstance(value, dict) else {}
+    order = value.get("fixed_diagnostic_order", {}) if isinstance(value, dict) else {}
+    execution = value.get("execution", {}) if isinstance(value, dict) else {}
+    require(value.get("schema") ==
+                "research5.qwen4-game-operations-long-graph-diagnostic.v1"
+            and value.get("status") ==
+                "frozen_before_zero_update_long_graph_calls"
+            and frozen.get("parent_sft_protocol_sha256") ==
+                SFT_PROTOCOL_SHA256
+            and frozen.get("game_source_manifest_sha256") ==
+                SOURCE_MANIFEST_SHA256
+            and frozen.get("tokenized_game_dataset_manifest_sha256") ==
+                audit["game_dataset_manifest_sha256"]
+            and frozen.get("previous_runtime_repair_addendum_sha256") ==
+                RUNTIME_REPAIR_SHA256
+            and frozen.get("gdn_chunk_patch_sha256") == GDN_PATCH_SHA256
+            and frozen.get("synthetic_gdn_proof_sha256") == GDN_PROOF_SHA256
+            and frozen.get("repeatability_receipt_sha256") ==
+                "d6f8fdcbd49155f09d551750a1e7ab995ef12f4717fdf09666e8f21cd1f9c103"
+            and order.get("no_other_variant") is True
+            and order.get("fallback", {}).get("launch_condition", "").startswith(
+                "Only if primary fails with the exact")
+            and execution.get("optimizer_updates") == 0
+            and execution.get("checkpoint_or_candidate") == "none"
+            and execution.get("no_numeric_memory_policy") is True,
+            "Long-graph diagnostic identity or fixed branch order differs")
+    return value
+
+
+def checked_primary_graph_failure(args, audit: dict,
+                                  identity_sha256: str) -> dict:
+    require(args.primary_failure_receipt is not None
+            and args.primary_controller_receipt is not None
+            and isinstance(args.primary_failure_sha256, str)
+            and isinstance(args.primary_controller_sha256, str)
+            and HEX64.fullmatch(args.primary_failure_sha256) is not None
+            and HEX64.fullmatch(args.primary_controller_sha256) is not None,
+            "Fallback needs exact prior graph and controller failure receipts")
+    path = qualify.regular_file(qualify.within_local(
+        args.primary_failure_receipt))
+    controller_path = qualify.regular_file(qualify.within_local(
+        args.primary_controller_receipt))
+    require(path.name == "GRAPH_FAILED.json"
+            and path.parent.parent == GRAPH_PROBES.resolve(strict=True)
+            and controller_path.name == "RECEIPT.json"
+            and controller_path.parent.parent ==
+                (PRIVATE / "controller_attempts").resolve(strict=True)
+            and qualify.sha256(path) == args.primary_failure_sha256
+            and qualify.sha256(controller_path) ==
+                args.primary_controller_sha256,
+            "Fallback primary evidence path or SHA differs")
+    failure = qualify.json_file(path)
+    controller = qualify.json_file(controller_path)
+    require(failure.get("schema") == GRAPH_SCHEMA
+            and failure.get("status") == "resource_limit_499000"
+            and failure.get("branch") == "primary_chunk_full"
+            and failure.get("optimizer_updates") == 0
+            and failure.get("error") ==
+                "[metal::malloc] Resource limit (499000) exceeded."
+            and failure.get("long_graph_protocol_sha256") ==
+                LONG_GRAPH_SHA256
+            and failure.get("game_dataset_manifest_sha256") ==
+                audit["game_dataset_manifest_sha256"]
+            and failure.get("model_identity_sha256") == identity_sha256
+            and controller.get("status") == "child_exited"
+            and controller.get("exit_code") == 2
+            and controller.get("startup_identity_verified") is True
+            and controller.get("child_owner_witnessed") is True
+            and controller.get("trainer_sha256") ==
+                qualify.sha256(Path(__file__)),
+            "Fallback not justified by the exact zero-update resource limit")
+    return {"primary_failure_sha256": args.primary_failure_sha256,
+            "primary_controller_sha256": args.primary_controller_sha256}
 
 
 def verify_gdn_proof(path: Path) -> dict:
@@ -919,6 +1005,8 @@ def run_pilot(args, rows: list[dict], audit: dict,
     try:
         with model_owner("pilot", protocol_sha256) as owner:
             before = preflight()
+            receipt["memory_telemetry_only_before"] = before[
+                "memory_telemetry_only"]
             identity, model_dir, patch, tokenizer_path = identity_gate(
                 args, protocol_sha256)
             repair = runtime_gate(args, audit, identity["manifest_sha256"],
@@ -1453,6 +1541,183 @@ def run_repeatability(args, rows: list[dict], audit: dict,
         if layer_restore is not None:
             layer_restore()
         model = tokenizer = None
+        gc.collect()
+        try:
+            mx.clear_cache()
+        except Exception:
+            pass
+        if gdn_restore is not None:
+            gdn_restore()
+
+
+def run_long_graph_diagnostic(args, rows: list[dict], audit: dict,
+                              protocol_sha256: str) -> dict:
+    """Test one long VJP without constructing an optimizer or candidate."""
+    global _MODEL_ACTIVE
+    import mlx.core as mx
+    import mlx.nn as nn
+    import mlx_lm
+    from mlx.utils import tree_flatten
+
+    output = output_directory(args.output_dir, GRAPH_PROBES)
+    game = [row for row in rows if row["schema"] == ROW_SCHEMA]
+    selected = [row for row in game if row["id"] == "early_valid_copy_01.2"]
+    require(len(selected) == 1 and len(selected[0]["input_ids"]) == 9199
+            and selected[0]["prompt_tokens"] == 9142,
+            "Long-graph diagnostic requires the exact median Game TRAIN row")
+    row = selected[0]
+    require(args.graph_branch in ("primary_chunk_full", "fallback_chunk_suffix_fp32"),
+            "Unknown fixed long-graph branch")
+    receipt = {"schema": GRAPH_SCHEMA, "status": "started",
+               "branch": args.graph_branch,
+               "sft_protocol_sha256": protocol_sha256,
+               "runtime_repair_sha256": RUNTIME_REPAIR_SHA256,
+               "long_graph_protocol_sha256": LONG_GRAPH_SHA256,
+               "gdn_patch_sha256": GDN_PATCH_SHA256,
+               "gdn_proof_sha256": GDN_PROOF_SHA256,
+               "trainer_sha256": qualify.sha256(Path(__file__)),
+               "source_manifest_sha256": audit["source_manifest_sha256"],
+               "game_dataset_manifest_sha256":
+                   audit["game_dataset_manifest_sha256"],
+               "original_dataset_manifest_sha256":
+                   audit["original_dataset_manifest_sha256"],
+               "row_id": row["id"], "row_full_tokens": 9199,
+               "row_prompt_tokens": 9142,
+               "optimizer_constructed": False, "optimizer_updates": 0,
+               "adapter_saved": False, "training_candidate": False,
+               "started_utc": qualify.utc()}
+    model = tokenizer = layers = grads = loss = None
+    layer_restore = gdn_restore = None
+    phase = "preflight"
+    try:
+        with model_owner("proof", protocol_sha256) as owner:
+            before = preflight()
+            receipt["memory_telemetry_only_before"] = before[
+                "memory_telemetry_only"]
+            identity, model_dir, patch, tokenizer_path = identity_gate(
+                args, protocol_sha256)
+            receipt["model_identity_sha256"] = identity["manifest_sha256"]
+            load_runtime_repair(args.runtime_repair_sha256, audit,
+                                verify_failed_evidence=True)
+            load_long_graph_protocol(args.long_graph_protocol_sha256, audit)
+            verify_gdn_proof(args.gdn_proof_receipt)
+            repeat_path = qualify.regular_file(qualify.within_local(
+                PRIVATE / "short_proofs/repeatability_0001/REPEATABILITY.json"))
+            require(qualify.sha256(repeat_path) ==
+                    "d6f8fdcbd49155f09d551750a1e7ab995ef12f4717fdf09666e8f21cd1f9c103"
+                    and qualify.json_file(repeat_path).get("status") ==
+                        "observed_no_update",
+                    "Frozen zero-update repeatability evidence differs")
+            if args.graph_branch == "primary_chunk_full":
+                require(all(value is None for value in
+                            (args.primary_failure_receipt,
+                             args.primary_failure_sha256,
+                             args.primary_controller_receipt,
+                             args.primary_controller_sha256)),
+                        "Primary long-graph branch cannot cite fallback evidence")
+            else:
+                receipt.update(checked_primary_graph_failure(
+                    args, audit, identity["manifest_sha256"]))
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            phase = "runtime_patch"
+            runtime, gdn_restore = _runtime_preparation(patch)
+            phase = "model_load"
+            model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
+            _MODEL_ACTIVE = True
+            qualify.validate_runtime_tokenizer(tokenizer, row)
+            phase = "adapter_attach"
+            layers, targets, _, static = _model_setup(model, model_dir)
+            layer_restore = qualify.enable_gradient_checkpointing(
+                layers, ple_patch=True)
+            model.train()
+            function = (mlx_loss_full_reference if args.graph_branch ==
+                        "primary_chunk_full" else
+                        mlx_loss_suffix_fp32_diagnostic)
+            started = time.perf_counter()
+
+            def clean_model():
+                nonlocal model, tokenizer, layers, grads, loss
+                nonlocal layer_restore, gdn_restore
+                global _MODEL_ACTIVE
+                if layer_restore is not None:
+                    layer_restore()
+                    layer_restore = None
+                model = tokenizer = layers = grads = loss = None
+                gc.collect()
+                mx.clear_cache()
+                _MODEL_ACTIVE = False
+                if gdn_restore is not None:
+                    gdn_restore()
+                    gdn_restore = None
+
+            try:
+                phase = "long_graph_build"
+                loss, grads = nn.value_and_grad(model, function)(
+                    model, row["input_ids"], row["prompt_tokens"])
+                phase = "long_graph_eval"
+                mx.eval(loss, grads)
+            except RuntimeError as exc:
+                if str(exc) != "[metal::malloc] Resource limit (499000) exceeded.":
+                    raise
+                receipt.update(status="resource_limit_499000",
+                               error=str(exc), error_type=type(exc).__name__,
+                               phase=phase,
+                               traceback=traceback.format_exc(limit=16),
+                               graph_wall_seconds=time.perf_counter()-started,
+                               mlx_memory_at_failure=qualify.mlx_memory(mx),
+                               memory_telemetry_only_after=system_telemetry(),
+                               finished_utc=qualify.utc())
+                clean_model()
+                qualify.write_once(output / "GRAPH_FAILED.json", receipt)
+                return receipt
+            phase = "gradient_audit"
+            flattened = dict(tree_flatten(grads))
+            require(len(flattened) == 620,
+                    "Long-graph gradient inventory differs from all40 LoRA")
+            gradients = {}
+            nonfinite = []
+            for name in sorted(flattened):
+                maximum = float(mx.max(mx.abs(flattened[name].astype(
+                    mx.float32))).item())
+                if math.isfinite(maximum):
+                    gradients[name] = {"finite": True, "max_abs": maximum}
+                else:
+                    gradients[name] = {"finite": False, "max_abs": None}
+                    nonfinite.append(name)
+            value = float(loss.item())
+            receipt.update(status="graph_evaluated_zero_update"
+                           if math.isfinite(value) and not nonfinite else
+                           "graph_nonfinite_zero_update",
+                           loss=value if math.isfinite(value) else None,
+                           gradient_tensor_count=len(gradients),
+                           gradient_by_tensor=gradients,
+                           nonfinite_gradient_names=nonfinite,
+                           target_mapping_sha256=targets["mapping_sha256"],
+                           static_memory_estimate=static,
+                           runtime=runtime,
+                           graph_wall_seconds=time.perf_counter()-started,
+                           mlx_memory_after_graph=qualify.mlx_memory(mx),
+                           memory_telemetry_only_before=
+                               before["memory_telemetry_only"],
+                           memory_telemetry_only_after=system_telemetry(),
+                           finished_utc=qualify.utc())
+            flattened = None
+            clean_model()
+            qualify.write_once(output / ("GRAPH.json" if receipt["status"] ==
+                "graph_evaluated_zero_update" else "GRAPH_FAILED.json"), receipt)
+            return receipt
+    except Exception as exc:
+        receipt.update(status="failed", error_type=type(exc).__name__,
+                       phase=phase, traceback=traceback.format_exc(limit=16),
+                       finished_utc=qualify.utc())
+        if not (output / "GRAPH_FAILED.json").exists():
+            qualify.write_once(output / "GRAPH_FAILED.json", receipt)
+        raise
+    finally:
+        if layer_restore is not None:
+            layer_restore()
+        model = tokenizer = layers = grads = loss = None
         gc.collect()
         try:
             mx.clear_cache()
@@ -2033,6 +2298,14 @@ def main(argv: list[str] | None = None) -> int:
                                           "train", "verify"))
     parser.add_argument("--sft-protocol-sha256", required=True)
     parser.add_argument("--runtime-repair-sha256")
+    parser.add_argument("--long-graph-protocol-sha256")
+    parser.add_argument("--graph-branch",
+                        choices=("primary_chunk_full",
+                                 "fallback_chunk_suffix_fp32"))
+    parser.add_argument("--primary-failure-receipt", type=Path)
+    parser.add_argument("--primary-failure-sha256")
+    parser.add_argument("--primary-controller-receipt", type=Path)
+    parser.add_argument("--primary-controller-sha256")
     parser.add_argument("--gdn-proof-receipt", type=Path)
     parser.add_argument("--short-proof-receipt", type=Path)
     parser.add_argument("--output-dir", type=Path)
@@ -2051,10 +2324,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--repeatability-only", action="store_true",
                         help="Zero-update 562-token gradient-noise diagnostic; never a qualification proof")
+    parser.add_argument("--long-graph-only", action="store_true",
+                        help="Zero-update 9199-token graph feasibility diagnostic; never a pilot")
     args = parser.parse_args(argv)
     try:
-        require(not args.repeatability_only or args.mode == "proof",
-                "Repeatability diagnostic applies only to proof mode")
+        require((not args.repeatability_only and not args.long_graph_only)
+                or (args.mode == "proof"
+                    and not (args.repeatability_only and args.long_graph_only)),
+                "Zero-update diagnostic flags apply only to proof mode, one at a time")
         _, protocol_sha = load_protocol(args.sft_protocol_sha256)
         if args.mode == "issue-lease":
             require(all((args.model_dir, args.identity_manifest,
@@ -2081,22 +2358,31 @@ def main(argv: list[str] | None = None) -> int:
                         "Model mode needs pinned model, lease and runtime-repair proof")
                 if args.mode == "proof":
                     require(not args.resume, "Short numerical proof cannot resume")
-                    result = (run_repeatability(args, train_rows, audit,
-                                                protocol_sha)
-                              if args.repeatability_only else
-                              run_short_proof(args, train_rows, audit,
-                                              protocol_sha))
+                    if args.long_graph_only:
+                        require(args.long_graph_protocol_sha256 ==
+                                    LONG_GRAPH_SHA256 and args.graph_branch,
+                                "Long graph needs frozen diagnostic protocol/branch")
+                        result = run_long_graph_diagnostic(args, train_rows,
+                                                           audit, protocol_sha)
+                    else:
+                        result = (run_repeatability(args, train_rows, audit,
+                                                    protocol_sha)
+                                  if args.repeatability_only else
+                                  run_short_proof(args, train_rows, audit,
+                                                  protocol_sha))
                 elif args.mode == "pilot":
-                    require(not args.repeatability_only,
-                            "Repeatability diagnostic applies only to proof mode")
+                    require(not args.repeatability_only and
+                            not args.long_graph_only,
+                            "Zero-update diagnostics apply only to proof mode")
                     require(isinstance(args.pilot_row_id, str)
                             and args.short_proof_receipt is not None
                             and not args.resume and args.max_wall_seconds > 0,
                             "Pilot needs its short proof and representative row")
                     result = run_pilot(args, train_rows, audit, protocol_sha)
                 elif args.mode == "train":
-                    require(not args.repeatability_only,
-                            "Repeatability diagnostic applies only to proof mode")
+                    require(not args.repeatability_only and
+                            not args.long_graph_only,
+                            "Zero-update diagnostics apply only to proof mode")
                     require(args.short_proof_receipt is not None,
                             "Full SFT needs a passing short numerical proof")
                     result = run_training(args, train_rows, dev_rows, audit,
@@ -2104,7 +2390,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     require(not args.resume and
                             args.short_proof_receipt is not None
-                            and not args.repeatability_only,
+                            and not args.repeatability_only
+                            and not args.long_graph_only,
                             "Reload verification needs its short proof and no resume")
                     result = verify_final(args, dev_rows, audit,
                                           protocol_sha)
@@ -2112,7 +2399,8 @@ def main(argv: list[str] | None = None) -> int:
                           "schema": result.get("schema"),
                           "output_dir": str(args.output_dir)},
                          sort_keys=True))
-        return 0
+        return (2 if args.long_graph_only and result.get("status") !=
+                "graph_evaluated_zero_update" else 0)
     except Exception as exc:
         print(json.dumps({"status": "failed", "error_type": type(exc).__name__,
                           "error": str(exc)}, sort_keys=True), file=sys.stderr)
