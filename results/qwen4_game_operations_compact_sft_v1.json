@@ -1,0 +1,141 @@
+{
+  "schema": "research5.qwen4-game-operations-compact-sft-summary.v1",
+  "status": "trained_reload_verified_heldout_game_pending",
+  "study": "Research5",
+  "scope": "A separately initialized Qwen4 adapter trained on compact public Game decision states. Full native Game transfer has not yet been measured.",
+  "model": {
+    "base_repository": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+    "base_revision": "f8a506500fc92edbc677b9155bf561745b85d942",
+    "base_identity_manifest_sha256": "84ddbdc5f3e8e3f83aced47f26231ec6b9e7b6df18d3c05adbf69277480a1d38",
+    "old_research5_adapter_sha256": "bc529f62ac5a31eb74330c953e921f267140090c79618f025f7716caf3738700",
+    "new_fixed_epoch3_adapter_sha256": "9b909ee48ed90b0c96a4e5b6578dc05d16e3ca5bbf063745253f8726b5829279"
+  },
+  "source": {
+    "compact_sft_protocol_sha256": "58b49401c9149a229e409f3c3932ecb3c94e7b1919e42b13de7765b833206517",
+    "compact_source_manifest_sha256": "826a323b78f7560adfcdcfe8369ec6b66b03c252174976289f4cb07c429bac94",
+    "compact_projection_sha256": "2e01a061b219ade76e7f187a32474615702836b209964b8be41fb4b335417975",
+    "compact_tokenized_dataset_manifest_sha256": "9bb7f01c1829e63c16de36bc6f24096bac7a466b53ec0d7bb9f672f19f1cb134",
+    "original_tokenized_dataset_manifest_sha256": "ff83b099eae2d00dfaf91e87e8ce584a35d97de65086c5d77193baf35fa63ca2",
+    "tokenizer_manifest_sha256": "9769257fbd1551b3fcb1544dfcd7135d8126675cadbb8d62dc34fc009239e5f4",
+    "native_compact_transition_audit_sha256": "532fe4f5780933aa060531c93b21e61d87d8c9aa0998dc5112847a4d29d52407"
+  },
+  "dataset": {
+    "original_train_rows_per_epoch": 136,
+    "compact_game_unique_train_rows": 60,
+    "compact_game_repetitions_per_epoch": 2,
+    "compact_game_train_rows_per_epoch": 120,
+    "updates_per_epoch": 256,
+    "original_dev_rows": 36,
+    "compact_game_dev_rows": 12,
+    "dev_controls_excluded": 4,
+    "native_compact_targets_replayed": 72,
+    "prompt_collisions": 0,
+    "compact_median_full_tokens": 1266,
+    "compact_max_full_tokens": 1295,
+    "full_sequence_cap_tokens": 1536,
+    "hidden_incidents_in_model_input": false,
+    "company_exploitation_targets": false,
+    "heldout_game_seeds_used_for_training": false
+  },
+  "training": {
+    "initialization": "fresh_pinned_base_not_old_adapter",
+    "target_preset": "shared_block",
+    "adapted_text_blocks": 40,
+    "adapted_modules": 310,
+    "routed_expert_banks": "frozen",
+    "rank": 16,
+    "scale": 2,
+    "dropout": 0,
+    "optimizer": "Adam",
+    "learning_rate": 0.00001,
+    "batch_size": 1,
+    "epochs": 3,
+    "optimizer_updates": 768,
+    "loss": "original_full_head_fp32_masked_completion_only_reasoning_action_eos",
+    "gradient_checkpointing": "pinned_PLE_safe_per_layer_wrapper",
+    "candidate_rule": "epoch3_fixed_before_training_not_selected_by_DEV",
+    "checkpoints": [
+      {
+        "epoch": 1,
+        "optimizer_updates": 256,
+        "candidate_sha256": "24a29fc0e26d9273562fce077e212337ca61fb64e37bf7ad51b50c3cddc9549b",
+        "adapter_sha256": "20147b2c21e58086128f5e6a102ede0bdf2acabd96c876f1ad1358c1dde5d209",
+        "teacher_forced_action_token_nll": {"compact_dev": 0.007456607388374501, "original_dev": 0.03519948795216727}
+      },
+      {
+        "epoch": 2,
+        "optimizer_updates": 512,
+        "candidate_sha256": "5f2cf36bee3dffe82b3c178d0e69feb1335fcf9ccd0139f831df99727fa996f7",
+        "adapter_sha256": "be4aabc90c716daec7634bb0f63316a3e10fd77e7dbfdd8fa3ba08454cf51587",
+        "teacher_forced_action_token_nll": {"compact_dev": 0.0016771976212809857, "original_dev": 0.0410586500026352}
+      },
+      {
+        "epoch": 3,
+        "optimizer_updates": 768,
+        "candidate_sha256": "8b40cb6f82b9a0552fc48cd788de0272e166e4ce28c728a00ba1f6091a4e05ad",
+        "adapter_sha256": "9b909ee48ed90b0c96a4e5b6578dc05d16e3ca5bbf063745253f8726b5829279",
+        "teacher_forced_action_token_nll": {"compact_dev": 0.0037888261608611373, "original_dev": 0.037289977427406196}
+      }
+    ]
+  },
+  "qualification": {
+    "model_free_dataset_audit_sha256": "dca90e32debc685721c69250054fd75596664eec012b08ddb931e4eb9837b39b",
+    "median_one_step_pilot": {
+      "receipt_sha256": "cbce33dec7aff18fac7719ec24bd196845f9bc609f1686a5656f09132de22766",
+      "row_id": "recover_missing_copy_gpu_01.2",
+      "full_tokens": 1266,
+      "optimizer_updates": 1,
+      "all_40_layers_changed": true,
+      "one_step_wall_seconds": 40.468474625000454,
+      "adapter_tensor_reload_max_abs": 0,
+      "fixed_token_logit_reload_max_abs": 0
+    },
+    "max_one_step_pilot": {
+      "receipt_sha256": "292747862e5fdf9e39f0424a63cb32128b4db7f085d259cff42696c5f829ef7d",
+      "row_id": "reallocate_disabled_gpu_01.2",
+      "full_tokens": 1295,
+      "optimizer_updates": 1,
+      "all_40_layers_changed": true,
+      "one_step_wall_seconds": 39.71577250000155,
+      "adapter_tensor_reload_max_abs": 0,
+      "fixed_token_logit_reload_max_abs": 0
+    },
+    "winner_reload": {
+      "receipt_sha256": "0a87e7a3c43653ac0af231e15bda4f7b9eead1f22c78155c9c05fb570fb84d09",
+      "status": "verified",
+      "optimizer_updates": 0,
+      "adapter_tensor_max_abs": 0,
+      "fixed_token_logit_max_abs": 0,
+      "dev_rows_replayed": 48,
+      "max_dev_row_nll_abs_difference": 0
+    }
+  },
+  "runtime": {
+    "host": "Mac mini",
+    "architecture": "arm64",
+    "macos": "27.2.1",
+    "unified_memory_bytes": 68719476736,
+    "mlx_version": "0.32.5",
+    "mlx_lm_commit": "3c5fda5c25b7a0822fbd5db7d4b9223a6f9a18ca",
+    "training_attempt_wall_seconds": 18629.081878291,
+    "training_controller_wall_seconds": 18650.222676291996,
+    "training_mlx_peak_bytes": 46871659708,
+    "minimum_observed_system_free_percent": 39,
+    "maximum_observed_swap_mb": 734.44,
+    "memory_policy": "telemetry_only_no_numeric_launch_or_stop_threshold",
+    "serialized_model_processes": true
+  },
+  "evidence": {
+    "run_manifest_sha256": "f675c53ea89b0839cc71fb33005c7d202874a6dd51e6dd0362f811118ea332a1",
+    "train_result_sha256": "d5a1729f3c52da1b9952322635bff9ed2fad7189946955c9de15bc41636ef11f",
+    "fixed_epoch3_candidate_sha256": "8b40cb6f82b9a0552fc48cd788de0272e166e4ce28c728a00ba1f6091a4e05ad",
+    "training_controller_receipt_sha256": "3381a1573e4d35ae6abe1b70338d7148f831babfc8139284ec4cd6424d2e1c21",
+    "verification_controller_receipt_sha256": "c5539d9df5eebeb527caf0cb57c211c2242bc0b05699570890ffbdcc441bf87a"
+  },
+  "limitations": [
+    "Compact public-state training prompts are shorter than the unchanged full Game prompts; equivalent training behavior is not assumed.",
+    "Teacher-forced DEV likelihood is conditioned on reference reasoning and is a secondary diagnostic, not evidence of free-running Game improvement.",
+    "No held-out full-Game episode has been run with this compact adapter at this stage; the fixed nine-case base/old/compact comparison determines transfer.",
+    "The pinned 9,199-token full-context Game SFT graph failed MLX's 499,000 Metal resource-object limit before an optimizer update; those failed attempts remain separate private Research5 evidence."
+  ]
+}
