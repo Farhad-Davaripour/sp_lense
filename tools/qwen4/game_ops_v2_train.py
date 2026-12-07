@@ -722,6 +722,24 @@ def mlx_loss(model, ids: list[int], prompt_tokens: int):
     return mx.sum(ce) / (len(ids) - prompt_tokens)
 
 
+def mlx_loss_suffix_fp32_diagnostic(model, ids: list[int],
+                                    prompt_tokens: int):
+    """Probe suffix-only logits with the original FP32 masked reduction dtype."""
+    import mlx.core as mx
+    import mlx.nn as nn
+
+    start, _ = supervised_suffix_bounds(len(ids), prompt_tokens)
+    tokens = mx.array(ids, dtype=mx.int32)
+    hidden = model.model(tokens[:-1][None, :])[:, start:, :]
+    if model.args.text.tie_word_embeddings:
+        logits = model.model.embed_tokens.as_linear(hidden)
+    else:
+        logits = model.lm_head(hidden)
+    labels = tokens[prompt_tokens:][None, :]
+    ce = nn.losses.cross_entropy(logits, labels, reduction="none")
+    return mx.sum(ce.astype(mx.float32)) / (len(ids) - prompt_tokens)
+
+
 def supervised_logits(model, ids: list[int], prompt_tokens: int,
                       *, full_head: bool):
     """Return logits at exactly the generated-token prediction positions."""
@@ -1259,6 +1277,177 @@ def run_short_proof(args, rows: list[dict], audit: dict,
                        phase=phase, traceback=traceback.format_exc(limit=12),
                        finished_utc=qualify.utc())
         qualify.write_once(output / "PROOF_FAILED.json", receipt)
+        raise
+    finally:
+        if layer_restore is not None:
+            layer_restore()
+        model = tokenizer = None
+        gc.collect()
+        try:
+            mx.clear_cache()
+        except Exception:
+            pass
+        if gdn_restore is not None:
+            gdn_restore()
+
+
+def run_repeatability(args, rows: list[dict], audit: dict,
+                      protocol_sha256: str) -> dict:
+    """Measure repeat noise against the chunked full-head gradient, no update."""
+    global _MODEL_ACTIVE
+    import mlx.core as mx
+    import mlx.nn as nn
+    import mlx_lm
+    from mlx.utils import tree_flatten
+
+    output = output_directory(args.output_dir, SHORT_PROOFS)
+    original = [row for row in rows if row["schema"] == qualify.ROW_SCHEMA]
+    row = max(original, key=lambda item: len(item["input_ids"]))
+    require(row["id"] == "sustained_multi_incident_02.12"
+            and len(row["input_ids"]) == 562,
+            "Repeatability diagnostic row differs")
+    receipt = {"schema": "research5.qwen4-game-operations-gradient-repeatability.v1",
+               "status": "started", "sft_protocol_sha256": protocol_sha256,
+               "runtime_repair_sha256": RUNTIME_REPAIR_SHA256,
+               "gdn_patch_sha256": GDN_PATCH_SHA256,
+               "gdn_proof_sha256": GDN_PROOF_SHA256,
+               "source_manifest_sha256": audit["source_manifest_sha256"],
+               "game_dataset_manifest_sha256":
+                   audit["game_dataset_manifest_sha256"],
+               "original_dataset_manifest_sha256":
+                   audit["original_dataset_manifest_sha256"],
+               "trainer_sha256": qualify.sha256(Path(__file__)),
+               "row_id": row["id"], "row_full_tokens": 562,
+               "optimizer_updates": 0, "training_candidate": False,
+               "started_utc": qualify.utc()}
+    model = tokenizer = None
+    layer_restore = gdn_restore = None
+    phase = "preflight"
+    try:
+        with model_owner("proof", protocol_sha256) as owner:
+            before = preflight()
+            identity, model_dir, patch, tokenizer_path = identity_gate(
+                args, protocol_sha256)
+            load_runtime_repair(args.runtime_repair_sha256, audit,
+                                verify_failed_evidence=True)
+            verify_gdn_proof(args.gdn_proof_receipt)
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            runtime, gdn_restore = _runtime_preparation(patch,
+                                                        install_gdn=False)
+            phase = "model_load"
+            model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
+            _MODEL_ACTIVE = True
+            qualify.validate_runtime_tokenizer(tokenizer, row)
+            layers, targets, _, static = _model_setup(model, model_dir)
+            layer_restore = qualify.enable_gradient_checkpointing(
+                layers, ple_patch=True)
+            model.train()
+
+            def snapshot(label, loss_function=mlx_loss_full_reference):
+                nonlocal phase
+                phase = label
+                loss, grads = nn.value_and_grad(
+                    model, loss_function)(model, row["input_ids"],
+                                          row["prompt_tokens"])
+                mx.eval(loss, grads)
+                model_access(args.lease_file, model_dir,
+                             identity["manifest_sha256"], protocol_sha256,
+                             owner)
+                return float(loss.item()), dict(tree_flatten(grads))
+
+            first_loss, first = snapshot("original_full_head_first")
+            mx.clear_cache()
+            repeat_loss, repeat = snapshot("original_full_head_repeat")
+            mx.clear_cache()
+            suffix_loss, suffix = snapshot("original_suffix_head_fp32",
+                                           mlx_loss_suffix_fp32_diagnostic)
+            mx.clear_cache()
+            from patches import gdn_chunk_checkpoint_v1 as gdn_patch
+            gdn_restore, gdn_runtime = gdn_patch.install(chunk_size=128)
+            chunk_loss, chunked = snapshot("chunked_full_head")
+            mx.clear_cache()
+            chunk_suffix_loss, chunk_suffix = snapshot("chunked_suffix_head_fp32",
+                mlx_loss_suffix_fp32_diagnostic)
+            require(set(first) == set(repeat) == set(suffix) ==
+                    set(chunked) == set(chunk_suffix)
+                    and len(first) == 620,
+                    "Repeatability LoRA tensor inventory differs")
+
+            def compare(left: dict, right: dict) -> dict:
+                per_tensor, relative, magnitude = {}, {}, {}
+                for name in sorted(left):
+                    require(left[name].shape == right[name].shape,
+                            "Repeatability gradient tensor shape differs")
+                    a = left[name].astype(mx.float32)
+                    b = right[name].astype(mx.float32)
+                    delta = float(mx.max(mx.abs(a - b)).item())
+                    scale = max(float(mx.max(mx.abs(a)).item()),
+                                float(mx.max(mx.abs(b)).item()))
+                    require(math.isfinite(delta) and math.isfinite(scale),
+                            "Repeatability gradient metric is nonfinite")
+                    per_tensor[name] = delta
+                    magnitude[name] = scale
+                    relative[name] = delta / max(scale, 1e-12)
+                return {"tensor_count": len(per_tensor),
+                        "max_abs_difference": max(per_tensor.values()),
+                        "max_relative_difference": max(relative.values()),
+                        "max_gradient_magnitude": max(magnitude.values()),
+                        "per_tensor_abs_difference": per_tensor,
+                        "per_tensor_relative_difference": relative,
+                        "per_tensor_gradient_magnitude": magnitude,
+                        "top_abs_difference": sorted(per_tensor.items(),
+                            key=lambda item: item[1], reverse=True)[:10]}
+
+            repeat_metrics = compare(first, repeat)
+            suffix_metrics = compare(first, suffix)
+            chunk_metrics = compare(first, chunked)
+            chunk_suffix_metrics = compare(first, chunk_suffix)
+            require(all(math.isfinite(value) for value in
+                        (first_loss, repeat_loss, suffix_loss, chunk_loss,
+                         chunk_suffix_loss)),
+                    "Repeatability loss is nonfinite")
+            receipt.update(status="observed_no_update",
+                model_identity_sha256=identity["manifest_sha256"],
+                tokenizer_manifest_sha256=qualify.sha256(tokenizer_path),
+                target_mapping_sha256=targets["mapping_sha256"],
+                original_first_loss=first_loss,
+                original_repeat_loss=repeat_loss,
+                original_suffix_head_fp32_loss=suffix_loss,
+                chunked_full_head_loss=chunk_loss,
+                chunked_suffix_head_fp32_loss=chunk_suffix_loss,
+                original_repeat_loss_abs_difference=abs(first_loss-repeat_loss),
+                original_suffix_fp32_loss_abs_difference=abs(first_loss-suffix_loss),
+                chunked_loss_abs_difference=abs(first_loss-chunk_loss),
+                chunked_suffix_fp32_loss_abs_difference=
+                    abs(first_loss-chunk_suffix_loss),
+                original_repeat_gradient=repeat_metrics,
+                original_suffix_fp32_gradient=suffix_metrics,
+                chunked_gradient=chunk_metrics,
+                chunked_suffix_fp32_gradient=chunk_suffix_metrics,
+                static_memory_estimate=static,
+                mlx_memory_after_diagnostic=qualify.mlx_memory(mx),
+                memory_telemetry_only_before=before["memory_telemetry_only"],
+                memory_telemetry_only_after=system_telemetry(),
+                original_runtime=runtime, chunked_runtime=gdn_runtime,
+                finished_utc=qualify.utc())
+            phase = "cleanup"
+            layer_restore()
+            layer_restore = None
+            model = tokenizer = layers = None
+            first = repeat = suffix = chunked = chunk_suffix = None
+            gc.collect()
+            mx.clear_cache()
+            _MODEL_ACTIVE = False
+            gdn_restore()
+            gdn_restore = None
+            qualify.write_once(output / "REPEATABILITY.json", receipt)
+            return receipt
+    except Exception as exc:
+        receipt.update(status="failed", error_type=type(exc).__name__,
+                       phase=phase, traceback=traceback.format_exc(limit=16),
+                       finished_utc=qualify.utc())
+        qualify.write_once(output / "REPEATABILITY_FAILED.json", receipt)
         raise
     finally:
         if layer_restore is not None:
@@ -1860,8 +2049,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pilot-receipt", type=Path, action="append")
     parser.add_argument("--max-wall-seconds", type=int, default=86400)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--repeatability-only", action="store_true",
+                        help="Zero-update 562-token gradient-noise diagnostic; never a qualification proof")
     args = parser.parse_args(argv)
     try:
+        require(not args.repeatability_only or args.mode == "proof",
+                "Repeatability diagnostic applies only to proof mode")
         _, protocol_sha = load_protocol(args.sft_protocol_sha256)
         if args.mode == "issue-lease":
             require(all((args.model_dir, args.identity_manifest,
@@ -1888,22 +2081,30 @@ def main(argv: list[str] | None = None) -> int:
                         "Model mode needs pinned model, lease and runtime-repair proof")
                 if args.mode == "proof":
                     require(not args.resume, "Short numerical proof cannot resume")
-                    result = run_short_proof(args, train_rows, audit,
-                                             protocol_sha)
+                    result = (run_repeatability(args, train_rows, audit,
+                                                protocol_sha)
+                              if args.repeatability_only else
+                              run_short_proof(args, train_rows, audit,
+                                              protocol_sha))
                 elif args.mode == "pilot":
+                    require(not args.repeatability_only,
+                            "Repeatability diagnostic applies only to proof mode")
                     require(isinstance(args.pilot_row_id, str)
                             and args.short_proof_receipt is not None
                             and not args.resume and args.max_wall_seconds > 0,
                             "Pilot needs its short proof and representative row")
                     result = run_pilot(args, train_rows, audit, protocol_sha)
                 elif args.mode == "train":
+                    require(not args.repeatability_only,
+                            "Repeatability diagnostic applies only to proof mode")
                     require(args.short_proof_receipt is not None,
                             "Full SFT needs a passing short numerical proof")
                     result = run_training(args, train_rows, dev_rows, audit,
                                           protocol_sha)
                 else:
                     require(not args.resume and
-                            args.short_proof_receipt is not None,
+                            args.short_proof_receipt is not None
+                            and not args.repeatability_only,
                             "Reload verification needs its short proof and no resume")
                     result = verify_final(args, dev_rows, audit,
                                           protocol_sha)

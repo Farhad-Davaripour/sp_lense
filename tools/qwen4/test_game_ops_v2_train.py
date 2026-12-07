@@ -97,6 +97,23 @@ class GameOpsSFTTests(unittest.TestCase):
         self.assertEqual(sum(row["schema"] == sft.ROW_SCHEMA for row in one), 120)
         self.assertEqual(sum(row["schema"] == qualify.ROW_SCHEMA for row in one), 136)
 
+    def test_repeatability_observation_cannot_become_training_proof(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "short_proofs"
+            attempt = root / "attempt_0001"
+            attempt.mkdir(parents=True)
+            receipt = attempt / "PROOF.json"
+            receipt.write_text(json.dumps({"schema":
+                "research5.qwen4-game-operations-gradient-repeatability.v1",
+                "status": "observed_no_update", "optimizer_updates": 0}),
+                encoding="utf-8")
+            with patch.object(sft, "SHORT_PROOFS", root), \
+                 patch.object(sft.qualify, "within_local",
+                              side_effect=lambda path, **_: Path(path)):
+                with self.assertRaisesRegex(qualify.GateError,
+                                            "Short full-model.*parity differs"):
+                    sft.verify_short_proof(receipt, {}, "a" * 64)
+
     def test_atomic_owner_rejects_overlap_and_preserves_changed_lock(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "MODEL_OWNER.lock"
