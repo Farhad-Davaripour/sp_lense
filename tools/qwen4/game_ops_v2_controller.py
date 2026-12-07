@@ -137,6 +137,13 @@ def owner_seen(child_pid: int, mode: str) -> bool:
             and len(value["nonce"]) == 32)
 
 
+def check_no_competing_models() -> None:
+    qualify.check_foreign_workloads()
+    game_memory_watchdog.check_r5_model_workloads()
+    require(not sft.OLD_FACTORIAL_LOCK.exists() and not sft.EVAL_LOCK.exists(),
+            "An old R5 Game model owner appeared during SFT")
+
+
 def checked_evidence(path: Path) -> Path:
     target = qualify.within_local(path, must_exist=False)
     require(target.parent == EVIDENCE_ROOT.resolve(strict=False)
@@ -152,6 +159,7 @@ def launch(mode: str, worker_args: list[str], evidence: Path, *,
            process_factory=subprocess.Popen,
            verify: Callable = verified_child,
            stop: Callable = stop_verified,
+           competing_check: Callable[[], None] = check_no_competing_models,
            sample: Callable = sft.system_telemetry,
            clock: Callable[[], float] = time.monotonic,
            sleep: Callable[[float], None] = time.sleep) -> dict:
@@ -211,6 +219,17 @@ def launch(mode: str, worker_args: list[str], evidence: Path, *,
                     "phase": "running" if telemetry.get("free_percent") is not None
                         else "telemetry_unavailable", **telemetry})
                 count += 1
+                try:
+                    competing_check()
+                except Exception as exc:
+                    stop_reason = "competing_model:" + type(exc).__name__
+                    signal_status = stop(child, command, verify=verify)
+                    status = ("competing_model_stop" if signal_status in
+                              {"terminated_verified_child", "killed_verified_child",
+                               "already_exited"} else "identity_unverified_no_signal")
+                    if signal_status not in {"identity_unverified_no_signal",
+                                             "identity_unverified_after_term_no_kill"}:
+                        break
                 if elapsed >= WALL[mode]:
                     stop_reason = f"wall_limit_{WALL[mode]}_seconds"
                     signal_status = stop(child, command, verify=verify)

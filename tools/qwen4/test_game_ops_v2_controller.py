@@ -99,6 +99,7 @@ class ControllerTests(unittest.TestCase):
                     process_factory=lambda *_, **__: child,
                     verify=lambda *_, **__: True,
                     stop=lambda *_, **__: self.fail("Unexpected memory stop"),
+                    competing_check=lambda: None,
                     sample=lambda: {"free_percent": 0,
                                     "swap_used_mb": 4096.0},
                     clock=lambda: 0.0, sleep=lambda _: None)
