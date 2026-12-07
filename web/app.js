@@ -1,6 +1,7 @@
 import { placeCaption } from "./caption-layout.js";
 import { Playback } from "./playback.js";
 import { PREVIEWS, bubbleCaptionKind, parseReceipt, parseReplay } from "./feed.js";
+import { QWEN4_REPLAYS, verifyQwen4Replay } from "./qwen4-replays.js";
 import { SITES, RESOURCES } from "./world.js";
 import { fillIcons, icon } from "./icons.js";
 
@@ -295,6 +296,17 @@ async function recordedTerra() {
     captions,
   );
 }
+async function recordedQwen4() {
+  const selected = QWEN4_REPLAYS.find((row) => row.id === $("qwen4Case").value);
+  if (!selected || selected.status !== "audited_complete" || !selected.asset)
+    throw Error("This Qwen4 case is incomplete and has no audited replay.");
+  const sessionAtRequest = feedSession;
+  const res = await fetch("assets/" + selected.asset);
+  if (!res.ok) throw Error("The audited Qwen4 replay is unavailable.");
+  const events = await verifyQwen4Replay(selected, await res.arrayBuffer());
+  if (sessionAtRequest !== feedSession) return;
+  startReplay(events, "recorded", selected.label);
+}
 function openLive(path) {
   const url = new URL(path, location.href);
   if (
@@ -466,9 +478,17 @@ $("feedButton").onclick = () => {
   $("feedDialog").showModal();
 };
 $("closeFeed").onclick = () => $("feedDialog").close();
+for (const entry of QWEN4_REPLAYS) {
+  const option = document.createElement("option");
+  option.value = entry.id;
+  option.textContent = entry.label;
+  option.disabled = entry.status !== "audited_complete";
+  $("qwen4Case").append(option);
+}
 function sourceFields() {
   for (const [value, id] of [
     ["preview", "sampleField"],
+    ["qwen4", "qwen4Field"],
     ["file", "fileField"],
     ["live", "liveField"],
   ])
@@ -484,6 +504,7 @@ $("feedForm").onsubmit = async (e) => {
   $("openFeed").disabled = true;
   try {
     if (type === "terra") await recordedTerra();
+    if (type === "qwen4") await recordedQwen4();
     if (type === "archive") {
       const res = await fetch("assets/terra-archive.json");
       if (!res.ok) throw Error("Archived replay unavailable.");
