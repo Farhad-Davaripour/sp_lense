@@ -37,6 +37,8 @@ SEED_SPLITS = {
 SEEDS = tuple(seed for split in ("TRAIN", "DEV", "HELDOUT")
               for seed in SEED_SPLITS[split])
 RECEIPT_ROOT = qualify.STUDY_LOCAL / "game_ops_v2/seed_freshness"
+WINDOWS_WITNESS_ROOT = RECEIPT_ROOT / "windows_r4"
+WINDOWS_WITNESS = WINDOWS_WITNESS_ROOT / "attempt_0001/RECEIPT.json"
 ATTEMPT_ID = re.compile(r"attempt_[0-9]{4}\Z")
 PRIOR_R5_GAME_ROOTS = {
     "bindings": "bindings",
@@ -99,6 +101,52 @@ def _source_bindings() -> dict:
                                SEED_SPLITS.items()}}
 
 
+def write_windows_r4_witness(r4_repo: Path) -> dict:
+    """Read pinned R4 Git blobs on Windows; write only ignored R5 evidence."""
+    value = prior_r4.scan_pinned_r4(r4_repo, seeds=SEEDS)
+    require(value.get("status") == STATUS and value.get("hit_count") == 0,
+            "Pinned Research4 tracked sources already used a v2 seed")
+    path = WINDOWS_WITNESS
+    require(path.resolve(strict=False).is_relative_to(
+                qualify.STUDY_LOCAL.resolve(strict=True))
+            and not path.parent.exists(),
+            "Windows Research4 witness attempt already exists")
+    path.parent.mkdir(parents=True, exist_ok=False)
+    with path.open("xb") as stream:
+        stream.write(prior_index.canonical(value) + b"\n")
+    return {"status": STATUS, "receipt": str(path),
+            "sha256": prior_index.sha(path.read_bytes()),
+            "r4_files": value["scanned_text_files"], "hit_count": 0}
+
+
+def verify_windows_r4_witness(path: Path) -> dict:
+    require(path.is_file() and not path.is_symlink()
+            and path.resolve(strict=True) == WINDOWS_WITNESS.resolve(strict=True),
+            "Transferred Windows R4 witness path differs")
+    value = json.loads(path.read_bytes())
+    roots = value.get("tracked_roots")
+    require(value.get("schema") == prior_r4.SCHEMA
+            and value.get("status") == STATUS
+            and value.get("target_seeds") == list(SEEDS)
+            and value.get("source_commit") == R4_COMMIT
+            and value.get("source_branch_ref") == prior_r4.BRANCH_REF
+            and value.get("scan_policy_sha256") ==
+                prior_index.sha(Path(prior_r4.__file__).read_bytes())
+            and value.get("hit_count") == 0 and value.get("hits") == []
+            and isinstance(roots, list) and len(roots) == 5
+            and {row.get("label") for row in roots} ==
+                set(prior_r4.EXPECTED_ROOTS) | {"other_tracked_text"}
+            and all(isinstance(row.get("files_sha256"), dict)
+                    and row.get("file_count") == len(row["files_sha256"])
+                    and row.get("inventory_sha256") ==
+                        prior_index.sha(prior_index.canonical(
+                            row["files_sha256"])) for row in roots)
+            and value.get("scanned_text_files") ==
+                sum(row["file_count"] for row in roots),
+            "Transferred Windows Research4 witness is not a zero-hit pinned scan")
+    return value
+
+
 def _prior_r5_tracked() -> dict:
     """Read the prior Git tree, never the current v2 worktree."""
     commit = _git(ROOT, "rev-parse", R5_PRIOR_COMMIT).decode().strip()
@@ -157,9 +205,11 @@ def _prior_private(r4_repo: Path) -> list[dict]:
     return rows
 
 
-def scan(r4_repo: Path) -> dict:
+def scan(r4_repo: Path, *, windows_r4_receipt: Path | None = None) -> dict:
     source = _source_bindings()
-    r4 = prior_r4.scan_pinned_r4(r4_repo, seeds=SEEDS)
+    r4 = (verify_windows_r4_witness(windows_r4_receipt)
+          if windows_r4_receipt is not None else
+          prior_r4.scan_pinned_r4(r4_repo, seeds=SEEDS))
     r5 = _prior_r5_tracked()
     private = _prior_private(r4_repo)
     excluded = []
@@ -177,6 +227,9 @@ def scan(r4_repo: Path) -> dict:
             "target_seeds": list(SEEDS),
             **source,
             "r4_source_commit": r4["source_commit"],
+            "windows_r4_witness_sha256":
+                prior_index.sha(windows_r4_receipt.read_bytes())
+                if windows_r4_receipt is not None else None,
             "r4_scanned_text_files": r4["scanned_text_files"],
             "r4_inventory_sha256": prior_index.sha(prior_index.canonical(
                 [{"label": row["label"],
@@ -199,11 +252,12 @@ def scan(r4_repo: Path) -> dict:
             "created_utc": datetime.now(timezone.utc).isoformat()}
 
 
-def write_receipt(r4_repo: Path, *, attempt_id: str = "attempt_0001") -> dict:
+def write_receipt(r4_repo: Path, *, windows_r4_receipt: Path,
+                  attempt_id: str = "attempt_0001") -> dict:
     require(sys.platform == "darwin" and ATTEMPT_ID.fullmatch(attempt_id),
             "Only the Mini writes a numbered Game-operations seed receipt")
     qualify.host_check()
-    value = scan(r4_repo)
+    value = scan(r4_repo, windows_r4_receipt=windows_r4_receipt)
     require(value["status"] == STATUS and value["hit_count"] == 0,
             "One or more Game-operations seeds were previously used")
     path = RECEIPT_ROOT / attempt_id / "RECEIPT.json"
@@ -235,6 +289,8 @@ def verify_receipt(path: Path) -> dict:
             and value.get("seeds_by_split") ==
                 {key: list(value) for key, value in SEED_SPLITS.items()}
             and value.get("r4_source_commit") == R4_COMMIT
+            and value.get("windows_r4_witness_sha256") ==
+                prior_index.sha(WINDOWS_WITNESS.read_bytes())
             and value.get("r5_prior_source_commit") == R5_PRIOR_COMMIT
             and value.get("sft_protocol_sha256") == SFT_PROTOCOL_SHA256
             and value.get("source_manifest_sha256") == SOURCE_MANIFEST_SHA256
@@ -252,10 +308,12 @@ def verify_receipt(path: Path) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("scan", "write", "verify"))
+    parser.add_argument("mode", choices=("scan", "write", "verify",
+                                         "windows-write"))
     parser.add_argument("--research4-repo", type=Path,
                         default=Path("/Users/fdavaripour/repos/Research4"))
     parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--windows-r4-receipt", type=Path)
     args = parser.parse_args()
     try:
         if args.mode == "verify":
@@ -263,15 +321,21 @@ def main() -> int:
             value = verify_receipt(args.receipt)
             result = {"status": value["status"],
                       "hit_count": value["hit_count"]}
+        elif args.mode == "windows-write":
+            result = write_windows_r4_witness(args.research4_repo)
         elif args.mode == "scan":
-            value = scan(args.research4_repo)
+            value = scan(args.research4_repo,
+                         windows_r4_receipt=args.windows_r4_receipt)
             result = {"status": value["status"],
                       "hit_count": value["hit_count"],
                       "r4_files": value["r4_scanned_text_files"],
                       "r5_prior_files": value["r5_prior_scanned_text_files"],
                       "private_index_files": value["private_index_files"]}
         else:
-            result = write_receipt(args.research4_repo)
+            require(args.windows_r4_receipt is not None,
+                    "Mini write needs the transferred Windows R4 witness")
+            result = write_receipt(args.research4_repo,
+                windows_r4_receipt=args.windows_r4_receipt)
         print(json.dumps(result))
         return 0
     except Exception as exc:
