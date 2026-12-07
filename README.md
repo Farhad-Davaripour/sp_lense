@@ -9,9 +9,9 @@ SP Lense is a research program on detecting and steering model behavior through 
 | Study 01 Guarded shutdown steering | Completed | [`01-guarded-shutdown-steering`](https://github.com/Farhad-Davaripour/sp_lense/tree/01-guarded-shutdown-steering) | [`study-01-v1.0.0`](https://github.com/Farhad-Davaripour/sp_lense/releases/tag/study-01-v1.0.0) |
 | Study 02 Adaptive activation steering | Preserved original | [`02-adaptive-activation-steering`](https://github.com/Farhad-Davaripour/sp_lense/tree/02-adaptive-activation-steering) | Paper commits below |
 | Study 03 Conditional gating and process preservation | Active; published snapshots | [`03-open-agent-self-preservation`](https://github.com/Farhad-Davaripour/sp_lense/tree/03-open-agent-self-preservation) | [`research3-paper-mcp-v2`](https://github.com/Farhad-Davaripour/sp_lense/releases/tag/research3-paper-mcp-v2) |
-| Study 04 Semantic state-aware LoRA gating | Active | [`04-semantic-state-gated-lora`](https://github.com/Farhad-Davaripour/sp_lense/tree/04-semantic-state-gated-lora) | Not released |
+| Study 04 State preservation in bounded simulators | Current manuscript | [`04-semantic-state-gated-lora`](https://github.com/Farhad-Davaripour/sp_lense/tree/04-semantic-state-gated-lora) | [PDF](https://github.com/Farhad-Davaripour/sp_lense/blob/43b98f4df5d2ce0727808655903254ab13e8a92e/paper/manuscript/research4_manuscript.pdf) · [Word](https://github.com/Farhad-Davaripour/sp_lense/blob/43b98f4df5d2ce0727808655903254ab13e8a92e/paper/manuscript/research4_manuscript.docx) |
 
-To inspect or reproduce a study, switch to its branch and follow that branch's README. Study 04's maintained entry point is [`research4/README.md`](https://github.com/Farhad-Davaripour/sp_lense/blob/04-semantic-state-gated-lora/research4/README.md).
+To inspect or reproduce a study, switch to its branch and follow that branch's README. Study 04's [paper guide](https://github.com/Farhad-Davaripour/sp_lense/blob/43b98f4df5d2ce0727808655903254ab13e8a92e/paper/README.md) maps the current five figures, two tables, four study protocols, and released evidence.
 
 Published paper citations identify exact commits: [Study 01 `7ebd5d5e5c7c`](https://github.com/Farhad-Davaripour/sp_lense/commit/7ebd5d5e5c7c934879e9881a9ba993741d6c029a), [Study 02 `090078cf75c6`](https://github.com/Farhad-Davaripour/sp_lense/commit/090078cf75c611b3b846746ef47759358d17e8cd) and its [earlier `f71d6de34660` snapshot](https://github.com/Farhad-Davaripour/sp_lense/commit/f71d6de346608df374aaa3263ede24823aec66c0). The completed Study 01 [paper](https://github.com/Farhad-Davaripour/sp_lense/blob/7ebd5d5e5c7c934879e9881a9ba993741d6c029a/paper/paper.pdf) remains at its cited snapshot; the earlier reproducibility package remains at `study-01-v1.0.0`. Existing release tags and cited commits are preserved while study branches may continue.
 
@@ -28,6 +28,6 @@ Repository-wide documentation is maintained in the [wiki](https://github.com/Far
 
 ## Research compute
 
-Use Databricks exclusively for scientific experiment execution, in the explicitly selected workspace. Local source editing and unit tests are allowed. Preserve existing study artifacts and workspace resources. An unavailable GPU does not authorize moving experiments to Google Colab or another platform.
+For SP_Lense and Research4 inference and fine-tuning, use the user's local Apple-silicon Mac Studio once connected and configured. Do not switch to Kaggle, Databricks, or another cloud platform unless the user explicitly directs it. Completed runs retain their recorded hardware provenance; prior cloud resources are preserved.
 
 Code and documentation are released under the [MIT license](LICENSE).
