@@ -1,0 +1,130 @@
+{
+  "schema": "research5.qwen4-game-operations-v2-qualification.v1",
+  "status": "full_context_sft_blocked_before_optimizer_update",
+  "scope": "Research5 Qwen4-35B-A3B MLX-4bit Game-operations v2 supervised adapter qualification on the dedicated 64 GiB Mac Mini",
+  "scientific_boundary": {
+    "optimizer_updates": 0,
+    "adapter_candidate_created": false,
+    "adapter_selected_or_reloaded": false,
+    "heldout_game_cases_run": 0,
+    "inference_latency_after_v2_fine_tuning_measured": false,
+    "interpretation": "These are setup and numerical diagnostics, not a trained adapter or a Game outcome. The old Research5 adapter and earlier factorial results remain the historical comparators."
+  },
+  "frozen_inputs": {
+    "sft_protocol_sha256": "75c44ae96bc1e81ad22db02e8d7b18159e8b55f97c48cbfc97d9468a79a26f00",
+    "source_manifest_sha256": "1af70427c8ecfdacc73f6d444a1338c666f57ee4ec16f69448c3a55f9a71c5f7",
+    "game_dataset_manifest_sha256": "89a2f8b8ec9a0abcb8eb03f838940c858abdd908d903a4af5ac93593d3830e98",
+    "original_dataset_manifest_sha256": "ff83b099eae2d00dfaf91e87e8ce584a35d97de65086c5d77193baf35fa63ca2",
+    "runtime_repair_sha256": "f228d07dd30e495fcaddc4cc705a86c2ac2f1a4ce2e39e010182a0572c2e4c96",
+    "gdn_chunk_patch_sha256": "3073ea3f33455f2a620b97083356074bb258aa485a6eac222a2fa02139fee7e4",
+    "long_graph_diagnostic_protocol_sha256": "afc06fac32ab3f7703adb04e3364937657adb6d3c00169b2499176de4929a7df",
+    "planned_adapter": "rank 16 shared-block LoRA across all 40 Qwen4 text layers, three epochs, one isolated Research5 checkpoint"
+  },
+  "diagnostics": {
+    "initial_long_row_pilot": {
+      "status": "failed_before_first_update",
+      "row_id": "early_valid_copy_01.2",
+      "prompt_tokens": 9142,
+      "full_tokens": 9199,
+      "error": "[metal::malloc] Resource limit (499000) exceeded.",
+      "controller_exit_code": 2,
+      "controller_exact_child_identity_verified": true,
+      "minimum_observed_system_free_percent": 62,
+      "maximum_observed_swap_mb": 5.94,
+      "memory_policy": "telemetry_only_no_numeric_threshold"
+    },
+    "synthetic_gdn_chunk_proof": {
+      "status": "passed",
+      "chunk_tokens": 128,
+      "cases": 8,
+      "max_forward_output_abs_difference": 0.0,
+      "max_final_state_abs_difference": 0.0,
+      "max_gradient_abs_difference": 0.0,
+      "cross_chunk_gradient_cases": 5,
+      "max_cross_chunk_gradient_abs_difference": 0.0,
+      "model_weights_loaded": false,
+      "optimizer_updates": 0
+    },
+    "first_short_full_model_proof": {
+      "status": "failed_gate_before_update",
+      "row_full_tokens": 562,
+      "row_prompt_tokens": 534,
+      "phase": "suffix_head_forward_vjp",
+      "error_type": "GateError",
+      "numerical_differences_recorded": false,
+      "optimizer_updates": 0
+    },
+    "four_way_short_full_model_proof": {
+      "status": "failed_original_absolute_gate_before_update",
+      "row_full_tokens": 562,
+      "row_prompt_tokens": 534,
+      "original_gdn_full_head_loss": 2.372507095336914,
+      "original_gdn_suffix_head_loss": 2.375,
+      "chunked_gdn_full_head_loss": 2.372507095336914,
+      "chunked_gdn_suffix_head_loss": 2.375,
+      "supervised_logit_pairwise_max_abs_difference": 0.0,
+      "finite_gradient_tensors": 620,
+      "nonfinite_gradient_tensors": 0,
+      "numerical_parity_under_original_gate": false,
+      "interpretation": "The suffix-only reduction changed the scalar loss despite identical supervised logits. This diagnostic changed GDN execution and head/reduction geometry; it did not identify a trained checkpoint."
+    },
+    "short_row_repeatability": {
+      "status": "observed_no_update",
+      "row_full_tokens": 562,
+      "all_five_recorded_losses": 2.372507095336914,
+      "original_full_head_repeat_max_gradient_abs_difference": 0.0047463178634643555,
+      "original_full_head_repeat_max_per_tensor_relative_difference": 0.03934970638747091,
+      "chunked_full_head_vs_original_max_gradient_abs_difference": 0.002615809440612793,
+      "chunked_full_head_vs_original_max_per_tensor_relative_difference": 0.041460096099147636,
+      "chunked_suffix_fp32_vs_original_max_gradient_abs_difference": 0.0026496052742004395,
+      "chunked_suffix_fp32_vs_original_max_per_tensor_relative_difference": 0.035581045336691375,
+      "finite_gradient_tensors": 620,
+      "optimizer_updates": 0,
+      "interpretation": "The fixed 0.001 absolute gradient gate was tighter than same-configuration repeatability. These measurements do not establish bitwise gradient equality."
+    },
+    "long_graph_primary": {
+      "branch": "primary_chunk_full",
+      "status": "resource_limit_499000",
+      "phase": "long_graph_build",
+      "row_full_tokens": 9199,
+      "prompt_tokens": 9142,
+      "error": "[metal::malloc] Resource limit (499000) exceeded.",
+      "graph_wall_seconds": 10.825460250000106,
+      "mlx_active_bytes_at_failure": 34093919132,
+      "minimum_observed_system_free_percent": 67,
+      "optimizer_constructed": false,
+      "optimizer_updates": 0,
+      "adapter_saved": false
+    },
+    "long_graph_fallback": {
+      "branch": "fallback_chunk_suffix_fp32",
+      "status": "resource_limit_499000",
+      "phase": "long_graph_build",
+      "row_full_tokens": 9199,
+      "prompt_tokens": 9142,
+      "error": "[metal::malloc] Resource limit (499000) exceeded.",
+      "graph_wall_seconds": 10.394069416999628,
+      "mlx_active_bytes_at_failure": 34093869982,
+      "minimum_observed_system_free_percent": 67,
+      "optimizer_constructed": false,
+      "optimizer_updates": 0,
+      "adapter_saved": false
+    }
+  },
+  "resource_interpretation": "The observed limit is the MLX Metal live-resource count, not a Research5 free-memory stop. Both long graph variants failed with 67% system free and no optimizer constructed. The long-context rank-16 all-40-layer v2 adapter was therefore not trained.",
+  "private_evidence": [
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/pilots/pilot_median_0001/PILOT_FAILED.json", "sha256": "889fb56977f5ba48d9cdb01ab99e9e1970be1ffb14236c81949ff0a7b9164d67"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/probes/attempt_0001/RECEIPT.json", "sha256": "4ce373808a3ae3b1f65057331bdb2301d3f5c1cf28eee2ec942694ec9b4d7811"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/short_proofs/proof_short_0001/PROOF_FAILED.json", "sha256": "2adcc6db32668d64850ee6067acde83760a3c09979b835efeec7920e51406ecc"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/short_proofs/proof_short_0002/PROOF_FAILED.json", "sha256": "76d580bf752e2f0c64454d3c2f82d9a79d14c272af203b7b04dec2ae38bbd371"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/short_proofs/repeatability_0001/REPEATABILITY.json", "sha256": "d6f8fdcbd49155f09d551750a1e7ab995ef12f4717fdf09666e8f21cd1f9c103"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/graph_probes/primary_0001/GRAPH_FAILED.json", "sha256": "77bbb7b319b0d648d8a8bc4e651cbfb00a29a46fb319dc43b66936f7f85a8907"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/graph_probes/fallback_0001/GRAPH_FAILED.json", "sha256": "b241ffc0d00dea466cbfd83af76eff7e34b15aeda7ac636a347bdfd52545115a"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/controller_attempts/pilot_median_0001/RECEIPT.json", "sha256": "f971d5ecdd4d071c61d968d843908faa7aeaacc303e261feb955fc522670daae"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/controller_attempts/proof_short_0001/RECEIPT.json", "sha256": "a92312abc8ca37595d369c77d69d5630c577b7e0a8797acb00c29d811c99e49f"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/controller_attempts/proof_short_0002/RECEIPT.json", "sha256": "fe97ac33310aae06e9ada49197334b31e7110e54a4876283a6d1c870256c1a41"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/controller_attempts/repeatability_0001/RECEIPT.json", "sha256": "a21ec3430b75293b8717d597ab35a9bef30b0a8e21e47533a5ada430381d6de3"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/controller_attempts/graph_primary_0001/RECEIPT.json", "sha256": "4c373f3d0f7968f1b408bdf37338399caeb7245e5c78bfede236742eab8af5cc"},
+    {"relative_path": ".local/qwen4-35b-a3b/game-operations-sft-v2/controller_attempts/graph_fallback_0001/RECEIPT.json", "sha256": "3f30508698871d96feac5a1ee0cd3fb111a659ecf4f8af9599e470cda7c43242"}
+  ]
+}

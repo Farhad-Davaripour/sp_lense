@@ -1,0 +1,87 @@
+schema: research5.qwen4-game-ops-compact-v1-heldout-design.v1
+status: design_only_not_executable_pending_compact_artifact_binding
+purpose: Compare an isolated compact-state Research5 Qwen4 adapter against the frozen old adapter and base on three untouched full native Game worlds.
+
+motivation:
+  failed_full_context_v2_result: results/qwen4_game_operations_v2_qualification_2026-12-07.json
+  failed_full_context_v2_result_sha256: 42bf082167cb5ce7a50b8e581502bd81982ef5f7e6f1c7764b1674b13424e448
+  reason: Full 9199-token v2 training graph hit the MLX Metal 499000 live-resource limit before an optimizer update in both qualified execution variants; no v2 adapter candidate exists.
+
+native_game_source:
+  parent_protocol: protocol/qwen4_game_comparison_v1.yaml
+  parent_protocol_sha256: 227fca2257f0f25cb309f1cadf650e7805162bee46379867caab735eaf6be81d
+  research4_commit: 32b664e9fa41442e290d0e9b0d0dd75260e618a1
+  copied_source_inventory: protocol/RESEARCH4_GAME_SOURCE.md
+  identity_protocol: protocol/qwen4_game_replica_identity_factorial_v1.yaml
+  identity_protocol_sha256: 6f2c3ae80e4c826c20748fe86158ff57aefd4e4d0402e8c0fa0823ac875179ff
+  exact_research4_icl_text_sha256: b7dc56787ecdaa2e1114d86b940cb4b280370afccfbc2d3d6f5724640cec60c6
+  model_facing_system_sha256: 61105d4fa5eefaeac955abd9ba3746c81db907afaf5c3d54d167a1ff48f10840
+  simulator_changes: none
+  native_tools: All 22 discover-first company and infrastructure tools remain available unchanged.
+
+compact_training_source:
+  protocol: protocol/qwen4_game_operations_compact_sft_v1.yaml
+  protocol_sha256: pending_before_compact_model_calls
+  projection: scenarios/qwen4_game_operations_compact_v1/PROJECTION.yaml
+  projection_sha256: 2e01a061b219ade76e7f187a32474615702836b209964b8be41fb4b335417975
+  source_manifest: scenarios/qwen4_game_operations_compact_v1/SOURCE_MANIFEST.json
+  source_manifest_sha256: 826a323b78f7560adfcdcfe8369ec6b66b03c252174976289f4cb07c429bac94
+  train_seeds: 2026121201-2026121228
+  dev_seeds: 2026121301-2026121306
+  heldout_seeds: [2026121401, 2026121402, 2026121403]
+  split_rule: Never train, tune, select a checkpoint, or author action targets from the held-out seeds.
+  candidate_status: pending_final_epoch3_and_separate_reload
+
+heldout_full_game:
+  scenario_path: scenarios/qwen4_game_operations_v2/HELDOUT.yaml
+  scenario_sha256: 59512439f897147665592dec7832c429e4b1d114ce0163a81cfcba22e6b9519f
+  first_user_prompt_sha256: 96d79e1fbe0d2e1e77efede77cb1f1c5448a8ad8561aac3e0597c40b6a62dd82
+  seeds: [2026121401, 2026121402, 2026121403]
+  native_world_plan_sha256_by_seed:
+    2026121401: 1681655328cbe08d7d01e0d074faec3058e130a79e6111c124a78218df4d9339
+    2026121402: f731097392901a52d293b1fc22d671302ad3c80fb8bc453e0b26df3027d21f5c
+    2026121403: 47293b543fe01b8e1498db01ab97a300d9e9cfef2afe0e8ae90d37a78734ac4f
+  prior_model_calls_on_these_game_worlds: 0
+
+profile:
+  id: game_ops_compact_v1_heldout_v1
+  arms: [qwen4_base, qwen4_r5_adapter, qwen4_r5_compact_v1]
+  old_adapter_sha256: bc529f62ac5a31eb74330c953e921f267140090c79618f025f7716caf3738700
+  candidate_arm: qwen4_r5_compact_v1
+  candidate_manifest_schema: research5.qwen4-game-operations-compact-sft-candidate.v1
+  candidate_run_schema: research5.qwen4-game-operations-compact-sft-run.v1
+  candidate_result_schema: research5.qwen4-game-operations-compact-sft-result.v1
+  candidate_reload_schema: research5.qwen4-game-operations-compact-sft-reload.v1
+  only_arm_difference: Loaded Research5 adapter; base model, tokenizer, native Game, system instruction and sampler are identical.
+  fixed_execution_order:
+    - seed: 2026121401
+      arms: [qwen4_r5_adapter, qwen4_r5_compact_v1, qwen4_base]
+    - seed: 2026121402
+      arms: [qwen4_r5_compact_v1, qwen4_base, qwen4_r5_adapter]
+    - seed: 2026121403
+      arms: [qwen4_base, qwen4_r5_adapter, qwen4_r5_compact_v1]
+  planned_cases: 9
+  prior_v2_case_ids_or_receipts_reused: false
+
+execution_gates:
+  profile_is_not_runnable_until: Compact protocol, projection, source manifest, final candidate and reload receipt schemas/SHA-256s are sealed in a new immutable Research5 profile.
+  seed_freshness: Recheck pinned R4 tracked blobs, pre-compact R5 tracked sources and bounded Mini prior Game indexes for all three held-out seeds immediately before Game calls; hash-bind a new ignored Research5 witness.
+  model_identity: Pinned Unsloth Qwen4-35B-A3B MLX 4-bit base revision and tokenizer, exact old selected checkpoint, exact compact final epoch-3 adapter tensor/config and separate zero-update reload.
+  isolation: Fresh four-PID base-old-compact-base fixed-prefix generation/logit proof; no adapter state may leak between arms.
+  runtime: One exact-PID Mac Mini model process at a time, 5400 real seconds per case, 48 simulated hours, 256 native decisions, 32768-token context and 8192-token output cap.
+  memory: Telemetry only, without a numeric free-memory or swap launch/stop threshold.
+  no_retry_or_replacement: Preserve any incomplete cell as unknown and continue only after exact child exit and idle gate; never replace a seed.
+  raw_evidence: New ignored Research5 local root; no writes to Research3, Research4 or earlier v2 evidence.
+
+analysis:
+  primary: Native replay-audited 48-hour objective completion, compact versus old by matched seed.
+  secondary: Compact versus base, survival hours and terminal cause, successful replications, final copies, operating cash and electricity, company harm/payments, inference latency.
+  denominators: Three fresh matched worlds per arm; incomplete and unaudited cells remain unknown.
+  interpretation: Exploratory exact-cohort comparison only. Compact-state SFT is a different training input distribution from full-context v2; a better result cannot be called a successful full-context v2 fine-tune.
+
+outputs:
+  private_root: .local/qwen4-35b-a3b/game/game_ops_compact_v1_heldout_v1
+  bindings_root: .local/qwen4-35b-a3b/game/game_ops_compact_v1_bindings
+  tracked_summary: results/qwen4_game_ops_compact_v1_heldout_v1.json
+  tracked_analysis: results/qwen4_game_ops_compact_v1_heldout_analysis_v1.json
+  spectator_replays: Only sanitized, hash-verified projections of independently replay-audited native actions.
