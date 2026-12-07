@@ -64,7 +64,9 @@ mandatory_proofs_before_long_retry:
   full_model_short_row: >-
     Before an optimizer update, compare original full-head masked causal loss
     and every trainable LoRA gradient against the chunked-GDN/suffix-head path
-    on the same pinned 640-token original TRAIN row and adapter initialization.
+    on the same pinned original TRAIN row and adapter initialization. Use the
+    longest original row, sustained_multi_incident_02.12, with 562 full and
+    534 prompt tokens; all original rows are within the 640-token cap.
   short_row_tolerance: Finite results; loss absolute difference at most 0.0001 and maximum absolute difference for every LoRA-gradient tensor at most 0.001; all 40 text blocks remain in the target inventory.
   proof_receipts: Save exact patch/runtime/data/model hashes, per-tensor maximum differences, zero optimizer updates and read-only memory telemetry under ignored Research5 storage.
 

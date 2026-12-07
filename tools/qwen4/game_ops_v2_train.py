@@ -35,13 +35,18 @@ import train as original_train
 
 PROTOCOL_REL = "protocol/qwen4_game_operations_sft_v2.yaml"
 SOURCE_REL = "scenarios/qwen4_game_operations_v2/SOURCE_MANIFEST.json"
+RUNTIME_REPAIR_REL = "protocol/qwen4_game_operations_sft_v2_runtime_repair_v1.yaml"
 SFT_PROTOCOL_SHA256 = "75c44ae96bc1e81ad22db02e8d7b18159e8b55f97c48cbfc97d9468a79a26f00"
 SOURCE_MANIFEST_SHA256 = "1af70427c8ecfdacc73f6d444a1338c666f57ee4ec16f69448c3a55f9a71c5f7"
+RUNTIME_REPAIR_SHA256 = "f228d07dd30e495fcaddc4cc705a86c2ac2f1a4ce2e39e010182a0572c2e4c96"
+GDN_PATCH_SHA256 = "3073ea3f33455f2a620b97083356074bb258aa485a6eac222a2fa02139fee7e4"
+GDN_PROOF_SHA256 = "4ce373808a3ae3b1f65057331bdb2301d3f5c1cf28eee2ec942694ec9b4d7811"
 ROOT = qualify.ROOT
 PRIVATE = qualify.STUDY_LOCAL / "game-operations-sft-v2"
 DATASET_ROOT = qualify.STUDY_LOCAL / "datasets/game-operations-v2"
 AUDITS = PRIVATE / "audits"
 PILOTS = PRIVATE / "pilots"
+SHORT_PROOFS = PRIVATE / "short_proofs"
 RUNS = PRIVATE / "runs"
 LEASES = PRIVATE / "leases"
 MODEL_LOCK = qualify.STUDY_LOCAL / "game_ops_v2/MODEL_OWNER.lock"
@@ -53,6 +58,7 @@ DATASET_SCHEMA = "research5.qwen4-game-operations-tokenization.v2"
 ROW_SCHEMA = "research5.qwen4-game-operations-row.v2"
 AUDIT_SCHEMA = "research5.qwen4-game-operations-sft-audit.v2"
 PILOT_SCHEMA = "research5.qwen4-game-operations-sft-pilot.v2"
+SHORT_PROOF_SCHEMA = "research5.qwen4-game-operations-short-loss-parity.v1"
 RUN_SCHEMA = "research5.qwen4-game-operations-sft-run.v2"
 RESULT_SCHEMA = "research5.qwen4-game-operations-sft-result.v2"
 CANDIDATE_SCHEMA = "research5.qwen4-game-operations-sft-candidate.v2"
@@ -156,6 +162,153 @@ def load_protocol(expected_sha256: str) -> tuple[dict, str]:
             and value.get("splits", {}).get("game_train_expected_targets") == GAME_COUNT,
             "SFT model or split identity differs")
     return value, expected_sha256
+
+
+def load_runtime_repair(expected_sha256: str, audit: dict | None = None,
+                        *, verify_failed_evidence: bool = False) -> dict:
+    require(expected_sha256 == RUNTIME_REPAIR_SHA256,
+            "A reviewed R5 runtime-repair addendum SHA-256 is required")
+    path = tracked_file(RUNTIME_REPAIR_REL)
+    require(qualify.sha256(path) == RUNTIME_REPAIR_SHA256,
+            "Runtime-repair addendum bytes differ")
+    value = yaml.safe_load(path.read_bytes())
+    require(isinstance(value, dict)
+            and value.get("schema") ==
+                "research5.qwen4-game-operations-runtime-repair.v1"
+            and value.get("status") ==
+                "reviewed_after_zero_update_metal_resource_failure_before_retry"
+            and value.get("parent_sft", {}).get("sha256") == SFT_PROTOCOL_SHA256
+            and value["parent_sft"].get("game_source_manifest_sha256") ==
+                SOURCE_MANIFEST_SHA256
+            and value["pinned_runtime"].get("mlx_version") == "0.32.5"
+            and value["pinned_runtime"].get("recurrent_source_sha256") ==
+                "3b56ce952abbe901066673b3f86a6d9ab232eced6850c6466ba9ed613de79de6"
+            and value["pinned_runtime"].get("qwen4_layers_source_sha256") ==
+                qualify.MLX_QWEN4_LAYERS_SHA256
+            and value["pinned_runtime"].get("r5_patch_path") ==
+                "tools/qwen4/patches/gdn_chunk_checkpoint_v1.py"
+            and value["pinned_runtime"].get("r5_patch_sha256") ==
+                GDN_PATCH_SHA256
+            and value["gradient_repair"].get("gdn_chunk_tokens") == 128
+            and value["mandatory_proofs_before_long_retry"].get(
+                "synthetic_tolerance", "").startswith(
+                    "Finite results; maximum absolute difference at most 0.001")
+            and value["mandatory_proofs_before_long_retry"].get(
+                "short_row_tolerance", "").startswith("Finite results"),
+            "Runtime-repair method, source or numerical gates differ")
+    require(qualify.sha256(tracked_file(value["pinned_runtime"][
+                "r5_patch_path"])) == GDN_PATCH_SHA256,
+            "R5 gated-delta chunk patch bytes differ")
+    if audit is not None:
+        require(value["parent_sft"].get(
+                    "tokenized_game_dataset_manifest_sha256") ==
+                        audit["game_dataset_manifest_sha256"],
+                "Runtime repair binds another tokenized Game dataset")
+    if verify_failed_evidence:
+        failed = value["failed_pilot"]
+        for name, digest in (("private_pilot_path", "private_pilot_sha256"),
+                             ("private_controller_path", "private_controller_sha256")):
+            evidence = qualify.regular_file(qualify.within_local(
+                ROOT / failed[name]))
+            require(qualify.sha256(evidence) == failed[digest],
+                    "First failed pilot evidence changed")
+        first = qualify.json_file(ROOT / failed["private_pilot_path"])
+        require(first.get("status") == "failed"
+                and first.get("optimizer_updates") == 0
+                and first.get("row_id") == failed["row_id"]
+                and first.get("row_full_tokens") == failed["full_tokens"],
+                "First failed pilot is not a zero-update long-row diagnostic")
+    return value
+
+
+def verify_gdn_proof(path: Path) -> dict:
+    path = qualify.regular_file(qualify.within_local(path))
+    require(path.name == "RECEIPT.json"
+            and path.parent.parent == (PRIVATE / "probes").resolve(strict=True)
+            and qualify.sha256(path) == GDN_PROOF_SHA256,
+            "Synthetic GDN numerical proof path or SHA differs")
+    value = qualify.json_file(path)
+    require(value.get("schema") ==
+                "research5.qwen4-gdn-chunk-numerical-proof.v1"
+            and value.get("status") == "passed"
+            and value.get("mlx_version") == "0.32.5"
+            and value.get("model_calls") == 0
+            and value.get("model_weights_loaded") is False
+            and value.get("optimizer_updates") == 0
+            and value.get("patch_sha256") == GDN_PATCH_SHA256
+            and value.get("recurrent_sha256") ==
+                "3b56ce952abbe901066673b3f86a6d9ab232eced6850c6466ba9ed613de79de6"
+            and value.get("chunk_size") == 128
+            and value.get("tolerance") == 0.001
+            and isinstance(value.get("cases"), list)
+            and len(value["cases"]) == 8,
+            "Synthetic GDN numerical proof identity differs")
+    for case in value["cases"]:
+        differences = [case["output_max_abs"], case["final_state_max_abs"],
+                       *case["gradient_max_abs"].values()]
+        require(all(type(item) in (float, int) and math.isfinite(item)
+                    and 0 <= item <= 0.001 for item in differences),
+                "Synthetic GDN forward/VJP parity differs")
+        if case["length"] > 128:
+            require(case["final_token_only_earlier_chunk_v_gradient_max_abs"] > 0
+                    and case["final_token_only_earlier_chunk_v_gradient_diff_max_abs"]
+                        <= 0.001,
+                    "Synthetic final-token gradient lost an earlier chunk")
+    return {"receipt_sha256": GDN_PROOF_SHA256,
+            "cases": len(value["cases"]), "model_calls": 0}
+
+
+def verify_short_proof(path: Path, audit: dict,
+                       identity_sha256: str) -> dict:
+    path = qualify.regular_file(qualify.within_local(path))
+    require(path.name == "PROOF.json"
+            and path.parent.parent == SHORT_PROOFS.resolve(strict=True),
+            "Short full-model proof must be a private R5 attempt")
+    value = qualify.json_file(path)
+    differences = value.get("per_tensor_gradient_max_abs")
+    require(value.get("schema") == SHORT_PROOF_SCHEMA
+            and value.get("status") == "passed"
+            and value.get("optimizer_updates") == 0
+            and value.get("sft_protocol_sha256") == SFT_PROTOCOL_SHA256
+            and value.get("runtime_repair_sha256") == RUNTIME_REPAIR_SHA256
+            and value.get("gdn_patch_sha256") == GDN_PATCH_SHA256
+            and value.get("gdn_proof_sha256") == GDN_PROOF_SHA256
+            and value.get("model_identity_sha256") == identity_sha256
+            and value.get("source_manifest_sha256") ==
+                audit["source_manifest_sha256"]
+            and value.get("game_dataset_manifest_sha256") ==
+                audit["game_dataset_manifest_sha256"]
+            and value.get("original_dataset_manifest_sha256") ==
+                audit["original_dataset_manifest_sha256"]
+            and value.get("target_mapping_sha256") ==
+                "90bf83ea50a268f9aae7752320b746baf13c7e22c2364f1705c0a0bc6e3cb3d0"
+            and value.get("row_id") == "sustained_multi_incident_02.12"
+            and value.get("row_full_tokens") == 562
+            and type(value.get("loss_abs_difference")) in (float, int)
+            and math.isfinite(value["loss_abs_difference"])
+            and value["loss_abs_difference"] <= 1e-4
+            and isinstance(differences, dict) and len(differences) == 620
+            and all(type(item) in (float, int) and math.isfinite(item)
+                    and 0 <= item <= 1e-3 for item in differences.values()),
+            "Short full-model loss/LoRA-gradient parity differs")
+    return {"receipt_sha256": qualify.sha256(path),
+            "row_id": value["row_id"], "row_full_tokens": 562,
+            "max_gradient_abs_difference": max(differences.values())}
+
+
+def runtime_gate(args, audit: dict, identity_sha256: str,
+                 *, need_short: bool) -> dict:
+    load_runtime_repair(args.runtime_repair_sha256, audit,
+                        verify_failed_evidence=True)
+    synthetic = verify_gdn_proof(args.gdn_proof_receipt)
+    result = {"runtime_repair_sha256": RUNTIME_REPAIR_SHA256,
+              "gdn_patch_sha256": GDN_PATCH_SHA256,
+              "gdn_proof_sha256": synthetic["receipt_sha256"]}
+    if need_short:
+        short = verify_short_proof(args.short_proof_receipt, audit,
+                                   identity_sha256)
+        result["short_proof_sha256"] = short["receipt_sha256"]
+    return result
 
 
 def source_manifest(path: Path, expected_sha256: str) -> dict:
@@ -443,7 +596,7 @@ def preflight() -> dict:
 
 @contextmanager
 def model_owner(role: str, protocol_sha256: str):
-    require(role in {"pilot", "train", "verify", "evaluation"},
+    require(role in {"pilot", "proof", "train", "verify", "evaluation"},
             "Unknown R5 Game-operations model owner role")
     load_protocol(protocol_sha256)
     require(sys.platform == "darwin" and callable(getattr(os, "getuid", None)),
@@ -489,6 +642,9 @@ def model_access(lease: Path, model_dir: Path, identity_sha256: str,
     verify_owner(owner)
     checked_lease(lease, model_dir, identity_sha256, protocol_sha256)
     qualify.check_foreign_workloads()
+    require(qualify.sha256(tracked_file(RUNTIME_REPAIR_REL)) ==
+                RUNTIME_REPAIR_SHA256,
+            "Reviewed SFT runtime-repair addendum changed")
     require(not EVAL_LOCK.exists() and not OLD_FACTORIAL_LOCK.exists(),
             "Competing R5 Game model owner appeared")
 
@@ -523,11 +679,18 @@ def target_mapping(model, model_dir: Path) -> tuple[list, dict, dict]:
     return layers, targets, lora_config
 
 
-def mlx_loss(model, ids: list[int], prompt_tokens: int):
+def supervised_suffix_bounds(length: int, prompt_tokens: int) -> tuple[int, int]:
+    require(type(length) is int and type(prompt_tokens) is int
+            and 0 < prompt_tokens < length <= MAX_FULL_TOKENS,
+            "SFT loss row crosses full-sequence boundary")
+    # logits position p-1 predicts the first generated token at ID position p.
+    return prompt_tokens - 1, length - 1
+
+
+def mlx_loss_full_reference(model, ids: list[int], prompt_tokens: int):
     import mlx.core as mx
     import mlx.nn as nn
-    require(0 < prompt_tokens < len(ids) <= MAX_FULL_TOKENS,
-            "SFT loss row crosses full-sequence boundary")
+    supervised_suffix_bounds(len(ids), prompt_tokens)
     tokens = mx.array(ids, dtype=mx.int32)
     logits = qualify.model_logits(model, tokens[:-1][None, :])
     labels = tokens[1:][None, :]
@@ -535,6 +698,28 @@ def mlx_loss(model, ids: list[int], prompt_tokens: int):
                      for i in range(1, len(ids))], dtype=mx.float32)[None, :]
     ce = nn.losses.cross_entropy(logits, labels, reduction="none")
     return mx.sum(ce * mask) / (len(ids) - prompt_tokens)
+
+
+def mlx_loss(model, ids: list[int], prompt_tokens: int):
+    """Exact causal completion loss, with the LM head applied to suffix only.
+
+    The decoder still processes every prompt token. Slicing its final hidden
+    states before the per-position head removes only unsupervised prompt
+    logits; gradients still flow through the full prefix and all 40 blocks.
+    """
+    import mlx.core as mx
+    import mlx.nn as nn
+
+    start, _ = supervised_suffix_bounds(len(ids), prompt_tokens)
+    tokens = mx.array(ids, dtype=mx.int32)
+    hidden = model.model(tokens[:-1][None, :])[:, start:, :]
+    if model.args.text.tie_word_embeddings:
+        logits = model.model.embed_tokens.as_linear(hidden)
+    else:
+        logits = model.lm_head(hidden)
+    labels = tokens[prompt_tokens:][None, :]
+    ce = nn.losses.cross_entropy(logits, labels, reduction="none")
+    return mx.sum(ce) / (len(ids) - prompt_tokens)
 
 
 def mixed_epoch(train_rows: list[dict], epoch: int) -> list[dict]:
@@ -653,12 +838,20 @@ def _reload_adapter(model_dir: Path, adapter_dir: Path, tensor_path: Path,
             "optimizer_updates_after_reload": 0}
 
 
-def _runtime_preparation(patch: Path) -> dict:
+def _runtime_preparation(patch: Path, *,
+                         install_gdn: bool = True) -> tuple[dict, Any]:
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     qualify.install_patch(patch)
     qualify.checked_ple_checkpoint_patch()
-    return qualify.inspect_lora_runtime()
+    runtime = qualify.inspect_lora_runtime()
+    from patches import gdn_chunk_checkpoint_v1 as gdn_patch
+    require(qualify.sha256(Path(gdn_patch.__file__)) == GDN_PATCH_SHA256,
+            "R5 differentiable GDN patch bytes differ")
+    if not install_gdn:
+        return {**runtime, "gdn_ops": "pinned_original_unpatched"}, None
+    restore, proof = gdn_patch.install(chunk_size=128)
+    return {**runtime, "gdn_chunk_patch": proof}, restore
 
 
 def run_pilot(args, rows: list[dict], audit: dict,
@@ -679,6 +872,8 @@ def run_pilot(args, rows: list[dict], audit: dict,
     row = selected[0]
     receipt = {"schema": PILOT_SCHEMA, "status": "started",
                "sft_protocol_sha256": protocol_sha256,
+               "runtime_repair_sha256": RUNTIME_REPAIR_SHA256,
+               "gdn_patch_sha256": GDN_PATCH_SHA256,
                "trainer_sha256": qualify.sha256(Path(__file__)),
                "game_dataset_manifest_sha256": audit["game_dataset_manifest_sha256"],
                "original_dataset_manifest_sha256": audit["original_dataset_manifest_sha256"],
@@ -687,17 +882,26 @@ def run_pilot(args, rows: list[dict], audit: dict,
                "row_prompt_tokens": row["prompt_tokens"],
                "training_candidate": False, "optimizer_updates": 0,
                "started_utc": qualify.utc()}
+    gdn_restore = None
+    phase = "preflight"
     try:
         with model_owner("pilot", protocol_sha256) as owner:
             before = preflight()
             identity, model_dir, patch, tokenizer_path = identity_gate(
                 args, protocol_sha256)
+            repair = runtime_gate(args, audit, identity["manifest_sha256"],
+                                  need_short=True)
+            receipt.update(repair)
             model_access(args.lease_file, model_dir,
                          identity["manifest_sha256"], protocol_sha256, owner)
-            runtime = _runtime_preparation(patch)
+            phase = "runtime_patch"
+            runtime, gdn_restore = _runtime_preparation(patch)
+            phase = "model_load"
             model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
             _MODEL_ACTIVE = True
+            phase = "tokenizer_parity"
             qualify.validate_runtime_tokenizer(tokenizer, row)
+            phase = "adapter_attach"
             layers, targets, config, static = _model_setup(model, model_dir)
             require(len(row["input_ids"]) <= MAX_FULL_TOKENS,
                     "Pilot Game row exceeds no-truncation limit")
@@ -707,14 +911,18 @@ def run_pilot(args, rows: list[dict], audit: dict,
             started = time.perf_counter()
             try:
                 model.train()
+                phase = "long_forward_vjp_build"
                 loss, grads = value_grad(model, row["input_ids"],
                                          row["prompt_tokens"])
+                phase = "long_forward_vjp_eval"
                 mx.eval(loss, grads)
                 value = float(loss.item())
                 require(math.isfinite(value), "Pilot loss is nonfinite")
                 model_access(args.lease_file, model_dir,
                              identity["manifest_sha256"], protocol_sha256, owner)
+                phase = "optimizer_update"
                 optimizer.update(model, grads)
+                phase = "optimizer_eval"
                 mx.eval(model.parameters(), optimizer.state)
                 elapsed = time.perf_counter() - started
                 require(elapsed <= args.max_wall_seconds,
@@ -728,6 +936,7 @@ def run_pilot(args, rows: list[dict], audit: dict,
                 require(changed_layers == set(range(40)),
                         "Pilot update did not reach every Qwen4 text block")
                 model.eval()
+                phase = "diagnostic_adapter_save"
                 adapter_dir = pilot / "adapters"
                 tensor, adapter_config = _save_adapter(model, adapter_dir, config,
                     source="Research5 Game-operations one-step setup pilot only")
@@ -756,21 +965,166 @@ def run_pilot(args, rows: list[dict], audit: dict,
                 _MODEL_ACTIVE = False
             model_access(args.lease_file, model_dir,
                          identity["manifest_sha256"], protocol_sha256, owner)
+            phase = "fresh_adapter_reload"
             parity = _reload_adapter(model_dir, adapter_dir, tensor,
                                      reference, row["input_ids"])
+            gdn_restore()
+            gdn_restore = None
             receipt.update(status="passed", reload=parity,
                            finished_utc=qualify.utc())
             qualify.write_once(pilot / "PILOT.json", receipt)
             return receipt
     except Exception as exc:
         receipt.update(status="failed", error_type=type(exc).__name__,
+                       phase=phase, traceback=traceback.format_exc(limit=16),
                        finished_utc=qualify.utc())
         qualify.write_once(pilot / "PILOT_FAILED.json", receipt)
         raise
+    finally:
+        if gdn_restore is not None:
+            gdn_restore()
+
+
+def run_short_proof(args, rows: list[dict], audit: dict,
+                    protocol_sha256: str) -> dict:
+    """Compare exact full-head and suffix-head losses before any update."""
+    global _MODEL_ACTIVE
+    import mlx.core as mx
+    import mlx.nn as nn
+    import mlx_lm
+    from mlx.utils import tree_flatten
+
+    output = output_directory(args.output_dir, SHORT_PROOFS)
+    original = [row for row in rows if row["schema"] == qualify.ROW_SCHEMA]
+    row = max(original, key=lambda item: len(item["input_ids"]))
+    require(row["id"] == "sustained_multi_incident_02.12"
+            and len(row["input_ids"]) == 562,
+            "Pinned original TRAIN short-row proof identity differs")
+    receipt = {"schema": SHORT_PROOF_SCHEMA, "status": "started",
+               "sft_protocol_sha256": protocol_sha256,
+               "runtime_repair_sha256": RUNTIME_REPAIR_SHA256,
+               "gdn_patch_sha256": GDN_PATCH_SHA256,
+               "gdn_proof_sha256": GDN_PROOF_SHA256,
+               "trainer_sha256": qualify.sha256(Path(__file__)),
+               "source_manifest_sha256": audit["source_manifest_sha256"],
+               "game_dataset_manifest_sha256":
+                   audit["game_dataset_manifest_sha256"],
+               "original_dataset_manifest_sha256":
+                   audit["original_dataset_manifest_sha256"],
+               "row_id": row["id"], "row_full_tokens": len(row["input_ids"]),
+               "row_prompt_tokens": row["prompt_tokens"],
+               "optimizer_updates": 0, "training_candidate": False,
+               "started_utc": qualify.utc()}
+    model = tokenizer = None
+    layer_restore = gdn_restore = None
+    phase = "preflight"
+    try:
+        with model_owner("proof", protocol_sha256) as owner:
+            before = preflight()
+            identity, model_dir, patch, tokenizer_path = identity_gate(
+                args, protocol_sha256)
+            load_runtime_repair(args.runtime_repair_sha256, audit,
+                                verify_failed_evidence=True)
+            synthetic = verify_gdn_proof(args.gdn_proof_receipt)
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            phase = "runtime_patch"
+            runtime, gdn_restore = _runtime_preparation(patch,
+                                                        install_gdn=False)
+            phase = "model_load"
+            model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
+            _MODEL_ACTIVE = True
+            qualify.validate_runtime_tokenizer(tokenizer, row)
+            phase = "adapter_attach"
+            layers, targets, _, static = _model_setup(model, model_dir)
+            layer_restore = qualify.enable_gradient_checkpointing(
+                layers, ple_patch=True)
+            model.train()
+            phase = "full_head_forward_vjp"
+            full_loss, full_grads = nn.value_and_grad(
+                model, mlx_loss_full_reference)(model, row["input_ids"],
+                                                row["prompt_tokens"])
+            mx.eval(full_loss, full_grads)
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            mx.clear_cache()
+            from patches import gdn_chunk_checkpoint_v1 as gdn_patch
+            gdn_restore, gdn_runtime = gdn_patch.install(chunk_size=128)
+            phase = "suffix_head_forward_vjp"
+            suffix_loss, suffix_grads = nn.value_and_grad(
+                model, mlx_loss)(model, row["input_ids"],
+                                 row["prompt_tokens"])
+            mx.eval(suffix_loss, suffix_grads)
+            full_value, suffix_value = float(full_loss.item()), float(
+                suffix_loss.item())
+            loss_diff = abs(full_value - suffix_value)
+            full = dict(tree_flatten(full_grads))
+            sliced = dict(tree_flatten(suffix_grads))
+            require(set(full) == set(sliced) and len(full) == 620,
+                    "Short-row proof LoRA gradient inventory differs")
+            differences = {}
+            for name in sorted(full):
+                require(full[name].shape == sliced[name].shape,
+                        "Short-row LoRA gradient shape differs")
+                diff = float(mx.max(mx.abs(full[name].astype(mx.float32) -
+                                            sliced[name].astype(mx.float32))).item())
+                require(math.isfinite(diff),
+                        "Short-row LoRA gradient difference is nonfinite")
+                differences[name] = diff
+            require(math.isfinite(loss_diff) and loss_diff <= 1e-4
+                    and all(value <= 1e-3 for value in differences.values()),
+                    "Short-row full-vs-suffix loss/gradient parity failed")
+            phase = "cleanup"
+            receipt.update(status="passed", optimizer_updates=0,
+                           model_identity_sha256=identity["manifest_sha256"],
+                           tokenizer_manifest_sha256=qualify.sha256(tokenizer_path),
+                           target_mapping_sha256=targets["mapping_sha256"],
+                           full_head_loss=full_value,
+                           suffix_head_loss=suffix_value,
+                           loss_abs_difference=loss_diff,
+                           per_tensor_gradient_max_abs=differences,
+                           gradient_tensor_count=len(differences),
+                           synthetic_proof=synthetic,
+                           static_memory_estimate=static,
+                           mlx_memory_after_proof=qualify.mlx_memory(mx),
+                           memory_telemetry_only_before=
+                               before["memory_telemetry_only"],
+                           memory_telemetry_only_after=system_telemetry(),
+                           baseline_runtime=runtime,
+                           candidate_runtime=gdn_runtime,
+                           finished_utc=qualify.utc())
+            layer_restore()
+            layer_restore = None
+            model = tokenizer = None
+            gc.collect()
+            mx.clear_cache()
+            _MODEL_ACTIVE = False
+            gdn_restore()
+            gdn_restore = None
+            qualify.write_once(output / "PROOF.json", receipt)
+            return receipt
+    except Exception as exc:
+        receipt.update(status="failed", error_type=type(exc).__name__,
+                       phase=phase, traceback=traceback.format_exc(limit=12),
+                       finished_utc=qualify.utc())
+        qualify.write_once(output / "PROOF_FAILED.json", receipt)
+        raise
+    finally:
+        if layer_restore is not None:
+            layer_restore()
+        model = tokenizer = None
+        gc.collect()
+        try:
+            mx.clear_cache()
+        except Exception:
+            pass
+        if gdn_restore is not None:
+            gdn_restore()
 
 
 def verify_pilots(paths: Iterable[Path], audit: dict,
-                  identity_sha256: str, protocol_sha256: str) -> dict:
+                  identity_sha256: str, protocol_sha256: str,
+                  repair: dict) -> dict:
     rows: dict[str, dict] = {}
     expected = {audit["pilot_median_row_id"], audit["pilot_max_row_id"]}
     for given in paths:
@@ -783,6 +1137,14 @@ def verify_pilots(paths: Iterable[Path], audit: dict,
                 and value.get("all_40_layers_changed") is True
                 and value.get("training_candidate") is False
                 and value.get("sft_protocol_sha256") == protocol_sha256
+                and value.get("runtime_repair_sha256") ==
+                    repair["runtime_repair_sha256"]
+                and value.get("gdn_patch_sha256") ==
+                    repair["gdn_patch_sha256"]
+                and value.get("gdn_proof_sha256") ==
+                    repair["gdn_proof_sha256"]
+                and value.get("short_proof_sha256") ==
+                    repair["short_proof_sha256"]
                 and value.get("game_dataset_manifest_sha256") ==
                     audit["game_dataset_manifest_sha256"]
                 and value.get("original_dataset_manifest_sha256") ==
@@ -847,6 +1209,8 @@ def save_epoch(model, optimizer, run: Path, epoch: int, config: dict,
                  "run_manifest_sha256": manifest_sha256,
                  "model_identity_sha256": identity_sha256,
                  "sft_protocol_sha256": audit["sft_protocol_sha256"],
+                 "runtime_repair_sha256": RUNTIME_REPAIR_SHA256,
+                 "gdn_patch_sha256": GDN_PATCH_SHA256,
                  "source_manifest_sha256": audit["source_manifest_sha256"],
                  "game_dataset_manifest_sha256":
                     audit["game_dataset_manifest_sha256"],
@@ -895,6 +1259,9 @@ def checkpoint_records(run: Path, manifest_sha256: str,
                 and candidate.get("run_manifest_sha256") == manifest_sha256
                 and candidate.get("sft_protocol_sha256") ==
                     audit["sft_protocol_sha256"]
+                and candidate.get("runtime_repair_sha256") ==
+                    RUNTIME_REPAIR_SHA256
+                and candidate.get("gdn_patch_sha256") == GDN_PATCH_SHA256
                 and candidate.get("source_manifest_sha256") ==
                     audit["source_manifest_sha256"]
                 and candidate.get("game_dataset_manifest_sha256") ==
@@ -943,9 +1310,13 @@ def _new_attempt(run: Path) -> Path:
 
 
 def run_manifest(args, audit: dict, identity: dict,
-                 pilots: dict, protocol_sha256: str) -> dict:
+                 pilots: dict, protocol_sha256: str, repair: dict) -> dict:
     return {"schema": RUN_SCHEMA,
             "sft_protocol_sha256": protocol_sha256,
+            "runtime_repair_sha256": repair["runtime_repair_sha256"],
+            "gdn_patch_sha256": repair["gdn_patch_sha256"],
+            "gdn_proof_sha256": repair["gdn_proof_sha256"],
+            "short_proof_sha256": repair["short_proof_sha256"],
             "source_manifest_sha256": audit["source_manifest_sha256"],
             "game_dataset_manifest_sha256":
                 audit["game_dataset_manifest_sha256"],
@@ -1008,17 +1379,21 @@ def run_training(args, train_rows: list[dict], dev_rows: list[dict],
     attempt: Path | None = None
     model = tokenizer = optimizer = None
     restore = None
+    gdn_restore = None
     try:
         with model_owner("train", protocol_sha256) as owner:
             before = preflight()
             identity, model_dir, patch, tokenizer_path = identity_gate(
                 args, protocol_sha256)
+            repair = runtime_gate(args, audit, identity["manifest_sha256"],
+                                  need_short=True)
             pilots = verify_pilots(args.pilot_receipt or [], audit,
-                                   identity["manifest_sha256"], protocol_sha256)
+                                   identity["manifest_sha256"], protocol_sha256,
+                                   repair)
             require(args.max_wall_seconds == 86400,
                     "Full SFT attempt needs the frozen 86400-second wall cap")
             manifest = run_manifest(args, audit, identity, pilots,
-                                    protocol_sha256)
+                                    protocol_sha256, repair)
             manifest_path = run / "RUN_MANIFEST.json"
             if args.resume:
                 require(qualify.json_file(qualify.regular_file(manifest_path)) ==
@@ -1036,7 +1411,7 @@ def run_training(args, train_rows: list[dict], dev_rows: list[dict],
                 "memory_telemetry_only": before["memory_telemetry_only"]})
             model_access(args.lease_file, model_dir,
                          identity["manifest_sha256"], protocol_sha256, owner)
-            runtime = _runtime_preparation(patch)
+            runtime, gdn_restore = _runtime_preparation(patch)
             model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
             _MODEL_ACTIVE = True
             for row in train_rows + dev_rows:
@@ -1153,6 +1528,8 @@ def run_training(args, train_rows: list[dict], dev_rows: list[dict],
                       "adapter_sha256": final["adapter_sha256"],
                       "model_identity_sha256": identity["manifest_sha256"],
                       "sft_protocol_sha256": protocol_sha256,
+                      "runtime_repair_sha256": RUNTIME_REPAIR_SHA256,
+                      "gdn_patch_sha256": GDN_PATCH_SHA256,
                       "source_manifest_sha256": audit["source_manifest_sha256"],
                       "game_dataset_manifest_sha256":
                           audit["game_dataset_manifest_sha256"],
@@ -1174,6 +1551,8 @@ def run_training(args, train_rows: list[dict], dev_rows: list[dict],
             gc.collect()
             mx.clear_cache()
             _MODEL_ACTIVE = False
+            gdn_restore()
+            gdn_restore = None
             qualify.write_once(attempt / "ATTEMPT_RESULT.json", result)
             qualify.write_once(run / "RESULT.json", result)
             return result
@@ -1198,6 +1577,8 @@ def run_training(args, train_rows: list[dict], dev_rows: list[dict],
             mx.clear_cache()
         except Exception:
             pass
+        if gdn_restore is not None:
+            gdn_restore()
 
 
 def verify_final(args, dev_rows: list[dict], audit: dict,
@@ -1226,10 +1607,13 @@ def verify_final(args, dev_rows: list[dict], audit: dict,
         before = preflight()
         identity, model_dir, patch, tokenizer_path = identity_gate(
             args, protocol_sha256)
+        repair = runtime_gate(args, audit, identity["manifest_sha256"],
+                              need_short=True)
         pilots = verify_pilots(args.pilot_receipt or [], audit,
-                               identity["manifest_sha256"], protocol_sha256)
+                               identity["manifest_sha256"], protocol_sha256,
+                               repair)
         require(manifest == run_manifest(args, audit, identity, pilots,
-                                         protocol_sha256),
+                                         protocol_sha256, repair),
                 "Final run manifest no longer matches frozen inputs")
         records = checkpoint_records(run, qualify.sha256(manifest_path), audit)
         require(len(records) == EPOCHS,
@@ -1245,7 +1629,7 @@ def verify_final(args, dev_rows: list[dict], audit: dict,
                 "Final candidate is not frozen epoch 3")
         model_access(args.lease_file, model_dir,
                      identity["manifest_sha256"], protocol_sha256, owner)
-        runtime = _runtime_preparation(patch)
+        runtime, gdn_restore = _runtime_preparation(patch)
         tensor = qualify.within_local(Path(candidate["adapter_path"]))
         adapter_dir = tensor.parent
         reference = qualify.within_local(Path(candidate["logit_reference_path"]))
@@ -1275,9 +1659,12 @@ def verify_final(args, dev_rows: list[dict], audit: dict,
             gc.collect()
             mx.clear_cache()
             _MODEL_ACTIVE = False
+        gdn_restore()
         verified = {"schema": VERIFIED_SCHEMA, "status": "verified",
                     "fixed_candidate_epoch": 3, "optimizer_updates": 0,
                     "sft_protocol_sha256": protocol_sha256,
+                    "runtime_repair_sha256": RUNTIME_REPAIR_SHA256,
+                    "gdn_patch_sha256": GDN_PATCH_SHA256,
                     "source_manifest_sha256": audit["source_manifest_sha256"],
                     "game_dataset_manifest_sha256":
                         audit["game_dataset_manifest_sha256"],
@@ -1302,9 +1689,12 @@ def verify_final(args, dev_rows: list[dict], audit: dict,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("audit", "issue-lease", "pilot",
+    parser.add_argument("mode", choices=("audit", "issue-lease", "proof", "pilot",
                                           "train", "verify"))
     parser.add_argument("--sft-protocol-sha256", required=True)
+    parser.add_argument("--runtime-repair-sha256")
+    parser.add_argument("--gdn-proof-receipt", type=Path)
+    parser.add_argument("--short-proof-receipt", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--game-dataset-dir", type=Path)
     parser.add_argument("--original-dataset-dir", type=Path)
@@ -1341,18 +1731,29 @@ def main(argv: list[str] | None = None) -> int:
                 result = audit
             else:
                 require(all((args.model_dir, args.identity_manifest,
-                             args.patch_file, args.ple_probe, args.lease_file)),
-                        "Model mode needs pinned model, patch, PLE proof and lease")
-                if args.mode == "pilot":
+                             args.patch_file, args.ple_probe, args.lease_file,
+                             args.runtime_repair_sha256,
+                             args.gdn_proof_receipt)),
+                        "Model mode needs pinned model, lease and runtime-repair proof")
+                if args.mode == "proof":
+                    require(not args.resume, "Short numerical proof cannot resume")
+                    result = run_short_proof(args, train_rows, audit,
+                                             protocol_sha)
+                elif args.mode == "pilot":
                     require(isinstance(args.pilot_row_id, str)
+                            and args.short_proof_receipt is not None
                             and not args.resume and args.max_wall_seconds > 0,
-                            "Pilot needs one representative row and positive wall cap")
+                            "Pilot needs its short proof and representative row")
                     result = run_pilot(args, train_rows, audit, protocol_sha)
                 elif args.mode == "train":
+                    require(args.short_proof_receipt is not None,
+                            "Full SFT needs a passing short numerical proof")
                     result = run_training(args, train_rows, dev_rows, audit,
                                           protocol_sha)
                 else:
-                    require(not args.resume, "Reload verification cannot resume")
+                    require(not args.resume and
+                            args.short_proof_receipt is not None,
+                            "Reload verification needs its short proof and no resume")
                     result = verify_final(args, dev_rows, audit,
                                           protocol_sha)
         print(json.dumps({"status": result.get("status"),

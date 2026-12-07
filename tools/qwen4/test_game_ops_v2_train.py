@@ -40,6 +40,12 @@ def game_row():
 
 
 class GameOpsSFTTests(unittest.TestCase):
+    def test_suffix_head_covers_exact_generated_logits(self):
+        self.assertEqual(sft.supervised_suffix_bounds(640, 600), (599, 639))
+        self.assertEqual(sft.supervised_suffix_bounds(9199, 9142), (9141, 9198))
+        with self.assertRaisesRegex(qualify.GateError, "full-sequence boundary"):
+            sft.supervised_suffix_bounds(9199, 9199)
+
     def test_protocol_and_source_manifest_hashes_are_frozen(self):
         protocol = sft.ROOT / sft.PROTOCOL_REL
         source = sft.ROOT / sft.SOURCE_REL
@@ -50,6 +56,9 @@ class GameOpsSFTTests(unittest.TestCase):
             sft.load_protocol("0" * 64)
         with self.assertRaisesRegex(qualify.GateError, "manifest path or SHA"):
             sft.source_manifest(source, "0" * 64)
+        sft.load_runtime_repair(sft.RUNTIME_REPAIR_SHA256)
+        with self.assertRaisesRegex(qualify.GateError, "addendum SHA"):
+            sft.load_runtime_repair("0" * 64)
 
     def test_game_row_masks_target_and_private_boundaries(self):
         row = game_row()

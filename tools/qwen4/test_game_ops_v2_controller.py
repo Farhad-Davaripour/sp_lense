@@ -39,15 +39,20 @@ class FakeChild:
 class ControllerTests(unittest.TestCase):
     def test_command_requires_exact_protocol_and_mode(self):
         args = ["pilot", "--sft-protocol-sha256", sft.SFT_PROTOCOL_SHA256,
+                "--runtime-repair-sha256", sft.RUNTIME_REPAIR_SHA256,
                 "--output-dir", "/private/pilot"]
         command = controller.command_for("pilot", args)
         self.assertEqual(command[:2], [sys.executable, "-B"])
         self.assertEqual(command[3:], args)
+        proof = ["proof", *args[1:]]
+        self.assertEqual(controller.command_for("proof", proof)[3:], proof)
         with self.assertRaisesRegex(qualify.GateError, "one exact"):
             controller.command_for("train", args)
         with self.assertRaisesRegex(qualify.GateError, "frozen SFT"):
             controller.command_for("pilot", ["pilot", "--sft-protocol-sha256",
-                                            "0" * 64, "--output-dir", "/private/pilot"])
+                                            "0" * 64, "--runtime-repair-sha256",
+                                            sft.RUNTIME_REPAIR_SHA256,
+                                            "--output-dir", "/private/pilot"])
 
     def test_exact_uid_ppid_pid_script_and_argv_before_signal(self):
         child = FakeChild()
@@ -82,6 +87,7 @@ class ControllerTests(unittest.TestCase):
             evidence = evidence_root / "attempt_0001"
             child = FakeChild(exit_after=6)
             args = ["pilot", "--sft-protocol-sha256", sft.SFT_PROTOCOL_SHA256,
+                    "--runtime-repair-sha256", sft.RUNTIME_REPAIR_SHA256,
                     "--output-dir", "/private/pilot"]
             with patch.object(controller, "EVIDENCE_ROOT", evidence_root), \
                  patch.object(controller.qualify, "within_local",

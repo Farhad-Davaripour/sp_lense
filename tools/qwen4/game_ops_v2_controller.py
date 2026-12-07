@@ -28,7 +28,7 @@ SAMPLE_SCHEMA = "research5.qwen4-game-operations-parent-sample.v2"
 ROOT = qualify.ROOT
 TRAINER = ROOT / "tools/qwen4/game_ops_v2_train.py"
 EVIDENCE_ROOT = sft.PRIVATE / "controller_attempts"
-WALL = {"pilot": 5400, "train": 86400, "verify": 5400}
+WALL = {"proof": 5400, "pilot": 5400, "train": 86400, "verify": 5400}
 
 
 def require(ok: bool, message: str) -> None:
@@ -54,11 +54,15 @@ def append(path: Path, row: dict) -> None:
 def command_for(mode: str, worker_args: list[str]) -> list[str]:
     require(mode in WALL and isinstance(worker_args, list)
             and len(worker_args) >= 3 and worker_args[0] == mode
-            and worker_args.count("--sft-protocol-sha256") == 1,
-            "Controller needs one exact pilot/train/verify trainer argv")
+            and worker_args.count("--sft-protocol-sha256") == 1
+            and worker_args.count("--runtime-repair-sha256") == 1,
+            "Controller needs one exact proof/pilot/train/verify trainer argv")
     index = worker_args.index("--sft-protocol-sha256")
+    repair_index = worker_args.index("--runtime-repair-sha256")
     require(index + 1 < len(worker_args)
             and worker_args[index + 1] == sft.SFT_PROTOCOL_SHA256
+            and repair_index + 1 < len(worker_args)
+            and worker_args[repair_index + 1] == sft.RUNTIME_REPAIR_SHA256
             and "--output-dir" in worker_args,
             "Trainer argv does not bind the frozen SFT protocol/output")
     return [sys.executable, "-B", str(TRAINER.resolve(strict=True)),
