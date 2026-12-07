@@ -43,9 +43,13 @@ HPO_MARKERS = (
     str(ROOT / "tools/qwen4/train.py"),
     str(ROOT / "tools/qwen4/qualify.py"),
     str(ROOT / "tools/qwen4/game_isolation.py"),
+    str(ROOT / "tools/qwen4/game_factorial_isolation.py"),
     str(ROOT / "tools/qwen4/game_case.py"),
+    str(ROOT / "tools/qwen4/game_factorial_case.py"),
     "/tools/qwen4/train.py", "/tools/qwen4/qualify.py",
-    "/tools/qwen4/game_isolation.py", "/tools/qwen4/game_case.py",
+    "/tools/qwen4/game_isolation.py", "/tools/qwen4/game_factorial_isolation.py",
+    "/tools/qwen4/game_case.py",
+    "/tools/qwen4/game_factorial_case.py",
     "tools.qwen4.train", "tools.qwen4.qualify",
 )
 
@@ -184,14 +188,15 @@ def verified_r5_child(child, *, script: Path, binding: Path,
         return False
     uid = uid or os.getuid
     if isolation_role is None:
-        if script.name != "game_case.py" or isolation_output is not None or attempt_id is not None:
+        if script.name not in {"game_case.py", "game_factorial_case.py"} or \
+                isolation_output is not None or attempt_id is not None:
             return False
         expected = [sys.executable, "-B", str(script.resolve(strict=True)),
                     "--binding", str(binding.resolve(strict=True))]
         path_positions = {0, 2, 4}
         output_position = None
     else:
-        if (script.name != "game_isolation.py"
+        if (script.name not in {"game_isolation.py", "game_factorial_isolation.py"}
                 or isolation_role not in ISOLATION_ROLES
                 or isolation_output is None
                 or not isinstance(attempt_id, str)
@@ -269,12 +274,12 @@ def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
     policy()
     if isolation_role is None:
         if (type(seconds) is not int or seconds != CASE_WALL_SECONDS
-                or script.name != "game_case.py"
+                or script.name not in {"game_case.py", "game_factorial_case.py"}
                 or isolation_output is not None or attempt_id is not None):
             raise ValueError("Game case worker differs from frozen 5400-second command")
     else:
         if (type(seconds) is not int or seconds != ISOLATION_WALL_SECONDS
-                or script.name != "game_isolation.py"
+                or script.name not in {"game_isolation.py", "game_factorial_isolation.py"}
                 or isolation_role not in ISOLATION_ROLES
                 or isolation_output is None
                 or not isinstance(attempt_id, str)
@@ -399,7 +404,9 @@ def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
     receipt = {"schema": RECEIPT_SCHEMA, "status": status,
                "stop_reason": stop_reason, "signal_status": signal_status,
                "worker_script": str(script), "binding_path": str(binding),
-               "worker_kind": "isolation_probe" if isolation_role else "game_case",
+               "worker_kind": ("isolation_probe" if isolation_role else
+                               "factorial_game_case" if script.name ==
+                                   "game_factorial_case.py" else "game_case"),
                "isolation_role": isolation_role, "isolation_output":
                    str(isolation_output) if isolation_output else None,
                "isolation_attempt_id": attempt_id,

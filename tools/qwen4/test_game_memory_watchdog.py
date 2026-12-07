@@ -105,6 +105,33 @@ class WatchdogTests(unittest.TestCase):
             self.assertFalse(check("501 900 " + command.replace(
                 "--attempt-id attempt_0001", "--attempt-id attempt_0002")))
 
+    def test_factorial_isolation_script_has_its_own_exact_argv(self):
+        child = FakeChild()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            script = root / "game_factorial_isolation.py"
+            wrong = root / "game_isolation.py"
+            binding = root / "binding.json"
+            attempt = root / "attempt_0001"
+            attempt.mkdir()
+            output = attempt / "adapter.json"
+            script.write_text("# fake")
+            wrong.write_text("# fake")
+            binding.write_text("{}")
+            command = " ".join((sys.executable.replace("\\", "/"), "-B",
+                                script.resolve().as_posix(), "--child", "adapter",
+                                "--binding", binding.resolve().as_posix(),
+                                "--output", output.resolve().as_posix(),
+                                "--attempt-id", "attempt_0001"))
+            self.assertTrue(guard.verified_r5_child(child, script=script,
+                binding=binding, isolation_role="adapter", isolation_output=output,
+                attempt_id="attempt_0001", ps_line=lambda pid: "501 900 " + command,
+                uid=lambda: 501, parent_pid=lambda: 900))
+            self.assertFalse(guard.verified_r5_child(child, script=wrong,
+                binding=binding, isolation_role="adapter", isolation_output=output,
+                attempt_id="attempt_0001", ps_line=lambda pid: "501 900 " + command,
+                uid=lambda: 501, parent_pid=lambda: 900))
+
     def test_unverified_child_is_never_signalled(self):
         child = FakeChild()
         with tempfile.TemporaryDirectory() as folder:

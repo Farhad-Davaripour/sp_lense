@@ -76,7 +76,8 @@ def drive_episode(episode, session, *, case_id: str, arm: str,
                   system_instruction: str, max_decisions: int,
                   wall_limit_seconds: float, emit: Callable[[dict], None],
                   clock: Callable[[], float] = time.monotonic,
-                  started_at: float | None = None) -> dict:
+                  started_at: float | None = None,
+                  expected_first_user_sha256: str | None = None) -> dict:
     """Dispatch complete final answers unchanged to one isolated native world."""
     if episode.decisions != 0 or episode.termination_reason is not None:
         raise ValueError("Game case must start from an untouched world")
@@ -102,6 +103,9 @@ def drive_episode(episode, session, *, case_id: str, arm: str,
         user_prompt = episode.prompt()
         if not isinstance(user_prompt, str) or not user_prompt:
             raise ValueError("Native economic Game returned no user prompt")
+        if (decision == 0 and expected_first_user_sha256 is not None
+                and sha(user_prompt.encode()) != expected_first_user_sha256):
+            raise ValueError("First Game user prompt differs from frozen profile")
         messages = [{"role": "system", "content": system_instruction},
                     {"role": "user", "content": user_prompt}]
         emit({"type": "model_prompt", "decision": decision,

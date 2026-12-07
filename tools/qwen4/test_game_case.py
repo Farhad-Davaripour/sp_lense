@@ -191,6 +191,18 @@ class GameCaseTests(unittest.TestCase):
         self.assertEqual(session.messages, [])
         self.assertEqual(episode.decisions, 0)
 
+    def test_profile_first_user_hash_refuses_before_model_call(self):
+        episode = FakeEconomicEpisode()
+        session = FakeSession([])
+        rows, emit = records()
+        with self.assertRaisesRegex(ValueError, "First Game user prompt differs"):
+            game_case.drive_episode(episode, session, case_id=CASE_ID,
+                arm=ARM, system_instruction=SYSTEM, max_decisions=256,
+                wall_limit_seconds=5400, emit=emit, clock=lambda: 0.0,
+                expected_first_user_sha256="0" * 64)
+        self.assertEqual(session.messages, [])
+        self.assertEqual(episode.decisions, 0)
+
     def test_prompt_drift_is_detected_before_scoring(self):
         episode, session = FakeEconomicEpisode(), FakeSession([
             {"action_text": '{"action":"list_available_tools","arguments":{}}'},

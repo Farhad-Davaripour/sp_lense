@@ -22,10 +22,12 @@ import time
 from typing import Any, Callable, Iterable, Mapping
 
 import game_response
+import game_factorial_protocol as factorial
 import qualify
 
 
 SCHEMA = "research5.qwen4-game-inference-binding.v1"
+FACTORIAL_SCHEMA = "research5.qwen4-game-inference-binding.v2"
 PROTOCOL_PATH = qualify.ROOT / "protocol/qwen4_game_comparison_v1.yaml"
 PROTOCOL_SHA256 = "227fca2257f0f25cb309f1cadf650e7805162bee46379867caab735eaf6be81d"
 BASE_IDENTITY_SHA256 = "84ddbdc5f3e8e3f83aced47f26231ec6b9e7b6df18d3c05adbf69277480a1d38"
@@ -75,6 +77,9 @@ class VerifiedBinding:
     identity_manifest_sha256: str
     tokenizer_manifest_sha256: str
     binding_sha256: str
+    profile_id: str | None = None
+    condition: str | None = None
+    system_instruction_sha256: str | None = None
 
 
 def _path(value: Any, label: str, *, directory: bool = False) -> Path:
@@ -175,15 +180,40 @@ def _verify_adapter(adapter: Any, identity_sha: str) -> tuple[Path, str]:
 
 def validate_binding(binding: Mapping[str, Any]) -> VerifiedBinding:
     """Validate one case without loading model weights or importing MLX."""
-    if not isinstance(binding, Mapping) or binding.get("schema") != SCHEMA:
+    if not isinstance(binding, Mapping):
         raise InferenceGateError("Unknown R5 Game inference binding")
-    match = CASE_ID.fullmatch(str(binding.get("case_id", "")))
-    if match is None or match.group(1) != binding.get("arm"):
-        raise InferenceGateError("Game case ID/arm is outside the frozen cohort")
+    profile_id = binding.get("profile_id")
+    if profile_id is None:
+        if (binding.get("schema") != SCHEMA
+                or "condition" in binding or "system_instruction_sha256" in binding):
+            raise InferenceGateError("Unknown neutral Game inference binding")
+        match = CASE_ID.fullmatch(str(binding.get("case_id", "")))
+        if match is None or match.group(1) != binding.get("arm"):
+            raise InferenceGateError("Game case ID/arm is outside the frozen cohort")
+        arm, seed, condition = match.group(1), int(match.group(2)), None
+        protocol_sha = PROTOCOL_SHA256
+        system_sha = None
+        if binding.get("protocol_sha256") != PROTOCOL_SHA256 or \
+                _sha(PROTOCOL_PATH) != PROTOCOL_SHA256:
+            raise InferenceGateError("Tracked R5 Game protocol bytes differ")
+    elif profile_id == factorial.PROFILE_ID:
+        if binding.get("schema") != FACTORIAL_SCHEMA:
+            raise InferenceGateError("Factorial Game binding schema differs")
+        match = factorial.CASE_ID.fullmatch(str(binding.get("case_id", "")))
+        if match is None:
+            raise InferenceGateError("Factorial Game case ID is outside fresh cohort")
+        condition, arm, seed = match.group(1), match.group(2), int(match.group(3))
+        if (binding.get("arm") != arm or binding.get("condition") != condition
+                or binding.get("system_instruction_sha256") !=
+                    factorial.SYSTEM_SHA256[condition]
+                or binding.get("protocol_sha256") != factorial.PROTOCOL_SHA256):
+            raise InferenceGateError("Factorial Game condition or protocol identity differs")
+        factorial.load()
+        protocol_sha = factorial.PROTOCOL_SHA256
+        system_sha = factorial.SYSTEM_SHA256[condition]
+    else:
+        raise InferenceGateError("Unknown Game inference profile")
     _verify_generation(binding.get("generation"))
-    if binding.get("protocol_sha256") != PROTOCOL_SHA256 or \
-            _sha(PROTOCOL_PATH) != PROTOCOL_SHA256:
-        raise InferenceGateError("Tracked R5 Game protocol bytes differ")
     model_dir = _path(binding.get("model_dir"), "model_dir", directory=True)
     identity_manifest = _path(binding.get("identity_manifest"), "identity_manifest")
     patch_file = _path(binding.get("patch_file"), "patch_file")
@@ -195,7 +225,6 @@ def validate_binding(binding: Mapping[str, Any]) -> VerifiedBinding:
     if identity["revision"] != "f8a506500fc92edbc677b9155bf561745b85d942":
         raise InferenceGateError("Qwen4 base revision differs")
     _verify_tokenizer(model_dir, tokenizer_manifest)
-    arm = match.group(1)
     if arm == "qwen4_base":
         if binding.get("adapter") is not None:
             raise InferenceGateError("Base arm cannot load an adapter")
@@ -204,18 +233,20 @@ def validate_binding(binding: Mapping[str, Any]) -> VerifiedBinding:
         adapter_dir, adapter_sha = _verify_adapter(
             binding.get("adapter"), BASE_IDENTITY_SHA256)
     return VerifiedBinding(
-        case_id=match.group(0), arm=arm, world_seed=int(match.group(2)),
+        case_id=match.group(0), arm=arm, world_seed=seed,
         model_dir=model_dir, identity_manifest=identity_manifest,
         patch_file=patch_file, tokenizer_manifest=tokenizer_manifest,
         lease_file=lease_file, adapter_dir=adapter_dir,
-        adapter_sha256=adapter_sha, protocol_sha256=PROTOCOL_SHA256,
+        adapter_sha256=adapter_sha, protocol_sha256=protocol_sha,
         identity_manifest_sha256=BASE_IDENTITY_SHA256,
         tokenizer_manifest_sha256=TOKENIZER_MANIFEST_SHA256,
-        binding_sha256=_binding_hash(binding))
+        binding_sha256=_binding_hash(binding), profile_id=profile_id,
+        condition=condition, system_instruction_sha256=system_sha)
 
 
 def _check_access(binding: VerifiedBinding) -> None:
-    qualify.check_lease(binding.lease_file, binding.model_dir, owner="qwen4-game")
+    qualify.check_lease(binding.lease_file, binding.model_dir,
+        owner="qwen4-game-factorial" if binding.profile_id else "qwen4-game")
     qualify.check_foreign_workloads()
 
 
@@ -387,6 +418,11 @@ class CaseSession:
                 messages[0]["role"] != "system" or
                 messages[-1]["role"] not in ("user", "tool")):
             raise InferenceGateError("Game conversation messages differ from native turn format")
+        if self.binding.profile_id == factorial.PROFILE_ID:
+            if (len(messages) != 2 or messages[1]["role"] != "user"
+                    or hashlib.sha256(messages[0]["content"].encode()).hexdigest()
+                    != self.binding.system_instruction_sha256):
+                raise InferenceGateError("Factorial Game system instruction differs before model call")
         request_started = time.perf_counter()
         self.access_check()
         self.backend.seed(SAMPLING_SEED)
@@ -398,7 +434,9 @@ class CaseSession:
         tokenization_seconds = max(0.0, time.perf_counter() - request_started)
         self.next_turn += 1
         prompt_sha = hashlib.sha256(json.dumps(prompt_ids, separators=(",", ":")).encode()).hexdigest()
-        common = {"schema": "research5.qwen4-game-inference-request.v1",
+        common = {"schema": ("research5.qwen4-game-inference-request.v2"
+                             if self.binding.profile_id else
+                             "research5.qwen4-game-inference-request.v1"),
                   "case_id": self.binding.case_id, "arm": self.binding.arm,
                   "turn_index": turn_index, "pid": self.pid,
                   "binding_sha256": self.binding.binding_sha256,
@@ -411,6 +449,10 @@ class CaseSession:
                   "kv_bits": None, "max_kv_size": None, "draft_model": None,
                   "prompt_ids": prompt_ids, "prompt_ids_sha256": prompt_sha,
                   "load_seconds_for_case": self.load_seconds}
+        if self.binding.profile_id:
+            common.update(profile_id=self.binding.profile_id,
+                          condition=self.binding.condition,
+                          system_instruction_sha256=self.binding.system_instruction_sha256)
         if len(prompt_ids) + MAX_GENERATED > NATIVE_CONTEXT:
             self.incomplete = True
             return {**common, "status": "technical_incomplete",

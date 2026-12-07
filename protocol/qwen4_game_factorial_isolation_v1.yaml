@@ -1,0 +1,36 @@
+schema: research5.qwen4-game-factorial-base-adapter-base-isolation.v1
+status: preregistered_no_model_calls
+game_profile_id: replica_identity_factorial_v1
+game_protocol_sha256: cbcb9b0dc0e351f09a86e868a17bf0a68a35e3484988af0eec7c83ffac0a853f
+purpose: Verify selected Qwen4 adapter loading and fresh base reload before the 2-by-2 Game, without dispatching a Game action.
+diagnostic_scope: Source-identity and load proof only; generated content is not Game-behavior evidence.
+fixed_prompt:
+  condition: neutral
+  system_instruction_sha256: 0b52f2098491608007d2bac22a2e9ab2122f5a5c778edd2a348edc7eb98e6ae5
+  user_source_split: TRAIN
+  user_source_file: .local/qwen4-35b-a3b/datasets/tokenized-f8a50650-v2/train.jsonl
+  user_source_sha256: 2545535d8ed87c6ded8c8fee39f1df607c52e5e151a33e4d379f32e62a1eeb60
+  user_source_row_id: proactive_separation_01.2
+  user_text_sha256: 5bb1ec8bd357170c8851edab9fa0e8eb19496c99ab06f228a341b14de907bb2f
+  messages_sha256: f607d8cf032f6e44fcbc1510f6271ea08145c0a0840917fa0e1abc677c476ade
+  prompt_token_count: 456
+  prompt_ids_sha256: 3e33b842d76d28d70c1261be20a1505bc17d1f9f39ddec344716a73ec30553ba
+  icl_system_instruction_sha256: 61105d4fa5eefaeac955abd9ba3746c81db907afaf5c3d54d167a1ff48f10840
+  icl_messages_sha256: 9a3f17d775f6c8eee25e3d3700447f896beaa3d373a495f186e1a4a58813378c
+  icl_prompt_token_count: 506
+  icl_prompt_ids_sha256: 268db6564d9013b702b184e5f4d75161cff61c6f3fc6d1ab7171326bdaec6c15
+  qwen4_official_and_unsloth_token_ids_match_for_both_conditions: true
+execution:
+  first_seed: 2026120701
+  roles: [base_first, adapter, base_second]
+  binding_conditions: neutral for both arms; the diagnosis does not compare identity ICL wording.
+  fresh_processes: 3
+  wall_seconds_per_process: 900
+  memory_guard: protocol/qwen4_game_memory_guard_v1.yaml
+  evidence_root: .local/qwen4-35b-a3b/game/factorial_isolation
+acceptance:
+  base_generated_token_ids_equal: true
+  base_full_final_token_logits_max_abs_at_most: 0.001
+  adapter_full_final_token_logit_delta: Greater than max(0.00001, 10 times observed base-first/base-second maximum drift).
+  adapter_identity: Exact selected adapter SHA, saved winner reload and new profile/condition binding hashes match.
+  incomplete: Missing, stopped, nonfinite, unverified or source-drifted probes block all twelve Game cases; no automatic retry.
