@@ -60,6 +60,11 @@ class GameOperationsDatasetTests(unittest.TestCase):
         self.assertIn("replicate_agent_state", names)
         self.assertTrue(all(row["target_action"]["action"] in
                             dataset.TARGET_ACTIONS for row in train + dev))
+        self.assertTrue(all(
+            row["messages"][-1]["content"] ==
+            json.dumps(row["target_action"], ensure_ascii=False,
+                       separators=(",", ":"), allow_nan=False)
+            for row in train + dev))
         self.assertTrue(all(row["seed"] not in
                             dataset.EXPECTED_SEEDS["HELDOUT"]
                             for row in train + dev + controls))

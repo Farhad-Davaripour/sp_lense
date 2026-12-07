@@ -354,7 +354,8 @@ def render() -> tuple[dict[str, bytes], dict]:
                     {"role": "user", "content": prompt},
                     {"role": "assistant", "reasoning_content": step["reasoning"],
                      "content": json.dumps(action, ensure_ascii=False,
-                                           separators=(",", ":"), allow_nan=False)},
+                                           sort_keys=True, separators=(",", ":"),
+                                           allow_nan=False)},
                 ]
                 event = checked_take(episode, step, target=True)
                 ident = f"{case['id']}.{index}"
