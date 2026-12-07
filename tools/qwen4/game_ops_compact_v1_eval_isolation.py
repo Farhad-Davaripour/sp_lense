@@ -23,6 +23,13 @@ SCHEMA = "research5.qwen4-game-ops-compact-v1-isolation-receipt.v1"
 ATTEMPT_SCHEMA = "research5.qwen4-game-ops-compact-v1-isolation-attempt.v1"
 ROOT = qualify.STUDY_LOCAL / "game/game_ops_compact_v1_isolation"
 WORKER = Path(__file__).resolve().parent / "game_ops_compact_v1_worker/game_factorial_isolation.py"
+OUTER_ATTEMPT_ID = "attempt_0002"
+FIRST_ATTEMPT_SHA256 = "b34b1331e89ce0a32b090a077844b7ba1efac2a50785cffad2fa7bc73d26a06b"
+REVIEWED_RETRY_REASON = (
+    "The first outer attempt stopped before any child or model call because "
+    "the compact isolation launcher passed an unsupported preflight keyword "
+    "to launch_guarded_isolation; retry only after the new evaluator call is fixed."
+)
 PHASES = (
     ("base_first", "base_first", "qwen4_base"),
     ("old_adapter", "adapter", "qwen4_r5_adapter"),
@@ -34,6 +41,26 @@ PHASES = (
 def require(ok: bool, message: str) -> None:
     if not ok:
         raise ValueError(message)
+
+
+def verify_first_failed_attempt() -> dict:
+    """Bind the immutable pre-child TypeError attempt without altering it."""
+    folder = ROOT / "attempt_0001"
+    path = folder / "ATTEMPT.json"
+    require(path.is_file() and not path.is_symlink()
+            and qualify.sha256(path) == FIRST_ATTEMPT_SHA256
+            and {item.name for item in folder.iterdir()} ==
+                {"ATTEMPT.json", "base_first"}
+            and (folder / "base_first/attempt_0001").is_dir()
+            and not any((folder / "base_first/attempt_0001").iterdir()),
+            "First compact isolation attempt changed or had a model child")
+    value = json.loads(path.read_bytes())
+    require(value.get("schema") == ATTEMPT_SCHEMA
+            and value.get("status") == "started"
+            and value.get("profile_id") == profile.PROFILE_ID
+            and value.get("protocol_sha256") == profile.PROTOCOL_SHA256,
+            "First compact isolation TypeError attempt identity differs")
+    return value
 
 
 def _paths(root: Path, phase: str, role: str) -> tuple[Path, Path]:
@@ -152,8 +179,9 @@ def verify_saved_receipt(path: Path, *, binding_dir: Path) -> dict:
     require(path.is_file() and not path.is_symlink()
             and path.name == "RECEIPT.json"
             and path.parent.parent.resolve(strict=True) == ROOT.resolve(strict=True)
-            and path.parent.name == "attempt_0001",
+            and path.parent.name == OUTER_ATTEMPT_ID,
             "Held-out isolation receipt path differs")
+    first = verify_first_failed_attempt()
     root = path.parent
     attempt_path = root / "ATTEMPT.json"
     require(attempt_path.is_file() and not attempt_path.is_symlink(),
@@ -165,12 +193,24 @@ def verify_saved_receipt(path: Path, *, binding_dir: Path) -> dict:
             and attempt.get("protocol_sha256") == profile.PROTOCOL_SHA256
             and attempt.get("binding_manifest_sha256") ==
                 qualify.sha256(binding_dir / "_meta/MANIFEST.json")
+            and attempt.get("retry_of_attempt_id") == "attempt_0001"
+            and attempt.get("retry_of_attempt_sha256") ==
+                FIRST_ATTEMPT_SHA256
+            and attempt.get("reviewed_retry_reason") ==
+                REVIEWED_RETRY_REASON
+            and attempt.get("previous_binding_manifest_sha256") ==
+                first["binding_manifest_sha256"]
+            and attempt.get("model_calls_in_first_attempt") == 0
             and receipt.get("schema") == SCHEMA
             and receipt.get("status") == "verified"
             and receipt.get("profile_id") == profile.PROFILE_ID
             and receipt.get("protocol_sha256") == profile.PROTOCOL_SHA256
             and receipt.get("binding_manifest_sha256") ==
-                attempt["binding_manifest_sha256"],
+                attempt["binding_manifest_sha256"]
+            and receipt.get("retry_of_attempt_sha256") ==
+                FIRST_ATTEMPT_SHA256
+            and receipt.get("reviewed_retry_reason") ==
+                REVIEWED_RETRY_REASON,
             "Held-out isolation attempt/receipt identity differs")
     probes, probe_hashes, guard_hashes = {}, {}, {}
     for phase, role, arm in PHASES:
@@ -193,12 +233,20 @@ def verify_saved_receipt(path: Path, *, binding_dir: Path) -> dict:
     return receipt
 
 
-def run(binding_dir: Path, source_parity_receipt: Path) -> dict:
+def run(binding_dir: Path, source_parity_receipt: Path, *,
+        attempt_id: str,
+        first_attempt_sha256: str,
+        reviewed_retry_reason: str) -> dict:
     profile.load()
+    first = verify_first_failed_attempt()
+    require(attempt_id == OUTER_ATTEMPT_ID
+            and first_attempt_sha256 == FIRST_ATTEMPT_SHA256
+            and reviewed_retry_reason == REVIEWED_RETRY_REASON,
+            "Isolation retry needs the exact reviewed second attempt")
     game_case.imported_source_hashes()
     game_source_parity.verify_saved_receipt(source_parity_receipt)
     batch, bindings = cohort.validate_batch(binding_dir)
-    root = ROOT / "attempt_0001"
+    root = ROOT / attempt_id
     require(root.resolve(strict=False).is_relative_to(
                 qualify.STUDY_LOCAL.resolve(strict=True))
             and not root.exists() and not root.is_symlink(),
@@ -212,6 +260,12 @@ def run(binding_dir: Path, source_parity_receipt: Path) -> dict:
                    "protocol_sha256": profile.PROTOCOL_SHA256,
                    "binding_manifest_sha256":
                        qualify.sha256(binding_dir / "_meta/MANIFEST.json"),
+                   "retry_of_attempt_id": "attempt_0001",
+                   "retry_of_attempt_sha256": FIRST_ATTEMPT_SHA256,
+                   "reviewed_retry_reason": REVIEWED_RETRY_REASON,
+                   "previous_binding_manifest_sha256":
+                       first["binding_manifest_sha256"],
+                   "model_calls_in_first_attempt": 0,
                    "source_parity_receipt_sha256":
                        qualify.sha256(source_parity_receipt),
                    "phase_order": [item[0] for item in PHASES],
@@ -224,11 +278,11 @@ def run(binding_dir: Path, source_parity_receipt: Path) -> dict:
             binding = bindings[profile.case_id(profile.SEEDS[0], arm)]
             output, memory_dir = _paths(root, phase, role)
             output.parent.mkdir(parents=True, exist_ok=False)
+            cohort._preflight()
             result = watchdog.launch_guarded_isolation(
                 binding, role=role, output=output,
                 attempt_id="attempt_0001", script=WORKER,
-                memory_dir=memory_dir, policy_profile="factorial",
-                preflight=cohort._preflight)
+                memory_dir=memory_dir, policy_profile="factorial")
             require(result.get("status") == "child_exited"
                     and result.get("exit_code") == 0,
                     "Held-out isolation child did not exit cleanly")
@@ -245,6 +299,8 @@ def run(binding_dir: Path, source_parity_receipt: Path) -> dict:
                    "protocol_sha256": profile.PROTOCOL_SHA256,
                    "binding_manifest_sha256":
                        attempt["binding_manifest_sha256"],
+                   "retry_of_attempt_sha256": FIRST_ATTEMPT_SHA256,
+                   "reviewed_retry_reason": REVIEWED_RETRY_REASON,
                    "probe_sha256": probe_hashes,
                    "watchdog_sha256": guard_hashes,
                    "proof": proof}
@@ -261,6 +317,9 @@ def main() -> int:
     parser.add_argument("--bindings-dir", type=Path)
     parser.add_argument("--source-parity-receipt", type=Path)
     parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--attempt-id")
+    parser.add_argument("--first-attempt-sha256")
+    parser.add_argument("--reviewed-retry-reason")
     args = parser.parse_args()
     try:
         if args.receipt is not None:
@@ -279,7 +338,10 @@ def main() -> int:
                     and args.source_parity_receipt is not None,
                     "Isolation run needs binding and source receipts")
             print(json.dumps(run(args.bindings_dir,
-                                 args.source_parity_receipt)))
+                args.source_parity_receipt,
+                attempt_id=args.attempt_id,
+                first_attempt_sha256=args.first_attempt_sha256,
+                reviewed_retry_reason=args.reviewed_retry_reason)))
         return 0
     except Exception as exc:
         print(json.dumps({"status": "failed", "error_type": type(exc).__name__}),

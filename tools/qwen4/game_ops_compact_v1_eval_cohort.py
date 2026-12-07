@@ -243,10 +243,11 @@ def execute(binding_dir: Path, isolation_receipt: Path,
             path = paths[case["case_id"]]
             try:
                 _case_gate(path, case)
+                _preflight()
                 result = watchdog.launch_guarded_case(
                     path, seconds=profile.CASE_WALL_SECONDS,
                     script=WORKER, memory_dir=root / "_watchdog",
-                    policy_profile="factorial", preflight=_preflight)
+                    policy_profile="factorial")
                 require(isinstance(result, dict)
                         and isinstance(result.get("status"), str),
                         "Held-out watchdog returned no child result")
