@@ -259,3 +259,15 @@ prompt/generated IDs, exact action or technical-incomplete boundary, and
 per-request token, first-token/prefill, decode, wall-time, and memory metrics.
 Thinking text and raw IDs stay only in ignored R5 evidence. This binding has
 mock-only tests and has made no Qwen4 model call.
+
+## Replica identity factorial worker ownership
+
+The new condition-aware Game study uses one R5-only atomic model-owner lock
+while an isolation or cohort controller owns its children. Its memory and swap
+readings are telemetry only: they never refuse launch or stop a factorial
+worker. The parent still enforces the per-worker wall limit and checks the
+exact child PID, UID, PPID, Python script and binding arguments before a
+signal. If the live child cannot be verified, the parent does not signal it or
+release ownership. It may wait beyond the ordinary wall limit until that child
+exits or an operator resolves the process manually; a stale lock is never
+removed automatically. The stopped or unverified cell remains incomplete.

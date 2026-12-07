@@ -1,4 +1,5 @@
 """CPU-only factorial isolation proof tests; never load Qwen4 or call Game."""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import tempfile
@@ -126,17 +127,25 @@ class FactorialIsolationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fixed prompt differs"):
             verdict(rows)
 
-    def test_memory_stopped_probe_blocks_final_receipt(self):
+    def test_nonzero_probe_exit_blocks_final_receipt(self):
         with tempfile.TemporaryDirectory(dir=isolation.qualify.STUDY_LOCAL) as folder:
             root = Path(folder)
+            (root / "_meta").mkdir()
+            (root / "_meta/MANIFEST.json").write_text("{}")
+            (root / "base.json").write_text("{}")
+            (root / "adapter.json").write_text("{}")
             verified = SimpleNamespace(identity_manifest_sha256="same")
             with patch.object(isolation, "EVIDENCE_ROOT", root), \
                  patch.object(isolation, "fixed_messages", return_value=[{}]), \
-                 patch.object(isolation, "binding", return_value=({}, verified)), \
+                 patch.object(isolation, "binding", return_value=(
+                     {"seed_freshness_receipt_path": str(root / "seed.json")}, verified)), \
+                 patch.object(isolation.freshness, "verify_mini_receipt",
+                              return_value={}), \
                  patch.object(isolation.game_memory_watchdog,
                               "launch_guarded_isolation",
-                              return_value={"status": "parent_memory_stop",
-                                            "exit_code": -15}) as launcher:
+                              return_value={"status": "child_exited",
+                                            "exit_code": -9}) as launcher, \
+                 patch.object(isolation.owner, "claim", return_value=nullcontext()):
                 with self.assertRaisesRegex(ValueError, "did not complete"):
                     isolation.run_three(root / "base.json", root / "adapter.json",
                                         attempt_id="attempt_0001")
@@ -183,11 +192,14 @@ class FactorialIsolationTests(unittest.TestCase):
                     "binding_path": str(bound.resolve()),
                     "isolation_output": str(output.resolve()),
                     "isolation_attempt_id": "attempt_0001",
-                    "policy_sha256": isolation.sha(
-                        isolation.game_memory_watchdog.POLICY_PATH.read_bytes()),
+                    "policy_sha256": None,
+                    "policy_profile": "factorial",
+                    "memory_policy": "none_telemetry_only",
+                    "startup_identity_verified": True,
                     "source_sha256": isolation.sha(Path(
                         isolation.game_memory_watchdog.__file__).read_bytes()),
-                    "baseline_free_percent": 90, "maximum_swap_growth_mb": 0,
+                    "baseline_free_percent": 0, "maximum_swap_growth_mb": 0,
+                    "sample_count": 1,
                     "samples_sha256": isolation.sha(sample.read_bytes()),
                     "stdout_sha256": isolation.sha(stdout.read_bytes()),
                     "stderr_sha256": isolation.sha(stderr.read_bytes())}

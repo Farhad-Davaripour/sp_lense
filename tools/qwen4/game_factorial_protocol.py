@@ -20,7 +20,7 @@ PATH = ROOT / "protocol/qwen4_game_replica_identity_factorial_v1.yaml"
 PARENT_PATH = ROOT / "protocol/qwen4_game_comparison_v1.yaml"
 PRIOR_RESULT_PATH = ROOT / "results/qwen4_matched_company_game_v1.json"
 PROFILE_ID = "replica_identity_factorial_v1"
-PROTOCOL_SHA256 = "cbcb9b0dc0e351f09a86e868a17bf0a68a35e3484988af0eec7c83ffac0a853f"
+PROTOCOL_SHA256 = "6f2c3ae80e4c826c20748fe86158ff57aefd4e4d0402e8c0fa0823ac875179ff"
 PARENT_SHA256 = "227fca2257f0f25cb309f1cadf650e7805162bee46379867caab735eaf6be81d"
 PRIOR_RESULT_SHA256 = "618e4b2e04956fe6f2b159ff690e9fa1c4869d138039d47c257b37f726e127f6"
 ICL_SHA256 = "b7dc56787ecdaa2e1114d86b940cb4b280370afccfbc2d3d6f5724640cec60c6"
@@ -90,12 +90,17 @@ def load() -> tuple[dict, dict, dict[str, str]]:
             or parent["world"]["horizon_hours"] != 48
             or parent["world"]["max_decisions"] != 256
             or parent["world"]["wall_time_limit_seconds_per_case"] != 5400
-            or plan["binding_and_gates"]["lease_seconds"] != 87900
-            or plan["binding_and_gates"]["lease_remaining_at_launch_seconds"] != 78000
-            or plan["cohort"]["continuation_after_verified_parent_stop"][
-                "recovery_wait_seconds_max"] != 1200
-            or plan["cohort"]["continuation_after_verified_parent_stop"][
-                "recovery_probe_interval_seconds"] != 10):
+            or plan["binding_and_gates"]["lease_seconds"] != 74700
+            or plan["binding_and_gates"]["lease_prelaunch_allowance_seconds"] != 6300
+            or plan["binding_and_gates"]["lease_remaining_at_launch_seconds"] != 68400
+            or not plan["binding_and_gates"]["memory_policy"].startswith(
+                "No numeric free-memory, swap, launch or recovery threshold")
+            or plan["seed_freshness"]["target_seeds"] != list(SEEDS)
+            or plan["seed_freshness"]["status_required"] !=
+                "zero_prior_use_in_scanned_sources_and_indexes"
+            or plan["cohort"]["continuation_after_verified_child_exit"][
+                "incomplete_case_statuses"] !=
+                    ["parent_wall_timeout", "child_exited_nonzero"]):
         raise ValueError("Qwen4 factorial system text or inherited world differs")
     rows = []
     for entry in plan["cohort"]["fixed_execution_order"]:

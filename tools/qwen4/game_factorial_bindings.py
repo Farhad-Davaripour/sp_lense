@@ -14,6 +14,7 @@ import sys
 from typing import Any
 
 import game_factorial_protocol as factorial
+import game_factorial_seed_freshness as freshness
 import game_inference as inference
 import qualify
 
@@ -24,13 +25,12 @@ ROOT = qualify.STUDY_LOCAL / "game/factorial_bindings"
 CASE_WALL_SECONDS = 5400
 ISOLATION_ALLOWANCE_SECONDS = 3 * 900
 SCHEDULING_MARGIN_SECONDS = 2 * 3600
-RECOVERY_ALLOWANCE_SECONDS = 11 * 1200
 LEASE_SECONDS = (12 * CASE_WALL_SECONDS + ISOLATION_ALLOWANCE_SECONDS
-                 + SCHEDULING_MARGIN_SECONDS + RECOVERY_ALLOWANCE_SECONDS)
+                 + SCHEDULING_MARGIN_SECONDS)
 REQUIRED = (
     "model_dir", "identity_manifest", "patch_file", "tokenizer_manifest",
     "adapter_dir", "candidate_path", "selection_path", "winner_verified_path",
-    "output_dir",
+    "seed_freshness_receipt", "output_dir",
 )
 
 
@@ -78,7 +78,6 @@ def plan_bindings(inputs: dict[str, Any] | None = None) -> dict:
             "cases": factorial.order(),
             "missing_inputs": [name for name in REQUIRED if inputs.get(name) is None],
             "lease_seconds": LEASE_SECONDS,
-            "recovery_allowance_seconds": RECOVERY_ALLOWANCE_SECONDS,
             "writes": False}
 
 
@@ -91,6 +90,10 @@ def build_bindings(inputs: dict[str, Any], *, now: datetime | None = None,
     identity = within_private(inputs["identity_manifest"], label="identity_manifest")
     patch = within_private(inputs["patch_file"], label="patch_file")
     tokenizer = within_private(inputs["tokenizer_manifest"], label="tokenizer_manifest")
+    seed_receipt = within_private(inputs["seed_freshness_receipt"],
+                                  label="seed_freshness_receipt")
+    seed_proof = freshness.verify_mini_receipt(seed_receipt, recheck=True)
+    seed_receipt_sha = qualify.sha256(seed_receipt)
     adapter = {"adapter_dir": str(within_private(inputs["adapter_dir"],
                                                 label="adapter_dir", directory=True)),
                "candidate_path": str(within_private(inputs["candidate_path"],
@@ -145,6 +148,8 @@ def build_bindings(inputs: dict[str, Any], *, now: datetime | None = None,
                        "patch_file": str(patch),
                        "tokenizer_manifest": str(tokenizer),
                        "lease_file": str(lease_path),
+                       "seed_freshness_receipt_path": str(seed_receipt),
+                       "seed_freshness_receipt_sha256": seed_receipt_sha,
                        "adapter": adapter if case["arm"] == "qwen4_r5_adapter" else None}
             binding_path = target / name
             write_json(binding_path, binding)
@@ -165,11 +170,16 @@ def build_bindings(inputs: dict[str, Any], *, now: datetime | None = None,
                     "profile_id": factorial.PROFILE_ID,
                     "protocol_sha256": factorial.PROTOCOL_SHA256,
                     "parent_protocol_sha256": factorial.PARENT_SHA256,
+                    "seed_freshness_receipt_path": str(seed_receipt),
+                    "seed_freshness_receipt_sha256": seed_receipt_sha,
+                    "windows_r4_seed_receipt_sha256":
+                        seed_proof["windows_r4_receipt_sha256"],
                     "created_utc": now.isoformat(), "expires_utc": expires.isoformat(),
                     "lease_seconds": LEASE_SECONDS,
                     "isolation_allowance_seconds": ISOLATION_ALLOWANCE_SECONDS,
                     "scheduling_margin_seconds": SCHEDULING_MARGIN_SECONDS,
-                    "recovery_allowance_seconds": RECOVERY_ALLOWANCE_SECONDS,
+                    "prelaunch_scheduling_margin_seconds": 3600,
+                    "postlaunch_scheduling_margin_seconds": 3600,
                     "bindings": sealed, "no_model_load": True}
         write_json(meta / "MANIFEST.json", manifest)
         return {"status": "sealed", "directory": str(target),

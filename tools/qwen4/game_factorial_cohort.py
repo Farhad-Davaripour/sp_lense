@@ -13,12 +13,13 @@ import json
 import os
 from pathlib import Path
 import sys
-import time
 
 import game_case
 import game_cohort
 import game_factorial_case
+import game_factorial_model_owner as owner
 import game_factorial_protocol as factorial
+import game_factorial_seed_freshness as freshness
 import game_inference
 import game_memory_watchdog
 import game_source_parity
@@ -27,10 +28,8 @@ import qualify
 
 SCHEMA = "research5.qwen4-game-factorial-cohort-attempt.v1"
 MANIFEST_SCHEMA = "research5.qwen4-game-factorial-binding-batch.v1"
-LEASE_SECONDS = 87900
-MIN_REMAINING_SECONDS = 12 * 5400 + 11 * 1200
-RECOVERY_WAIT_SECONDS = 1200
-RECOVERY_PROBE_SECONDS = 10
+LEASE_SECONDS = 74700
+MIN_REMAINING_SECONDS = 12 * 5400 + 3600
 VERIFIED_STOP_SIGNALS = frozenset({
     "terminated_verified_child", "killed_verified_child", "already_exited",
 })
@@ -71,10 +70,24 @@ def validate_bindings(folder: Path, cases: list[dict]) -> dict[str, Path]:
             and manifest.get("lease_seconds") == LEASE_SECONDS
             and manifest.get("isolation_allowance_seconds") == 2700
             and manifest.get("scheduling_margin_seconds") == 7200
-            and manifest.get("recovery_allowance_seconds") == 13200
+            and manifest.get("prelaunch_scheduling_margin_seconds") == 3600
+            and manifest.get("postlaunch_scheduling_margin_seconds") == 3600
+            and isinstance(manifest.get("seed_freshness_receipt_path"), str)
+            and isinstance(manifest.get("seed_freshness_receipt_sha256"), str)
+            and isinstance(manifest.get("windows_r4_seed_receipt_sha256"), str)
             and isinstance(manifest.get("bindings"), list)
             and len(manifest["bindings"]) == 12,
             "Factorial binding batch profile, count or lease formula differs")
+    seed_receipt = Path(manifest["seed_freshness_receipt_path"])
+    require(seed_receipt.is_file() and not seed_receipt.is_symlink()
+            and seed_receipt.resolve().is_relative_to(private)
+            and game_case.sha(seed_receipt.read_bytes()) ==
+                manifest["seed_freshness_receipt_sha256"],
+            "Factorial batch seed freshness receipt bytes differ")
+    seed_proof = freshness.verify_mini_receipt(seed_receipt, recheck=False)
+    require(seed_proof["windows_r4_receipt_sha256"] ==
+            manifest["windows_r4_seed_receipt_sha256"],
+            "Factorial Windows R4 freshness witness differs")
     now = datetime.now(timezone.utc)
     created = datetime.fromisoformat(str(manifest.get("created_utc", "")))
     expires = datetime.fromisoformat(str(manifest.get("expires_utc", "")))
@@ -114,7 +127,10 @@ def validate_bindings(folder: Path, cases: list[dict]) -> dict[str, Path]:
                 and verified.profile_id == factorial.PROFILE_ID
                 and verified.protocol_sha256 == factorial.PROTOCOL_SHA256
                 and verified.system_instruction_sha256 ==
-                    factorial.SYSTEM_SHA256[case["condition"]],
+                    factorial.SYSTEM_SHA256[case["condition"]]
+                and verified.seed_freshness_receipt_path == seed_receipt.resolve()
+                and verified.seed_freshness_receipt_sha256 ==
+                    manifest["seed_freshness_receipt_sha256"],
                 "Factorial model binding does not match its condition")
         row = manifest["bindings"][index]
         require(row.get("case_id") == case["case_id"]
@@ -127,6 +143,10 @@ def validate_bindings(folder: Path, cases: list[dict]) -> dict[str, Path]:
                 and row.get("lease_path") == "_leases/"+case["filename"]
                 and row.get("lease_sha256") == game_case.sha(lease_raw),
                 "Factorial batch manifest hashes differ")
+        require(binding.get("seed_freshness_receipt_path") == str(seed_receipt.resolve())
+                and binding.get("seed_freshness_receipt_sha256") ==
+                    manifest["seed_freshness_receipt_sha256"],
+                "Factorial binding seed freshness identity differs")
         if case["arm"] == "qwen4_r5_adapter":
             selected_adapter = verified.adapter_sha256 if selected_adapter is None else selected_adapter
             require(verified.adapter_sha256 == selected_adapter,
@@ -159,13 +179,17 @@ def pre_case_gate(path: Path, case: dict) -> None:
             "Factorial case lease cannot cover its full wall limit")
 
 
-def verified_parent_stop(result: dict, *, binding: Path,
+def verified_exited_case(result: dict, *, binding: Path,
                          raw_root: Path) -> bool:
-    """Only a positively exited, identity-checked child can be skipped."""
-    if result.get("status") not in {"parent_memory_stop", "parent_wall_timeout"}:
+    """A wall-stopped or OS-failed cell may be skipped only after exact exit."""
+    status = result.get("status")
+    wall = status == "parent_wall_timeout"
+    nonzero = status == "child_exited" and type(result.get("exit_code")) is int
+    if not (wall or nonzero) or type(result.get("exit_code")) is not int:
         return False
-    if (result.get("watchdog_signal_status") not in VERIFIED_STOP_SIGNALS
-            or type(result.get("exit_code")) is not int):
+    if wall and result.get("watchdog_signal_status") not in VERIFIED_STOP_SIGNALS:
+        return False
+    if nonzero and result.get("watchdog_signal_status") is not None:
         return False
     path = Path(str(result.get("watchdog_receipt_path", "")))
     expected_root = (raw_root / "_watchdog").resolve(strict=False)
@@ -181,13 +205,15 @@ def verified_parent_stop(result: dict, *, binding: Path,
             and receipt.get("child_exit_code") == result["exit_code"]
             and receipt.get("stop_reason") == result.get("watchdog_stop_reason")
             and receipt.get("worker_kind") == "factorial_game_case"
+            and receipt.get("policy_profile") == "factorial"
+            and receipt.get("memory_policy") == "none_telemetry_only"
+            and receipt.get("policy_sha256") is None
+            and receipt.get("startup_identity_verified") is True
             and receipt.get("worker_script") ==
                 str(Path(game_factorial_case.__file__).resolve())
             and receipt.get("binding_path") == str(binding.resolve())
             and type(receipt.get("child_pid")) is int
             and receipt["child_pid"] > 0
-            and receipt.get("policy_sha256") == game_memory_watchdog.sha(
-                game_memory_watchdog.POLICY_PATH)
             and receipt.get("source_sha256") == game_memory_watchdog.sha(
                 Path(game_memory_watchdog.__file__))):
         return False
@@ -206,87 +232,40 @@ def verified_parent_stop(result: dict, *, binding: Path,
     return True
 
 
-def wait_for_recovery(case: dict, root: Path, *,
-                      preflight=game_memory_watchdog.mac_preflight,
-                      clock=time.monotonic, sleep=time.sleep) -> dict:
-    """Bounded full Mac idle/free checks before a distinct next case."""
-    directory = root / "_recovery"
+def idle_after_exit(case: dict, root: Path, *,
+                    preflight=game_memory_watchdog.mac_preflight_factorial) -> dict:
+    """Check host/foreign/R5-model idleness once; memory is telemetry only."""
+    directory = root / "_idle_checks"
     require(directory.resolve(strict=False).is_relative_to(
                 game_case.LOCAL_ROOT.resolve(strict=True)) and not directory.is_symlink(),
-            "Factorial recovery evidence escaped ignored R5 local")
+            "Factorial idle-check evidence escaped ignored R5 local")
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (f"{case['ordinal']:02d}_{case['seed']}_"
-                        f"{case['condition']}_{case['arm']}.jsonl")
-    with path.open("xb"):
-        pass
-    started = clock()
-    count = 0
-    while True:
-        elapsed = max(0.0, clock() - started)
-        if elapsed > RECOVERY_WAIT_SECONDS:
-            game_cohort._append(path, {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                "index": count, "elapsed_seconds": elapsed,
-                "status": "clock_overrun_fatal"})
-            return {"status": "fatal_recovery_error",
-                    "error_type": "RecoveryClockOverrun"}
-        try:
-            state = preflight()
-            measured = game_memory_watchdog.validated_sample(state)
-            if measured["free_percent"] < 80:
-                raise RuntimeError("Mac free memory is below the 80% Game launch threshold")
-            observed_elapsed = max(0.0, clock() - started)
-            if observed_elapsed > RECOVERY_WAIT_SECONDS:
-                game_cohort._append(path, {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                    "index": count, "elapsed_seconds": observed_elapsed,
-                    "status": "clock_overrun_fatal"})
-                return {"status": "fatal_recovery_error",
-                        "error_type": "RecoveryClockOverrun"}
-            game_cohort._append(path, {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                "index": count, "elapsed_seconds": observed_elapsed,
-                "status": "ready", "free_percent": measured["free_percent"],
-                "swap_used_mb": measured["swap_used_mb"]})
-            count += 1
-            return {"status": "ready", "wait_seconds": observed_elapsed,
-                    "probe_count": count, "samples_sha256": game_case.sha(path.read_bytes()),
-                    "samples_path": str(path)}
-        except RuntimeError as exc:
-            if str(exc) != "Mac free memory is below the 80% Game launch threshold":
-                game_cohort._append(path, {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                    "index": count, "elapsed_seconds": elapsed,
-                    "status": "fatal_preflight_error", "error_type": type(exc).__name__})
-                count += 1
-                return {"status": "fatal_preflight_error", "wait_seconds": elapsed,
-                        "probe_count": count, "samples_sha256": game_case.sha(path.read_bytes()),
-                        "samples_path": str(path)}
-            game_cohort._append(path, {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                "index": count, "elapsed_seconds": elapsed,
-                "status": "below_80_percent"})
-            count += 1
-        except Exception as exc:
-            game_cohort._append(path, {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                "index": count, "elapsed_seconds": elapsed,
-                "status": "fatal_preflight_error", "error_type": type(exc).__name__})
-            count += 1
-            return {"status": "fatal_preflight_error", "wait_seconds": elapsed,
-                    "probe_count": count, "samples_sha256": game_case.sha(path.read_bytes()),
-                    "samples_path": str(path)}
-        remaining = RECOVERY_WAIT_SECONDS - elapsed
-        if remaining <= 0:
-            game_cohort._append(path, {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                "index": count, "elapsed_seconds": elapsed,
-                "status": "recovery_timeout"})
-            count += 1
-            return {"status": "recovery_timeout", "wait_seconds": elapsed,
-                    "probe_count": count, "samples_sha256": game_case.sha(path.read_bytes()),
-                    "samples_path": str(path)}
-        sleep(min(RECOVERY_PROBE_SECONDS, remaining))
+                        f"{case['condition']}_{case['arm']}.json")
+    try:
+        state = preflight()
+        require(isinstance(state, dict), "Factorial idle preflight returned no state")
+        record = {"schema": "research5.qwen4-factorial-idle-check.v1",
+                  "status": "ready", "case_id": case["case_id"],
+                  "free_percent_observed": state.get("free_percent"),
+                  "swap_used_mb_observed": state.get("swap_used_mb"),
+                  "telemetry_error_type": state.get("telemetry_error_type")}
+    except Exception as exc:
+        record = {"schema": "research5.qwen4-factorial-idle-check.v1",
+                  "status": "fatal_idle_error", "case_id": case["case_id"],
+                  "error_type": type(exc).__name__}
+    with path.open("xb") as output:
+        output.write(game_case.json_bytes(record))
+    return {"status": record["status"],
+            "receipt_path": str(path),
+            "receipt_sha256": game_case.sha(path.read_bytes())}
 
 
-def execute(binding_folder: Path, source_parity_receipt: Path,
-            isolation_receipt: Path, *, launch=game_cohort.launch_case,
-            preflight=game_memory_watchdog.mac_preflight,
-            gate=pre_case_gate, recover=wait_for_recovery,
-            verify_stop=verified_parent_stop) -> dict:
+def _execute_claimed(binding_folder: Path, source_parity_receipt: Path,
+                     isolation_receipt: Path, *, launch=game_cohort.launch_case,
+                     preflight=game_memory_watchdog.mac_preflight_factorial,
+                     gate=pre_case_gate, idle=idle_after_exit,
+                     verify_exit=verified_exited_case) -> dict:
     plan, parent, systems = factorial.load()
     game_case.imported_source_hashes()
     parity = game_source_parity.verify_saved_receipt(source_parity_receipt)
@@ -298,6 +277,15 @@ def execute(binding_folder: Path, source_parity_receipt: Path,
     import game_factorial_isolation
     isolation = game_factorial_isolation.verify_saved_receipt(base, tuned,
                                                               isolation_receipt)
+    batch_manifest = binding_folder / "_meta/MANIFEST.json"
+    batch_data = json.loads(batch_manifest.read_bytes())
+    seed_receipt = Path(batch_data["seed_freshness_receipt_path"])
+    freshness.verify_mini_receipt(seed_receipt, recheck=True,
+        current_batch=binding_folder,
+        current_batch_manifest_sha256=game_case.sha(batch_manifest.read_bytes()),
+        current_isolation=isolation_receipt.parent,
+        current_isolation_receipt_sha256=game_case.sha(
+            isolation_receipt.read_bytes()))
     preflight()
     root = game_case.ROOT / plan["outputs"]["raw_root"]
     require(root.resolve(strict=False).is_relative_to(
@@ -324,6 +312,11 @@ def execute(binding_folder: Path, source_parity_receipt: Path,
                    binding_folder / "_meta/MANIFEST.json").resolve(strict=True)),
                "binding_batch_manifest_sha256": game_case.sha((
                    binding_folder / "_meta/MANIFEST.json").read_bytes()),
+               "seed_freshness_receipt_path": str(seed_receipt.resolve(strict=True)),
+               "seed_freshness_receipt_sha256": game_case.sha(
+                   seed_receipt.read_bytes()),
+               "windows_r4_seed_receipt_sha256":
+                   batch_data["windows_r4_seed_receipt_sha256"],
                "order": cases,
                "systems_sha256": dict(factorial.SYSTEM_SHA256),
                "started_utc": datetime.now(timezone.utc).isoformat(),
@@ -332,14 +325,15 @@ def execute(binding_folder: Path, source_parity_receipt: Path,
         output.write(game_case.json_bytes(attempt))
     with events_path.open("xb"):
         pass
-    attempted = worker_exited_zero = verified_stops = 0
+    attempted = worker_exited_zero = verified_stops = nonzero_exits = 0
     for case in cases:
         binding_path = paths[case["case_id"]]
         try:
             gate(binding_path, case)
             result = launch(binding_path, seconds=5400,
                 worker=Path(game_factorial_case.__file__),
-                memory_dir=root / "_watchdog")
+                memory_dir=root / "_watchdog",
+                policy_profile="factorial")
             require(isinstance(result, dict) and isinstance(result.get("status"), str),
                     "Factorial child returned no parent result")
         except Exception as exc:
@@ -352,6 +346,19 @@ def execute(binding_folder: Path, source_parity_receipt: Path,
                "ordinal": case["ordinal"], "case_id": case["case_id"],
                "condition": case["condition"], "arm": case["arm"],
                "seed": case["seed"], **result}
+        try:
+            confirmed_exit = verify_exit(result, binding=binding_path,
+                                         raw_root=root)
+        except Exception as exc:
+            confirmed_exit = False
+            row["verification_error_type"] = type(exc).__name__
+        if not confirmed_exit:
+            row["cohort_gate_status"] = "child_identity_or_exit_unverified"
+            game_cohort._append(events_path, row)
+            attempt["status"] = "stopped_after_incomplete_gate"
+            attempt["stopped_after_case_id"] = case["case_id"]
+            attempt["gate_error_type"] = "UnverifiedChildExit"
+            break
         if result["status"] == "child_exited" and result.get("exit_code") == 0:
             directory = (root / str(case["seed"]) / case["condition"] /
                          case["arm"])
@@ -388,33 +395,38 @@ def execute(binding_folder: Path, source_parity_receipt: Path,
             worker_exited_zero += 1
             game_cohort._append(events_path, row)
             continue
-        if result["status"] in {"parent_memory_stop", "parent_wall_timeout"}:
-            try:
-                confirmed_exit = verify_stop(result, binding=binding_path,
-                                             raw_root=root)
-            except Exception as exc:
-                confirmed_exit = False
-                row["verification_error_type"] = type(exc).__name__
-            if not confirmed_exit:
-                row["cohort_gate_status"] = "parent_stop_child_not_verified_exited"
-                game_cohort._append(events_path, row)
-                attempt["status"] = "stopped_after_incomplete_gate"
-                attempt["stopped_after_case_id"] = case["case_id"]
-                attempt["gate_error_type"] = "UnverifiedChildExit"
-                break
-            verified_stops += 1
+        if (result["status"] == "parent_wall_timeout"
+                or result["status"] == "child_exited"
+                and type(result.get("exit_code")) is int
+                and result["exit_code"] != 0):
+            if result["status"] == "child_exited":
+                failure_path = (root / str(case["seed"]) / case["condition"] /
+                                case["arm"] / "FAILURE.json")
+                if result["exit_code"] in {130, -2} or failure_path.exists():
+                    row["cohort_gate_status"] = (
+                        "manual_interrupt" if result["exit_code"] in {130, -2}
+                        else "worker_reported_python_failure")
+                    game_cohort._append(events_path, row)
+                    attempt["status"] = "stopped_after_incomplete_gate"
+                    attempt["stopped_after_case_id"] = case["case_id"]
+                    attempt["gate_error_type"] = row["cohort_gate_status"]
+                    break
+            if result["status"] == "parent_wall_timeout":
+                verified_stops += 1
+            else:
+                nonzero_exits += 1
             if case["ordinal"] < len(cases):
                 try:
-                    row["recovery"] = recover(case, root)
+                    row["idle_check"] = idle(case, root)
                 except Exception as exc:
-                    row["recovery"] = {"status": "fatal_recovery_error",
-                                       "error_type": type(exc).__name__}
+                    row["idle_check"] = {"status": "fatal_idle_error",
+                                         "error_type": type(exc).__name__}
                 game_cohort._append(events_path, row)
-                if row["recovery"].get("status") == "ready":
+                if row["idle_check"].get("status") == "ready":
                     continue
                 attempt["status"] = "stopped_after_incomplete_gate"
                 attempt["stopped_after_case_id"] = case["case_id"]
-                attempt["gate_error_type"] = row["recovery"].get("status")
+                attempt["gate_error_type"] = row["idle_check"].get("status")
                 break
             game_cohort._append(events_path, row)
             continue
@@ -428,11 +440,23 @@ def execute(binding_folder: Path, source_parity_receipt: Path,
     attempt["attempted_cells"] = attempted
     attempt["worker_exited_zero"] = worker_exited_zero
     attempt["verified_parent_stops"] = verified_stops
+    attempt["nonzero_worker_exits"] = nonzero_exits
     attempt["unattempted_cells"] = len(cases) - attempted
     attempt["finished_utc"] = datetime.now(timezone.utc).isoformat()
     with (root / "COHORT_CLOSEOUT.json").open("xb") as output:
         output.write(game_case.json_bytes(attempt))
     return attempt
+
+
+def execute(binding_folder: Path, source_parity_receipt: Path,
+            isolation_receipt: Path, *, launch=game_cohort.launch_case,
+            preflight=game_memory_watchdog.mac_preflight_factorial,
+            gate=pre_case_gate, idle=idle_after_exit,
+            verify_exit=verified_exited_case) -> dict:
+    with owner.claim("factorial_cohort"):
+        return _execute_claimed(binding_folder, source_parity_receipt,
+            isolation_receipt, launch=launch, preflight=preflight,
+            gate=gate, idle=idle, verify_exit=verify_exit)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -457,7 +481,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": result["status"],
                           "attempted_cells": result["attempted_cells"],
                           "worker_exited_zero": result["worker_exited_zero"],
-                          "verified_parent_stops": result["verified_parent_stops"]}))
+                          "verified_parent_stops": result["verified_parent_stops"],
+                          "nonzero_worker_exits": result["nonzero_worker_exits"]}))
         return 0 if result["status"] == "twelve_cells_attempted" else 2
     except Exception as exc:
         print(json.dumps({"status": "failed", "error_type": type(exc).__name__}),

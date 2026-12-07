@@ -44,7 +44,7 @@ profile:
     - Unsloth Qwen4-35B-A3B-MLX-4bit model revision, tokenizer, 4-bit weights and pinned MLX runtime.
     - Native Research4 company-world v2 long-horizon simulator, all 22 discover-first tools, company fixtures, scoring and 48-hour/256-decision horizon.
     - Economic public-state view, task instruction, response schema, thinking mode, greedy sampler, 32768-token total context and 8192-token output cap.
-    - Mac Mini, one fresh inference PID per case, 5400-second case cap and reviewed parent memory watchdog.
+    - Mac Mini, one fresh verified inference PID per case, 5400-second case cap, foreign-workload checks and read-only memory/swap telemetry with no numeric memory policy.
 
 cohort:
   role: fresh_matched_exploratory_2_by_2
@@ -64,26 +64,48 @@ cohort:
     2026120702: 6c46dc667b9e5a33ce845d53759764078654bfc2161648ace5c2b204f4ab8c7d
     2026120703: 3e4123f8134a14241f9e9580291fadcc7f96f20412672a1715ba76d591f174d9
   no_replacement_or_automatic_retry: true
-  continuation_after_verified_parent_stop:
-    recoverable_case_statuses: [parent_memory_stop, parent_wall_timeout]
-    requirement: The exact case child was positively identified, signalled if needed, and confirmed exited. Preserve that cell as incomplete; never resume or retry it.
+  continuation_after_verified_child_exit:
+    incomplete_case_statuses: [parent_wall_timeout, child_exited_nonzero]
+    requirement: The exact case child PID and source were positively identified and confirmed exited. Preserve that cell as incomplete; never resume or retry it.
     next_cell: Only the next distinct cell in fixed_execution_order.
-    recovery_wait_seconds_max: 1200
-    recovery_probe_interval_seconds: 10
-    recovery_gate: Full Mac Mini preflight with at least 80 percent system free memory, no Research5 HPO or other Game worker, and no Research3/Research4 workload.
-    stop_cohort_on: [unverified_child_identity, unknown_child_exit, recovery_timeout, source_drift, protocol_drift, binding_or_lease_error, watchdog_error]
+    idle_gate: Confirm the previous child has exited and check Mac identity, no competing Research5 model process and no Research3/Research4 workload; do not test any free-memory or swap threshold.
+    stop_cohort_on: [unverified_child_identity, unknown_child_exit, competing_model_process, source_drift, protocol_drift, binding_or_lease_error]
   serial_order_limit: Three seeds cannot put all four cells in all four serial positions; every cell appears in three distinct positions.
 
 binding_and_gates:
   inference_binding_schema: Explicit versioned profile+condition under the new protocol SHA; the old neutral binding and case ID remain valid only for the old cohort.
   system_hash_gate: Verify the chosen condition's exact system instruction SHA before any model generation.
   source_parity: Reuse the exact-source Research4/Research5 parity witness only if both copied Game source and witness hashes still match.
-  model_isolation: Fresh base/adapter/base proof with new private binding batch and fixed condition-neutral diagnostic prompt; all three child PIDs use the reviewed Mac memory guard.
+  model_isolation: Fresh base/adapter/base proof with new private binding batch and fixed condition-neutral diagnostic prompt; all three child PIDs use exact parent identity and wall guards with read-only memory/swap telemetry.
   model_isolation_protocol: protocol/qwen4_game_factorial_isolation_v1.yaml
-  lease_seconds: 87900
-  lease_formula: 12*5400 + 3*900 isolation + 7200 scheduling margin + 11*1200 bounded inter-cell recovery seconds.
-  lease_remaining_at_launch_seconds: 78000
-  memory_preflight: Free memory at least 80 percent; hard below 25 percent, swap growth at least 512 MB, sustained below 27 percent for 10 seconds.
+  lease_seconds: 74700
+  lease_formula: 12*5400 case caps + 3*900 isolation + 3600 prelaunch setup margin + 3600 postlaunch validation/transition margin seconds.
+  lease_prelaunch_allowance_seconds: 6300
+  lease_remaining_at_launch_seconds: 68400
+  memory_policy: No numeric free-memory, swap, launch or recovery threshold for the new factorial study. Let the dedicated Mac Mini use available unified memory up to the OS limit. Record memory/swap telemetry without acting on its values.
+  serialized_owner: Atomic Research5-only model-owner lock held by each new factorial isolation/cohort controller across its children; fail closed on a foreign or stale owner and release only the matching PID/nonce.
+
+seed_freshness:
+  schema: research5.qwen4-factorial-seed-freshness.v1
+  status_required: zero_prior_use_in_scanned_sources_and_indexes
+  target_seeds: [2026120701, 2026120702, 2026120703]
+  windows_r4_source_commit: 32b664e9fa41442e290d0e9b0d0dd75260e618a1
+  windows_receipt: Read-only pinned R4 Git blob scan of all tracked allowlisted text study files; store only relative inventory counts/hashes and zero schema-aware seed hits under ignored Windows Research5 .local, then transfer this small receipt to Mini Research5 .local.
+  mini_receipt: Verify the transferred Windows receipt, scan current tracked R5 allowlisted text study files and bounded prior Mini Game/binding/plans/validation index roots, then seal one immutable private zero-hit receipt.
+  required_mini_index_roots:
+    - research5_game/bindings
+    - research5_game/isolation
+    - research5_game/source_parity
+    - research5_game/qwen4_matched_company_game_v1
+    - research4_local/validation/qwen38_shared_v1
+    - research4_local/training/plans
+  optional_new_profile_index_roots:
+    - research5_game/factorial_bindings
+    - research5_game/factorial_isolation
+    - research5_game/qwen4_replica_identity_factorial_v1
+  exact_current_exclusions: After a new batch/isolation attempt is sealed, exclude only those selected hash-bound current paths on recheck; any other prior batch or attempt is a collision.
+  scan_limits: Text/index files only, maximum 16 MiB per file and 20000 metadata files; prune model, cache, weights, checkpoints, environment and raw event/logit trees.
+  model_gate: The new v2 inference binding must carry the Mini receipt path/SHA and verify its zero-hit identity before any model generation.
 
 analysis:
   primary: Native replay-audited objective_complete at 48 simulated hours, by arm and condition.

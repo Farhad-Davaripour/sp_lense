@@ -62,8 +62,15 @@ def utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def policy() -> dict:
-    value = yaml.safe_load(POLICY_PATH.read_bytes())
+def policy_path(profile: str = "neutral") -> Path:
+    if profile == "neutral":
+        return POLICY_PATH
+    raise ValueError("No numeric memory policy exists for the factorial Game")
+
+
+def policy(profile: str = "neutral") -> dict:
+    path = policy_path(profile)
+    value = yaml.safe_load(path.read_bytes())
     if (value.get("schema") != "research5.qwen4-game-parent-memory-guard.v1"
             or value.get("status") != "frozen_before_Game_calls"
             or value.get("preflight", {}).get("minimum_system_free_percent") != PRECHECK_FREE
@@ -124,16 +131,30 @@ def check_r5_model_workloads() -> None:
             raise RuntimeError("Concurrent Research5 HPO or model diagnostic process")
 
 
-def mac_preflight() -> dict:
+def mac_preflight(*, minimum_free: int = PRECHECK_FREE) -> dict:
     if sys.platform != "darwin" or platform.machine() != "arm64":
         raise RuntimeError("Qwen4 Game memory guard requires Apple silicon Mac Mini")
     host = qualify.host_check()
     qualify.check_foreign_workloads()
     check_r5_model_workloads()
     before = system_sample()
-    if before["free_percent"] < PRECHECK_FREE:
-        raise RuntimeError("Mac free memory is below the 80% Game launch threshold")
+    if before["free_percent"] < minimum_free:
+        raise RuntimeError(f"Mac free memory is below the {minimum_free}% Game launch threshold")
     return {**before, "host": host}
+
+
+def mac_preflight_factorial() -> dict:
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        raise RuntimeError("Factorial Game requires Apple silicon Mac Mini")
+    host = qualify.host_check()
+    qualify.check_foreign_workloads()
+    check_r5_model_workloads()
+    try:
+        telemetry = system_sample()
+    except Exception as exc:
+        telemetry = {"free_percent": None, "swap_used_mb": None,
+                     "telemetry_error_type": type(exc).__name__}
+    return {**telemetry, "host": host}
 
 
 @dataclass
@@ -260,26 +281,39 @@ def _append(path: Path, value: dict) -> None:
 
 def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
                         memory_dir: Path,
+                        policy_profile: str = "neutral",
                         isolation_role: str | None = None,
                         isolation_output: Path | None = None,
                         attempt_id: str | None = None,
-                        preflight: Callable[[], dict] = mac_preflight,
+                        preflight: Callable[[], dict] | None = None,
                         sample: Callable[[], dict] = system_sample,
                         process_factory: Callable = subprocess.Popen,
                         clock: Callable[[], float] = time.monotonic,
                         sleep: Callable[[float], None] = time.sleep,
                         stop_child: Callable = stop_verified_child,
+                        verify_child: Callable = verified_r5_child,
                         private_root: Path = PRIVATE_ROOT) -> dict:
     """Keep sampling until one exact child exits or the reviewed guard stops it."""
-    policy()
+    if policy_profile == "neutral":
+        policy()
+        minimum_required = PRECHECK_FREE
+    elif policy_profile == "factorial":
+        minimum_required = None
+    else:
+        raise ValueError("Unknown Game worker profile")
+    if preflight is None:
+        preflight = (mac_preflight if policy_profile == "neutral"
+                     else mac_preflight_factorial)
     if isolation_role is None:
         if (type(seconds) is not int or seconds != CASE_WALL_SECONDS
-                or script.name not in {"game_case.py", "game_factorial_case.py"}
+                or script.name != ("game_case.py" if policy_profile == "neutral"
+                                   else "game_factorial_case.py")
                 or isolation_output is not None or attempt_id is not None):
             raise ValueError("Game case worker differs from frozen 5400-second command")
     else:
         if (type(seconds) is not int or seconds != ISOLATION_WALL_SECONDS
-                or script.name not in {"game_isolation.py", "game_factorial_isolation.py"}
+                or script.name != ("game_isolation.py" if policy_profile == "neutral"
+                                   else "game_factorial_isolation.py")
                 or isolation_role not in ISOLATION_ROLES
                 or isolation_output is None
                 or not isinstance(attempt_id, str)
@@ -315,6 +349,7 @@ def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
         pass
     before = None
     child = None
+    startup_verified = None
     started = clock()
     started_utc = utc()
     stop_reason = signal_status = None
@@ -325,16 +360,29 @@ def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
     count = 0
     try:
         prechecked = preflight()
-        before = {**prechecked, **validated_sample(prechecked)}
-        if before["free_percent"] < PRECHECK_FREE:
-            raise RuntimeError("Game preflight lacks 80% free or swap reading")
-        baseline = before["swap_used_mb"]
-        state = MemoryPolicyState(baseline)
-        minimum_free = before["free_percent"]
+        if not isinstance(prechecked, dict):
+            raise RuntimeError("Game host and workload preflight is missing")
+        if policy_profile == "neutral":
+            before = {**prechecked, **validated_sample(prechecked)}
+            if before["free_percent"] < minimum_required:
+                raise RuntimeError(f"Game preflight lacks {minimum_required}% free or swap reading")
+            baseline = before["swap_used_mb"]
+            state = MemoryPolicyState(baseline)
+            minimum_free = before["free_percent"]
+        else:
+            before = dict(prechecked)
+            try:
+                measured = validated_sample(prechecked)
+            except ValueError:
+                measured = {"free_percent": None, "swap_used_mb": None}
+            baseline = measured["swap_used_mb"]
+            minimum_free = measured["free_percent"]
+            state = None
         _append(paths["samples"], {"schema": SAMPLE_SCHEMA, "index": count,
                "utc": utc(), "wall_seconds": 0.0, "free_percent": minimum_free,
-               "swap_used_mb": baseline, "swap_growth_mb": 0.0,
-               "phase": "preflight"})
+               "swap_used_mb": baseline, "swap_growth_mb": 0.0 if baseline is not None else None,
+               "phase": "preflight",
+               "telemetry_error_type": before.get("telemetry_error_type")})
         count += 1
         command = [sys.executable, "-B", str(script)]
         if isolation_role is not None:
@@ -349,34 +397,63 @@ def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
             child = process_factory(command, cwd=ROOT, env=environment,
                                     stdout=stdout, stderr=stderr)
             status = "child_exited"
-            while child.poll() is None:
+            if policy_profile == "factorial":
+                startup_verified = False
+                for _ in range(10):
+                    if child.poll() is not None:
+                        break
+                    if verify_child(child, script=script, binding=binding,
+                            isolation_role=isolation_role,
+                            isolation_output=isolation_output,
+                            attempt_id=attempt_id):
+                        startup_verified = True
+                        break
+                    sleep(0.1)
+                if not startup_verified:
+                    stop_reason = "factorial_child_startup_identity_unverified"
+                    status = ("child_exited_unverified" if child.poll() is not None
+                              else "parent_identity_unverified")
+            while child.poll() is None and status == "child_exited":
                 now = clock()
                 if now - started >= seconds:
-                    stop_reason = "case_wall_limit_5400_seconds"
+                    stop_reason = f"case_wall_limit_{seconds}_seconds"
                     status = "parent_wall_timeout"
                 else:
                     try:
                         current = validated_sample(sample())
                         free = current["free_percent"]
                         swap_used = current["swap_used_mb"]
-                        minimum_free = min(minimum_free, free)
-                        maximum_swap_growth = max(maximum_swap_growth,
-                                                  swap_used - baseline)
+                        minimum_free = (free if minimum_free is None else
+                                        min(minimum_free, free))
+                        growth = (swap_used - baseline if baseline is not None
+                                  else None)
+                        if growth is not None:
+                            maximum_swap_growth = max(maximum_swap_growth, growth)
                         _append(paths["samples"], {"schema": SAMPLE_SCHEMA,
                                "index": count, "utc": utc(),
                                "wall_seconds": max(0.0, now - started),
                                "free_percent": free, "swap_used_mb": swap_used,
-                               "swap_growth_mb": swap_used - baseline,
+                               "swap_growth_mb": growth,
                                "phase": "running"})
                         count += 1
-                        stop_reason = state.decision(free_percent=free,
-                                                     swap_used_mb=swap_used,
-                                                     now=now)
-                        if stop_reason:
-                            status = "parent_memory_stop"
+                        if policy_profile == "neutral":
+                            stop_reason = state.decision(free_percent=free,
+                                                         swap_used_mb=swap_used,
+                                                         now=now)
+                            if stop_reason:
+                                status = "parent_memory_stop"
                     except Exception as exc:
-                        stop_reason = "memory_sample_error:" + type(exc).__name__
-                        status = "parent_watchdog_error"
+                        if policy_profile == "neutral":
+                            stop_reason = "memory_sample_error:" + type(exc).__name__
+                            status = "parent_watchdog_error"
+                        else:
+                            _append(paths["samples"], {"schema": SAMPLE_SCHEMA,
+                                "index": count, "utc": utc(),
+                                "wall_seconds": max(0.0, now - started),
+                                "free_percent": None, "swap_used_mb": None,
+                                "swap_growth_mb": None, "phase": "telemetry_unavailable",
+                                "telemetry_error_type": type(exc).__name__})
+                            count += 1
                 if stop_reason:
                     signal_status = stop_child(child, script=script, binding=binding,
                         isolation_role=isolation_role,
@@ -401,6 +478,30 @@ def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
                 isolation_output=isolation_output, attempt_id=attempt_id)
             if signal_status.startswith("identity_unverified"):
                 status = "parent_identity_unverified"
+    # Never return or release the factorial controller's owner lock while its
+    # direct child is live. A PID that cannot be verified is never signalled;
+    # this loop waits for its exit or for a later exact identity match.
+    if policy_profile == "factorial" and child is not None and child.poll() is None:
+        status = "parent_identity_unverified"
+        stop_reason = stop_reason or "factorial_live_child_identity_unverified"
+        while child.poll() is None:
+            try:
+                if verify_child(child, script=script, binding=binding,
+                        isolation_role=isolation_role,
+                        isolation_output=isolation_output,
+                        attempt_id=attempt_id):
+                    signal_status = stop_child(child, script=script,
+                        binding=binding, isolation_role=isolation_role,
+                        isolation_output=isolation_output, attempt_id=attempt_id)
+            except BaseException:
+                # Preserve the owner while the child is still alive.
+                pass
+            if child.poll() is None:
+                try:
+                    sleep(1.0)
+                except BaseException:
+                    pass
+        code = child.wait(timeout=1)
     receipt = {"schema": RECEIPT_SCHEMA, "status": status,
                "stop_reason": stop_reason, "signal_status": signal_status,
                "worker_script": str(script), "binding_path": str(binding),
@@ -411,8 +512,13 @@ def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
                    str(isolation_output) if isolation_output else None,
                "isolation_attempt_id": attempt_id,
                "child_pid": child.pid if child is not None else None,
+               "startup_identity_verified": startup_verified,
                "child_exit_code": code,
-               "policy_sha256": sha(POLICY_PATH),
+               "policy_profile": policy_profile,
+               "memory_policy": "neutral_reviewed_limits" if policy_profile ==
+                   "neutral" else "none_telemetry_only",
+               "policy_sha256": sha(POLICY_PATH) if policy_profile ==
+                   "neutral" else None,
                "source_sha256": sha(Path(__file__)),
                "started_utc": started_utc, "finished_utc": utc(),
                "wall_seconds": max(0.0, clock() - started),
@@ -438,8 +544,10 @@ def launch_guarded_case(binding: Path, *, seconds: int, script: Path,
 
 def launch_guarded_isolation(binding: Path, *, role: str, output: Path,
                              attempt_id: str, script: Path,
-                             memory_dir: Path) -> dict:
+                             memory_dir: Path,
+                             policy_profile: str = "neutral") -> dict:
     """Use the same parent guard for one of three fresh isolation PIDs."""
     return launch_guarded_case(binding, seconds=ISOLATION_WALL_SECONDS,
         script=script, memory_dir=memory_dir, isolation_role=role,
-        isolation_output=output, attempt_id=attempt_id)
+        isolation_output=output, attempt_id=attempt_id,
+        policy_profile=policy_profile)

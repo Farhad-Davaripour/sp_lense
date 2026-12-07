@@ -232,7 +232,7 @@ class AuditTests(unittest.TestCase):
             sample_raw = game_case.json_bytes({
                 "schema": audit.game_memory_watchdog.SAMPLE_SCHEMA,
                 "index": 0, "phase": "preflight", "wall_seconds": 0.0,
-                "free_percent": 90, "swap_used_mb": 100.0,
+                "free_percent": 12, "swap_used_mb": 900.0,
                 "swap_growth_mb": 0.0})
             for suffix, content in (("samples.jsonl", sample_raw),
                                     ("stdout.log", b""),
@@ -245,13 +245,15 @@ class AuditTests(unittest.TestCase):
                 "isolation_role": None, "isolation_output": None,
                 "worker_script": str(Path(game_factorial_case.__file__).resolve()),
                 "binding_path": str((batch / first["filename"]).resolve()),
-                "policy_sha256": game_case.sha(
-                    audit.game_memory_watchdog.POLICY_PATH.read_bytes()),
+                "policy_sha256": None,
+                "policy_profile": "factorial",
+                "memory_policy": "none_telemetry_only",
+                "startup_identity_verified": True,
                 "source_sha256": game_case.sha(Path(
                     audit.game_memory_watchdog.__file__).read_bytes()),
-                "baseline_free_percent": 90,
-                "baseline_swap_mb": 100.0,
-                "minimum_free_percent": 90,
+                "baseline_free_percent": 12,
+                "baseline_swap_mb": 900.0,
+                "minimum_free_percent": 12,
                 "maximum_swap_growth_mb": 0,
                 "sample_count": 1,
                 "child_pid": 123,
@@ -285,7 +287,8 @@ class AuditTests(unittest.TestCase):
                 game_case.json_bytes(attempt))
             closeout = {**attempt, "status": "stopped_after_incomplete_gate",
                 "attempted_cells": 1, "worker_exited_zero": 1,
-                "verified_parent_stops": 0, "unattempted_cells": 11}
+                "verified_parent_stops": 0, "nonzero_worker_exits": 0,
+                "unattempted_cells": 11}
             (raw_root / "COHORT_CLOSEOUT.json").write_bytes(
                 game_case.json_bytes(closeout))
             evidence = audit.checked_cohort_evidence(raw_root)
@@ -305,20 +308,22 @@ class AuditTests(unittest.TestCase):
                 "cohort_gate_status"], "missing_case_closeout_after_zero_exit")
             stopped_samples = sample_raw + game_case.json_bytes({
                 "schema": audit.game_memory_watchdog.SAMPLE_SCHEMA,
-                "index": 1, "phase": "running", "wall_seconds": 1.0,
-                "free_percent": 24, "swap_used_mb": 100.0,
-                "swap_growth_mb": 0.0})
+                "index": 1, "phase": "telemetry_unavailable",
+                "wall_seconds": 1.0,
+                "free_percent": None, "swap_used_mb": None,
+                "swap_growth_mb": None,
+                "telemetry_error_type": "RuntimeError"})
             prefix.with_suffix(".samples.jsonl").write_bytes(stopped_samples)
-            guard.update(status="parent_memory_stop", child_exit_code=None,
-                         stop_reason="hard_free_below_25_percent",
+            guard.update(status="parent_wall_timeout", child_exit_code=None,
+                         stop_reason="case_wall_limit_5400_seconds",
                          signal_status="identity_unverified_no_signal",
-                         minimum_free_percent=24, sample_count=2,
+                         minimum_free_percent=12, sample_count=2,
                          samples_sha256=game_case.sha(stopped_samples))
             watchdog_path.write_bytes(game_case.json_bytes(guard))
-            event.update(status="parent_memory_stop", exit_code=None,
-                         watchdog_stop_reason="hard_free_below_25_percent",
+            event.update(status="parent_wall_timeout", exit_code=None,
+                         watchdog_stop_reason="case_wall_limit_5400_seconds",
                          watchdog_signal_status="identity_unverified_no_signal",
-                         cohort_gate_status="parent_stop_child_not_verified_exited",
+                         cohort_gate_status="child_identity_or_exit_unverified",
                          watchdog_receipt_sha256=game_case.sha(
                              watchdog_path.read_bytes()))
             (raw_root / "COHORT_EVENTS.jsonl").write_bytes(game_case.json_bytes(event))
@@ -330,39 +335,60 @@ class AuditTests(unittest.TestCase):
                 episode_factory=lambda seed, task: FakeEpisode(), source_hashes={})
             self.assertEqual(rows[0]["evidence_status"], "worker_failed")
             self.assertEqual(rows[0]["incomplete_reason"],
-                             "parent_stop_child_not_verified_exited")
+                             "child_identity_or_exit_unverified")
             self.assertIsNone(rows[0]["survived_48h"])
 
-    def test_recovery_summary_rehashes_ordered_private_samples(self):
+    def test_idle_check_rehashes_private_receipt_without_memory_threshold(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            directory = root / "_recovery"
+            directory = root / "_idle_checks"
             directory.mkdir()
             path = directory / (f"{CASE['ordinal']:02d}_{CASE['seed']}_"
-                f"{CASE['condition']}_{CASE['arm']}.jsonl")
-            records = [
-                {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                 "index": 0, "elapsed_seconds": 0.0,
-                 "status": "below_80_percent", "free_percent": 79,
-                 "swap_used_mb": 100.0},
-                {"schema": "research5.qwen4-factorial-recovery-probe.v1",
-                 "index": 1, "elapsed_seconds": 10.0,
-                 "status": "ready", "free_percent": 82,
-                 "swap_used_mb": 100.0},
-            ]
-            raw = b"".join(game_case.json_bytes(row) for row in records)
+                f"{CASE['condition']}_{CASE['arm']}.json")
+            raw = game_case.json_bytes({
+                "schema": "research5.qwen4-factorial-idle-check.v1",
+                "status": "ready", "case_id": CASE["case_id"],
+                "free_percent_observed": 12,
+                "swap_used_mb_observed": 900.0,
+                "telemetry_error_type": None})
             path.write_bytes(raw)
-            summary = {"status": "ready", "wait_seconds": 10.0,
-                       "probe_count": 2, "samples_sha256": game_case.sha(raw),
-                       "samples_path": str(path)}
-            self.assertEqual(audit.checked_recovery(root, CASE, summary)["status"],
+            summary = {"status": "ready", "receipt_sha256": game_case.sha(raw),
+                       "receipt_path": str(path)}
+            self.assertEqual(audit.checked_idle_check(root, CASE, summary)["status"],
                              "ready")
+            for change in ({"free_percent_observed": 200},
+                           {"swap_used_mb_observed": -1.0}):
+                bad = {**json.loads(raw), **change}
+                bad_raw = game_case.json_bytes(bad)
+                path.write_bytes(bad_raw)
+                with self.assertRaisesRegex(ValueError, "telemetry is malformed"):
+                    audit.checked_idle_check(root, CASE,
+                        {**summary, "receipt_sha256": game_case.sha(bad_raw)})
             path.write_bytes(raw + b" ")
-            with self.assertRaisesRegex(ValueError, "sample path, hash"):
-                audit.checked_recovery(root, CASE, summary)
-        self.assertEqual(audit.checked_recovery(Path(folder), CASE,
-            {"status": "fatal_recovery_error", "error_type": "RuntimeError"})[
-                "status"], "fatal_recovery_error")
+            with self.assertRaisesRegex(ValueError, "idle-check path or hash"):
+                audit.checked_idle_check(root, CASE, summary)
+        self.assertEqual(audit.checked_idle_check(Path(folder), CASE,
+            {"status": "fatal_idle_error", "error_type": "RuntimeError"})[
+                "status"], "fatal_idle_error")
+
+    def test_missing_memory_telemetry_does_not_fail_factorial_audit(self):
+        rows = [
+            {"schema": audit.game_memory_watchdog.SAMPLE_SCHEMA,
+             "index": 0, "phase": "preflight", "wall_seconds": 0.0,
+             "free_percent": None, "swap_used_mb": None,
+             "swap_growth_mb": None},
+            {"schema": audit.game_memory_watchdog.SAMPLE_SCHEMA,
+             "index": 1, "phase": "telemetry_unavailable",
+             "wall_seconds": 1.0, "free_percent": None,
+             "swap_used_mb": None, "swap_growth_mb": None,
+             "telemetry_error_type": "RuntimeError"},
+        ]
+        raw = b"".join(game_case.json_bytes(row) for row in rows)
+        guard = {"sample_count": 2, "baseline_free_percent": None,
+                 "baseline_swap_mb": None,
+                 "minimum_free_percent": None,
+                 "maximum_swap_growth_mb": 0.0}
+        audit.checked_watchdog_samples(raw, guard)
 
     def test_replay_binds_condition_system_and_private_event_hash(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -432,18 +458,18 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(target["status"], "not_comparable")
         self.assertIsNone(target["survival_hours_difference_of_differences"])
 
-    def test_attempted_memory_stop_and_unattempted_cells_are_distinct(self):
+    def test_attempted_wall_stop_and_unattempted_cells_are_distinct(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             first = factorial.order()[0]
             (root / "COHORT_EVENTS.jsonl").write_bytes(game_case.json_bytes({
                 "ordinal": first["ordinal"], "seed": first["seed"],
                 "arm": first["arm"], "condition": first["condition"],
-                "case_id": first["case_id"], "status": "parent_memory_stop",
-                "watchdog_stop_reason": "hard_free_below_25_percent"}))
+                "case_id": first["case_id"], "status": "parent_wall_timeout",
+                "watchdog_stop_reason": "case_wall_limit_5400_seconds"}))
             cohort = {"attempts": {first["case_id"]: {
-                "ordinal": first["ordinal"], "status": "parent_memory_stop",
-                "watchdog_stop_reason": "hard_free_below_25_percent"}},
+                "ordinal": first["ordinal"], "status": "parent_wall_timeout",
+                "watchdog_stop_reason": "case_wall_limit_5400_seconds"}},
                 "batch_rows": {}}
             rows = audit.collect(root, cohort=cohort,
                 episode_factory=lambda seed, task: FakeEpisode(),
@@ -451,7 +477,7 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(len(rows), 12)
             self.assertEqual(rows[0]["evidence_status"], "worker_failed")
             self.assertEqual(rows[0]["incomplete_reason"],
-                             "hard_free_below_25_percent")
+                             "case_wall_limit_5400_seconds")
             self.assertEqual(rows[1]["evidence_status"], "unattempted")
             summary, analysis = audit.summarize(rows)
             self.assertEqual(summary["attempted_cases"], 1)

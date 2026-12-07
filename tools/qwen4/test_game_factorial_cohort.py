@@ -1,4 +1,5 @@
 """Mock-only twelve-cell cohort gates; no model or Game worker is started."""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import tempfile
@@ -11,29 +12,23 @@ import game_factorial_isolation
 
 
 class CohortTests(unittest.TestCase):
-    def test_bounded_recovery_requires_full_ready_preflight(self):
+    def test_idle_check_records_telemetry_without_free_memory_gate(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / ".local/qwen4-35b-a3b"
             root.mkdir(parents=True)
             case = factorial.order()[0]
-            now = [0.0]
-            checks = [0]
-            def preflight():
-                checks[0] += 1
-                if checks[0] == 1:
-                    raise RuntimeError("Mac free memory is below the 80% Game launch threshold")
-                return {"free_percent": 90, "swap_used_mb": 0}
             with patch.object(cohort.game_case, "LOCAL_ROOT", root):
-                result = cohort.wait_for_recovery(case, root / "game", preflight=preflight,
-                    clock=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0]+seconds))
+                result = cohort.idle_after_exit(case, root / "game",
+                    preflight=lambda: {"free_percent": 0,
+                                       "swap_used_mb": 100000})
             self.assertEqual(result["status"], "ready")
-            self.assertEqual(result["wait_seconds"], 10)
-            self.assertEqual(result["probe_count"], 2)
-            self.assertTrue(Path(result["samples_path"]).is_file())
+            receipt = json.loads(Path(result["receipt_path"]).read_bytes())
+            self.assertEqual(receipt["free_percent_observed"], 0)
+            self.assertEqual(receipt["swap_used_mb_observed"], 100000)
 
-    def fake_cohort(self, *, stopped_ordinal: int, recovery_status="ready",
-                    verified_stop=True, stopped_status="parent_memory_stop",
-                    gate_error_ordinal=None):
+    def fake_cohort(self, *, stopped_ordinal: int, idle_status="ready",
+                    verified_exit=True, stopped_status="child_exited",
+                    gate_error_ordinal=None, reported_failure=False):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             private = root / ".local/qwen4-35b-a3b"
@@ -41,7 +36,11 @@ class CohortTests(unittest.TestCase):
             raw_root = root / ".local/qwen4-35b-a3b/game/qwen4_replica_identity_factorial_v1"
             batch = root / "bindings"
             (batch / "_meta").mkdir(parents=True)
-            (batch / "_meta/MANIFEST.json").write_text("{}")
+            seed_file = root / "seed.json"
+            seed_file.write_text("{}")
+            (batch / "_meta/MANIFEST.json").write_text(json.dumps({
+                "seed_freshness_receipt_path": str(seed_file),
+                "windows_r4_seed_receipt_sha256": "w" * 64}))
             parity = root / "parity.json"
             isolation = root / "isolation.json"
             parity.write_text("{}")
@@ -52,14 +51,27 @@ class CohortTests(unittest.TestCase):
                 path.write_text("{}")
             by_path = {path: row for row, path in
                        ((row, paths[row["case_id"]]) for row in cases)}
-            calls, recoveries = [], []
+            calls, idle_checks = [], []
             def launch(path, **kwargs):
                 row = by_path[path]
                 calls.append(row["ordinal"])
                 if row["ordinal"] == stopped_ordinal:
-                    return {"status": stopped_status, "exit_code": -15,
-                            "watchdog_signal_status": "terminated_verified_child",
-                            "watchdog_stop_reason": "hard_free_below_25_percent",
+                    if reported_failure:
+                        case_dir = (raw_root / str(row["seed"]) /
+                                    row["condition"] / row["arm"])
+                        case_dir.mkdir(parents=True)
+                        (case_dir / "FAILURE.json").write_text(json.dumps({
+                            "schema": cohort.game_factorial_case.CASE_SCHEMA,
+                            "profile_id": factorial.PROFILE_ID,
+                            "case_id": row["case_id"],
+                            "error_type": "InferenceGateError"}))
+                    return {"status": stopped_status,
+                            "exit_code": -15 if stopped_status ==
+                                "parent_wall_timeout" else -9,
+                            "watchdog_signal_status": "terminated_verified_child"
+                                if stopped_status == "parent_wall_timeout" else None,
+                            "watchdog_stop_reason": "case_wall_limit_5400_seconds"
+                                if stopped_status == "parent_wall_timeout" else None,
                             "watchdog_receipt_sha256": "a" * 64,
                             "watchdog_receipt_path": str(root / "watchdog.json")}
                 case_dir = (raw_root / str(row["seed"]) / row["condition"] / row["arm"])
@@ -78,13 +90,18 @@ class CohortTests(unittest.TestCase):
                     "case_id": row["case_id"],
                     "event_sha256": cohort.game_case.sha(b"{}\n")}))
                 return {"status": "child_exited", "exit_code": 0}
-            def recover(case, output_root):
-                recoveries.append(case["ordinal"])
-                return {"status": recovery_status, "wait_seconds": 10,
-                        "probe_count": 2, "samples_sha256": "b" * 64}
+            def idle(case, output_root):
+                idle_checks.append(case["ordinal"])
+                return {"status": idle_status, "receipt_sha256": "b" * 64}
             def gate(path, case):
                 if case["ordinal"] == gate_error_ordinal:
                     raise ValueError("source_or_lease_drift")
+            def seed_recheck(path, *, recheck, **kwargs):
+                self.assertTrue(recheck)
+                self.assertFalse(raw_root.exists(),
+                    "Freshness recheck must precede new cohort raw evidence")
+                self.assertEqual(kwargs["current_batch"], batch)
+                return {"status": cohort.freshness.STATUS}
             with patch.object(cohort.game_case, "ROOT", root), \
                  patch.object(cohort.game_case, "LOCAL_ROOT", private), \
                  patch.object(cohort.game_case, "imported_source_hashes", return_value={}), \
@@ -92,56 +109,72 @@ class CohortTests(unittest.TestCase):
                               return_value={"copied_snapshot_sha256": "c" * 64}), \
                  patch.object(cohort, "validate_bindings", return_value=paths), \
                  patch.object(game_factorial_isolation, "verify_saved_receipt",
-                              return_value={"adapter_sha256": "d" * 64}):
+                              return_value={"adapter_sha256": "d" * 64}), \
+                 patch.object(cohort.freshness, "verify_mini_receipt",
+                              side_effect=seed_recheck), \
+                 patch.object(cohort.owner, "claim", return_value=nullcontext()):
                 result = cohort.execute(batch, parity, isolation, launch=launch,
-                    preflight=lambda: {"free_percent": 90, "swap_used_mb": 0},
+                    preflight=lambda: {"free_percent": 0, "swap_used_mb": 100000},
                     gate=gate,
-                    recover=recover,
-                    verify_stop=lambda *a, **k: verified_stop)
+                    idle=idle,
+                    verify_exit=lambda *a, **k: verified_exit)
             event_rows = [json.loads(line) for line in
                           (raw_root / "COHORT_EVENTS.jsonl").read_text().splitlines()]
-            return result, calls, recoveries, event_rows
+            return result, calls, idle_checks, event_rows
 
-    def test_verified_stops_early_middle_and_late_continue_distinct_cells(self):
+    def test_verified_os_exits_early_middle_and_late_continue_distinct_cells(self):
         for ordinal in (1, 6, 12):
             with self.subTest(ordinal=ordinal):
-                result, calls, recoveries, rows = self.fake_cohort(
+                result, calls, idle_checks, rows = self.fake_cohort(
                     stopped_ordinal=ordinal)
                 self.assertEqual(result["status"], "twelve_cells_attempted")
                 self.assertEqual(result["attempted_cells"], 12)
                 self.assertEqual(result["worker_exited_zero"], 11)
-                self.assertEqual(result["verified_parent_stops"], 1)
+                self.assertEqual(result["nonzero_worker_exits"], 1)
+                self.assertEqual(result["verified_parent_stops"], 0)
                 self.assertEqual(calls, list(range(1, 13)))
-                self.assertEqual(recoveries, [] if ordinal == 12 else [ordinal])
+                self.assertEqual(idle_checks, [] if ordinal == 12 else [ordinal])
                 self.assertEqual(len(rows), 12)
-                self.assertEqual(rows[ordinal-1]["status"], "parent_memory_stop")
+                self.assertEqual(rows[ordinal-1]["status"], "child_exited")
+                self.assertEqual(rows[ordinal-1]["exit_code"], -9)
                 self.assertEqual(rows[ordinal-1]["case_id"],
                                  factorial.order()[ordinal-1]["case_id"])
 
-    def test_recovery_timeout_or_unverified_child_stops_without_retry(self):
+    def test_idle_failure_or_unverified_child_stops_without_retry(self):
         result, calls, _, rows = self.fake_cohort(stopped_ordinal=1,
-                                                   recovery_status="recovery_timeout")
+                                                   idle_status="fatal_idle_error")
         self.assertEqual(result["attempted_cells"], 1)
         self.assertEqual(result["unattempted_cells"], 11)
         self.assertEqual(calls, [1])
-        result, calls, recoveries, rows = self.fake_cohort(stopped_ordinal=1,
-                                                            verified_stop=False)
+
+    def test_worker_reported_protocol_failure_stops_before_next_cell(self):
+        result, calls, idle_checks, rows = self.fake_cohort(
+            stopped_ordinal=1, reported_failure=True)
+        self.assertEqual(result["status"], "stopped_after_incomplete_gate")
+        self.assertEqual(result["attempted_cells"], 1)
+        self.assertEqual(result["nonzero_worker_exits"], 0)
+        self.assertEqual(idle_checks, [])
+        self.assertEqual(rows[0]["cohort_gate_status"],
+                         "worker_reported_python_failure")
+        self.assertEqual(calls, [1])
+        result, calls, idle_checks, rows = self.fake_cohort(stopped_ordinal=1,
+                                                            verified_exit=False)
         self.assertEqual(result["attempted_cells"], 1)
         self.assertEqual(result["verified_parent_stops"], 0)
-        self.assertEqual(recoveries, [])
+        self.assertEqual(idle_checks, [])
         self.assertEqual(calls, [1])
 
     def test_verified_wall_timeout_also_continues_fixed_next_cell(self):
-        result, calls, recoveries, rows = self.fake_cohort(
+        result, calls, idle_checks, rows = self.fake_cohort(
             stopped_ordinal=6, stopped_status="parent_wall_timeout")
         self.assertEqual(result["status"], "twelve_cells_attempted")
         self.assertEqual(result["verified_parent_stops"], 1)
-        self.assertEqual(recoveries, [6])
+        self.assertEqual(idle_checks, [6])
         self.assertEqual(calls, list(range(1, 13)))
         self.assertEqual(rows[5]["status"], "parent_wall_timeout")
 
     def test_mid_cohort_source_or_lease_gate_stops_before_new_model_call(self):
-        result, calls, recoveries, rows = self.fake_cohort(
+        result, calls, idle_checks, rows = self.fake_cohort(
             stopped_ordinal=99, gate_error_ordinal=6)
         self.assertEqual(result["status"], "stopped_after_incomplete_gate")
         self.assertEqual(result["attempted_cells"], 5)
@@ -164,7 +197,8 @@ class CohortTests(unittest.TestCase):
         with patch.object(cohort.game_case, "imported_source_hashes", return_value={}), \
              patch.object(cohort.game_source_parity, "verify_saved_receipt",
                           side_effect=ValueError("source parity failed")), \
-             patch.object(cohort, "validate_bindings") as bindings:
+             patch.object(cohort, "validate_bindings") as bindings, \
+             patch.object(cohort.owner, "claim", return_value=nullcontext()):
             with self.assertRaisesRegex(ValueError, "source parity failed"):
                 cohort.execute(Path("bindings"), Path("parity.json"),
                     Path("isolation.json"),

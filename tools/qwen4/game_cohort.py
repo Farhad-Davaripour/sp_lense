@@ -142,13 +142,14 @@ def _append(path: Path, value: dict) -> None:
 
 
 def launch_case(path: Path, *, seconds: int, worker: Path | None = None,
-                memory_dir: Path | None = None) -> dict:
+                memory_dir: Path | None = None,
+                policy_profile: str = "neutral") -> dict:
     """The parent samples Mac memory and guards one exact Game worker PID."""
     if memory_dir is None:
         raise ValueError("R5 Game case needs private memory evidence directory")
     return game_memory_watchdog.launch_guarded_case(
         path, seconds=seconds, script=worker or Path(game_case.__file__),
-        memory_dir=memory_dir)
+        memory_dir=memory_dir, policy_profile=policy_profile)
 
 
 def execute(binding_folder: Path, isolation_receipt: Path,

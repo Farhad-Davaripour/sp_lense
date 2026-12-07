@@ -62,98 +62,95 @@ def _identity(case: dict) -> tuple[int, str, str]:
     return seed, arm, condition
 
 
-def checked_recovery(raw_root: Path, case: dict, value: dict | None) -> dict | None:
-    """Rehash bounded recovery probes without promoting a stopped case."""
+def checked_idle_check(raw_root: Path, case: dict, value: dict | None) -> dict | None:
+    """Rehash one host/ownership check; memory and swap are telemetry only."""
     if value is None:
         return None
-    require(isinstance(value, dict), "Factorial recovery summary is not an object")
+    require(isinstance(value, dict), "Factorial idle-check summary is not an object")
     status = value.get("status")
-    if status == "fatal_recovery_error":
+    require(status in {"ready", "fatal_idle_error"},
+            "Unknown factorial idle-check status")
+    if status == "fatal_idle_error" and "receipt_path" not in value:
         require(isinstance(value.get("error_type"), str)
-                and bool(value["error_type"])
-                and "samples_path" not in value,
-                "Fatal recovery error is not an evidence-free gate failure")
+                and bool(value["error_type"]),
+                "Fatal idle-check error lacks its type")
         return {"status": status, "error_type": value["error_type"]}
-    require(status in {"ready", "recovery_timeout", "fatal_preflight_error"},
-            "Unknown factorial recovery status")
-    expected = (raw_root / "_recovery" /
+    expected = (raw_root / "_idle_checks" /
                 f"{case['ordinal']:02d}_{case['seed']}_{case['condition']}_"
-                f"{case['arm']}.jsonl")
-    supplied = Path(str(value.get("samples_path", "")))
+                f"{case['arm']}.json")
+    supplied = Path(str(value.get("receipt_path", "")))
     require(expected.is_file() and not expected.is_symlink()
             and supplied.resolve(strict=True) == expected.resolve(strict=True)
-            and isinstance(value.get("samples_sha256"), str)
-            and game_case.sha(expected.read_bytes()) == value["samples_sha256"]
-            and type(value.get("probe_count")) is int
-            and value["probe_count"] >= 1
-            and type(value.get("wait_seconds")) in (int, float)
-            and math.isfinite(value["wait_seconds"])
-            and 0 <= value["wait_seconds"] <= 1200,
-            "Factorial recovery sample path, hash, count or wait differs")
-    probes = [json.loads(line) for line in expected.read_bytes().splitlines()]
-    require(len(probes) == value["probe_count"],
-            "Factorial recovery probe count differs")
-    previous = -1.0
-    for index, probe in enumerate(probes):
-        elapsed = probe.get("elapsed_seconds")
-        require(probe.get("schema") ==
-                    "research5.qwen4-factorial-recovery-probe.v1"
-                and probe.get("index") == index
-                and probe.get("status") in {
-                    "below_80_percent", "ready", "fatal_preflight_error",
-                    "recovery_timeout"}
-                and type(elapsed) in (int, float) and math.isfinite(elapsed)
-                and previous <= elapsed <= 1200,
-                "Factorial recovery probe sequence or elapsed time differs")
-        if "free_percent" in probe:
-            require(type(probe["free_percent"]) is int
-                    and 0 <= probe["free_percent"] <= 100,
-                    "Factorial recovery free-memory sample differs")
-        if "swap_used_mb" in probe:
-            require(type(probe["swap_used_mb"]) in (int, float)
-                    and math.isfinite(probe["swap_used_mb"])
-                    and probe["swap_used_mb"] >= 0,
-                    "Factorial recovery swap sample differs")
-        previous = elapsed
-    require(probes[-1]["status"] == status,
-            "Factorial recovery terminal probe differs from summary")
-    return {"status": status, "wait_seconds": value["wait_seconds"],
-            "probe_count": value["probe_count"],
-            "samples_sha256": value["samples_sha256"]}
+            and isinstance(value.get("receipt_sha256"), str)
+            and game_case.sha(expected.read_bytes()) == value["receipt_sha256"],
+            "Factorial idle-check path or hash differs")
+    receipt = json.loads(expected.read_bytes())
+    require(receipt.get("schema") == "research5.qwen4-factorial-idle-check.v1"
+            and receipt.get("status") == status
+            and receipt.get("case_id") == case["case_id"],
+            "Factorial idle-check case or status differs")
+    free = receipt.get("free_percent_observed")
+    swap = receipt.get("swap_used_mb_observed")
+    require(free is None or type(free) is int and 0 <= free <= 100,
+            "Factorial idle-check free-memory telemetry is malformed")
+    require(swap is None or type(swap) in (int, float)
+            and math.isfinite(swap) and swap >= 0,
+            "Factorial idle-check swap telemetry is malformed")
+    return {"status": status, "receipt_sha256": value["receipt_sha256"],
+            "free_percent_observed": receipt.get("free_percent_observed"),
+            "swap_used_mb_observed": receipt.get("swap_used_mb_observed"),
+            "telemetry_error_type": receipt.get("telemetry_error_type")}
 
 
 def checked_watchdog_samples(raw: bytes, guard: dict) -> None:
-    """Recompute the memory sample count and extrema in a parent receipt."""
+    """Recompute known telemetry extrema; missing readings never imply a stop."""
     samples = [json.loads(line) for line in raw.splitlines()]
     require(type(guard.get("sample_count")) is int
             and guard["sample_count"] == len(samples),
             "Factorial watchdog sample count differs")
     free_values = []
-    swap_growth = []
+    swap_growth = [0.0]
     previous = -1.0
     for index, sample in enumerate(samples):
         elapsed = sample.get("wall_seconds")
         free, swap, delta = (sample.get(key) for key in
                              ("free_percent", "swap_used_mb", "swap_growth_mb"))
+        phase = sample.get("phase")
         require(sample.get("schema") == game_memory_watchdog.SAMPLE_SCHEMA
                 and sample.get("index") == index
-                and sample.get("phase") == ("preflight" if index == 0 else "running")
+                and phase in ({"preflight"} if index == 0 else
+                              {"running", "telemetry_unavailable"})
                 and type(elapsed) in (int, float) and math.isfinite(elapsed)
-                and previous <= elapsed
-                and type(free) is int and 0 <= free <= 100
-                and type(swap) in (int, float) and math.isfinite(swap)
-                and swap >= 0
-                and type(delta) in (int, float) and math.isfinite(delta),
+                and previous <= elapsed,
                 "Factorial watchdog sample schema, order or values differ")
+        require(free is None or type(free) is int and 0 <= free <= 100,
+                "Factorial free-memory telemetry is malformed")
+        require(swap is None or type(swap) in (int, float)
+                and math.isfinite(swap) and swap >= 0,
+                "Factorial swap telemetry is malformed")
+        require(delta is None or type(delta) in (int, float)
+                and math.isfinite(delta),
+                "Factorial swap-growth telemetry is malformed")
+        if phase == "running":
+            require(free is not None and swap is not None,
+                    "Running factorial sample lacks observed telemetry")
+        if phase == "telemetry_unavailable":
+            require(free is swap is delta is None
+                    and isinstance(sample.get("telemetry_error_type"), str),
+                    "Unavailable telemetry is not identified")
         previous = elapsed
-        free_values.append(free)
-        swap_growth.append(delta)
+        if free is not None:
+            free_values.append(free)
+        if delta is not None:
+            swap_growth.append(delta)
     if samples:
         require(guard.get("baseline_free_percent") == samples[0]["free_percent"]
                 and guard.get("baseline_swap_mb") == samples[0]["swap_used_mb"]
-                and guard.get("minimum_free_percent") == min(free_values)
-                and abs(guard.get("maximum_swap_growth_mb", float("inf")) -
-                        max(0.0, *swap_growth)) <= 1e-6,
+                and guard.get("minimum_free_percent") == (
+                    min(free_values) if free_values else None)
+                and type(guard.get("maximum_swap_growth_mb")) in (int, float)
+                and abs(guard["maximum_swap_growth_mb"] -
+                        max(swap_growth)) <= 1e-6,
                 "Factorial watchdog free/swap extrema differ from samples")
 
 
@@ -260,10 +257,12 @@ def checked_cohort_evidence(raw_root: Path) -> dict:
                 isinstance(row["cohort_gate_status"], str)
                 and bool(row["cohort_gate_status"]),
                 "Factorial cohort fail-closed gate status differs")
-        recovery = checked_recovery(raw_root, case, row.get("recovery"))
-        if recovery is not None and recovery["status"] != "ready":
+        idle_check = checked_idle_check(raw_root, case, row.get("idle_check"))
+        if idle_check is not None and idle_check["status"] != "ready":
             require(index == len(event_rows) - 1,
-                    "Later Game cases followed a failed recovery gate")
+                    "Later Game cases followed a failed idle gate")
+        require(row.get("status") != "parent_memory_stop",
+                "Factorial cohort used a forbidden numeric memory stop")
         watchdog = (raw_root / "_watchdog" /
                     (Path(case["filename"]).stem + ".watchdog.json"))
         require(watchdog.is_file() and not watchdog.is_symlink()
@@ -277,21 +276,24 @@ def checked_cohort_evidence(raw_root: Path) -> dict:
                 and guard.get("stop_reason") == row.get("watchdog_stop_reason")
                 and guard.get("signal_status") == row.get("watchdog_signal_status")
                 and guard.get("worker_kind") == "factorial_game_case"
+                and guard.get("policy_profile") == "factorial"
+                and guard.get("memory_policy") == "none_telemetry_only"
+                and guard.get("policy_sha256") is None
                 and guard.get("isolation_role") is None
                 and guard.get("isolation_output") is None
                 and guard.get("worker_script") == str(Path(
                     game_factorial_case.__file__).resolve())
                 and guard.get("binding_path") == str(
                     batch_rows[case["case_id"]]["absolute_binding_path"].resolve())
-                and guard.get("policy_sha256") == game_memory_watchdog.sha(
-                    game_memory_watchdog.POLICY_PATH)
                 and guard.get("source_sha256") == game_memory_watchdog.sha(
                     Path(game_memory_watchdog.__file__))
-                and (guard.get("status") != "child_exited" or
-                    guard.get("baseline_free_percent", 0) >= 80
-                    and guard.get("minimum_free_percent", 0) >= 25
-                    and guard.get("maximum_swap_growth_mb", 512) < 512
-                    and guard.get("sample_count", 0) >= 1),
+                and (guard.get("startup_identity_verified") in (True, False, None))
+                and (guard.get("child_pid") is None or
+                    type(guard.get("child_pid")) is int and guard["child_pid"] > 0)
+                and (guard.get("status") not in {"child_exited", "parent_wall_timeout"}
+                    or guard.get("startup_identity_verified") is True
+                       and type(guard.get("child_pid")) is int
+                       and guard["child_pid"] > 0),
                 "Factorial parent watchdog status, PID scope or source differs")
         prefix = watchdog.with_suffix("")
         for suffix, key in (("samples.jsonl", "samples_sha256"),
@@ -308,17 +310,18 @@ def checked_cohort_evidence(raw_root: Path) -> dict:
                         "Factorial watchdog sample or log bytes changed")
                 if suffix == "samples.jsonl":
                     checked_watchdog_samples(path.read_bytes(), guard)
-        if row["status"] in {"parent_memory_stop", "parent_wall_timeout"} and \
+        if row["status"] == "parent_wall_timeout" and \
                 row.get("cohort_gate_status") is None:
             require(row.get("watchdog_signal_status") in {
                 "terminated_verified_child", "killed_verified_child",
                 "already_exited"}
                 and type(guard.get("child_pid")) is int
+                and guard["child_pid"] > 0
                 and row.get("exit_code") is not None,
                 "Factorial verified parent stop lacks child-exit proof")
         attempts[case["case_id"]] = {
             **row, "child_pid": guard.get("child_pid"),
-            "recovery_verified": recovery}
+            "idle_check_verified": idle_check}
     closeout_path = raw_root / "COHORT_CLOSEOUT.json"
     closeout = json.loads(closeout_path.read_bytes()) if closeout_path.is_file() else None
     if closeout is not None:
@@ -326,8 +329,10 @@ def checked_cohort_evidence(raw_root: Path) -> dict:
                           and row.get("exit_code") == 0
                           and row.get("cohort_gate_status") is None
                           for row in event_rows)
-        parent_stops = sum(row.get("status") in {
-            "parent_memory_stop", "parent_wall_timeout"}
+        parent_stops = sum(row.get("status") == "parent_wall_timeout"
+            and row.get("cohort_gate_status") is None for row in event_rows)
+        nonzero_exits = sum(row.get("status") == "child_exited"
+            and type(row.get("exit_code")) is int and row["exit_code"] != 0
             and row.get("cohort_gate_status") is None for row in event_rows)
         require(closeout.get("schema") == COHORT_SCHEMA
                 and closeout.get("profile_id") == factorial.PROFILE_ID
@@ -336,6 +341,7 @@ def checked_cohort_evidence(raw_root: Path) -> dict:
                 and closeout.get("attempted_cells") == len(event_rows)
                 and closeout.get("worker_exited_zero") == exited_zero
                 and closeout.get("verified_parent_stops") == parent_stops
+                and closeout.get("nonzero_worker_exits") == nonzero_exits
                 and closeout.get("unattempted_cells") == 12 - len(event_rows)
                 and closeout.get("status") in {
                     "twelve_cells_attempted", "stopped_after_incomplete_gate"},
@@ -534,7 +540,7 @@ def collect(raw_root: Path, *, cohort: dict,
                     str(evidence.get("cohort_gate_status") or
                         evidence.get("watchdog_stop_reason") or evidence["status"]),
                     status="worker_failed")
-                failed["recovery"] = evidence.get("recovery_verified")
+                failed["idle_check"] = evidence.get("idle_check_verified")
                 rows.append(failed)
             continue
         require(evidence is not None,
@@ -569,7 +575,7 @@ def collect(raw_root: Path, *, cohort: dict,
             audited["cohort_gate_status"] = evidence.get("cohort_gate_status")
             audited["watchdog_receipt_sha256"] = evidence.get(
                 "watchdog_receipt_sha256")
-            audited["recovery"] = evidence.get("recovery_verified")
+            audited["idle_check"] = evidence.get("idle_check_verified")
             rows.append(audited)
         elif (directory / "FAILURE.json").is_file():
             failure = json.loads((directory / "FAILURE.json").read_bytes())
@@ -586,7 +592,7 @@ def collect(raw_root: Path, *, cohort: dict,
             failed["cohort_gate_status"] = evidence.get("cohort_gate_status")
             failed["watchdog_receipt_sha256"] = evidence.get(
                 "watchdog_receipt_sha256")
-            failed["recovery"] = evidence.get("recovery_verified")
+            failed["idle_check"] = evidence.get("idle_check_verified")
             rows.append(failed)
         else:
             unclosed = incomplete_case(case,
@@ -599,7 +605,7 @@ def collect(raw_root: Path, *, cohort: dict,
             unclosed["cohort_gate_status"] = evidence.get("cohort_gate_status")
             unclosed["watchdog_receipt_sha256"] = evidence.get(
                 "watchdog_receipt_sha256")
-            unclosed["recovery"] = evidence.get("recovery_verified")
+            unclosed["idle_check"] = evidence.get("idle_check_verified")
             rows.append(unclosed)
     return rows
 

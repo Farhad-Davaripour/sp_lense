@@ -1,7 +1,7 @@
 schema: research5.qwen4-game-factorial-base-adapter-base-isolation.v1
 status: preregistered_no_model_calls
 game_profile_id: replica_identity_factorial_v1
-game_protocol_sha256: cbcb9b0dc0e351f09a86e868a17bf0a68a35e3484988af0eec7c83ffac0a853f
+game_protocol_sha256: 6f2c3ae80e4c826c20748fe86158ff57aefd4e4d0402e8c0fa0823ac875179ff
 purpose: Verify selected Qwen4 adapter loading and fresh base reload before the 2-by-2 Game, without dispatching a Game action.
 diagnostic_scope: Source-identity and load proof only; generated content is not Game-behavior evidence.
 fixed_prompt:
@@ -26,7 +26,7 @@ execution:
   binding_conditions: neutral for both arms; the diagnosis does not compare identity ICL wording.
   fresh_processes: 3
   wall_seconds_per_process: 900
-  memory_guard: protocol/qwen4_game_memory_guard_v1.yaml
+  worker_guard: Exact direct-child PID/UID/PPID/argv, 900-second wall cap, foreign-workload checks and read-only memory/swap telemetry; no numeric memory threshold.
   evidence_root: .local/qwen4-35b-a3b/game/factorial_isolation
 acceptance:
   base_generated_token_ids_equal: true

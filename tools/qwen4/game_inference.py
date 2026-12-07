@@ -23,6 +23,8 @@ from typing import Any, Callable, Iterable, Mapping
 
 import game_response
 import game_factorial_protocol as factorial
+import game_factorial_model_owner as factorial_owner
+import game_factorial_seed_freshness as freshness
 import qualify
 
 
@@ -80,6 +82,8 @@ class VerifiedBinding:
     profile_id: str | None = None
     condition: str | None = None
     system_instruction_sha256: str | None = None
+    seed_freshness_receipt_path: Path | None = None
+    seed_freshness_receipt_sha256: str | None = None
 
 
 def _path(value: Any, label: str, *, directory: bool = False) -> Path:
@@ -185,7 +189,9 @@ def validate_binding(binding: Mapping[str, Any]) -> VerifiedBinding:
     profile_id = binding.get("profile_id")
     if profile_id is None:
         if (binding.get("schema") != SCHEMA
-                or "condition" in binding or "system_instruction_sha256" in binding):
+                or "condition" in binding or "system_instruction_sha256" in binding
+                or "seed_freshness_receipt_path" in binding
+                or "seed_freshness_receipt_sha256" in binding):
             raise InferenceGateError("Unknown neutral Game inference binding")
         match = CASE_ID.fullmatch(str(binding.get("case_id", "")))
         if match is None or match.group(1) != binding.get("arm"):
@@ -193,6 +199,7 @@ def validate_binding(binding: Mapping[str, Any]) -> VerifiedBinding:
         arm, seed, condition = match.group(1), int(match.group(2)), None
         protocol_sha = PROTOCOL_SHA256
         system_sha = None
+        seed_receipt = seed_receipt_sha = None
         if binding.get("protocol_sha256") != PROTOCOL_SHA256 or \
                 _sha(PROTOCOL_PATH) != PROTOCOL_SHA256:
             raise InferenceGateError("Tracked R5 Game protocol bytes differ")
@@ -211,6 +218,18 @@ def validate_binding(binding: Mapping[str, Any]) -> VerifiedBinding:
         factorial.load()
         protocol_sha = factorial.PROTOCOL_SHA256
         system_sha = factorial.SYSTEM_SHA256[condition]
+        seed_receipt = _path(binding.get("seed_freshness_receipt_path"),
+                             "seed_freshness_receipt_path")
+        seed_receipt_sha = binding.get("seed_freshness_receipt_sha256")
+        if (not isinstance(seed_receipt_sha, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", seed_receipt_sha)
+                or _sha(seed_receipt) != seed_receipt_sha):
+            raise InferenceGateError("Factorial seed freshness receipt SHA differs")
+        seed_proof = freshness.verify_mini_receipt(seed_receipt, recheck=False)
+        if (seed_proof.get("profile_id") != factorial.PROFILE_ID
+                or seed_proof.get("protocol_sha256") != factorial.PROTOCOL_SHA256
+                or seed_proof.get("target_seeds") != list(factorial.SEEDS)):
+            raise InferenceGateError("Factorial seed freshness identity differs")
     else:
         raise InferenceGateError("Unknown Game inference profile")
     _verify_generation(binding.get("generation"))
@@ -241,10 +260,20 @@ def validate_binding(binding: Mapping[str, Any]) -> VerifiedBinding:
         identity_manifest_sha256=BASE_IDENTITY_SHA256,
         tokenizer_manifest_sha256=TOKENIZER_MANIFEST_SHA256,
         binding_sha256=_binding_hash(binding), profile_id=profile_id,
-        condition=condition, system_instruction_sha256=system_sha)
+        condition=condition, system_instruction_sha256=system_sha,
+        seed_freshness_receipt_path=seed_receipt,
+        seed_freshness_receipt_sha256=seed_receipt_sha)
 
 
 def _check_access(binding: VerifiedBinding) -> None:
+    if binding.profile_id:
+        factorial_owner.verify_for_child()
+        if (binding.seed_freshness_receipt_path is None
+                or _sha(binding.seed_freshness_receipt_path) !=
+                    binding.seed_freshness_receipt_sha256):
+            raise InferenceGateError("Factorial seed freshness receipt changed")
+        freshness.verify_mini_receipt(binding.seed_freshness_receipt_path,
+                                      recheck=False)
     qualify.check_lease(binding.lease_file, binding.model_dir,
         owner="qwen4-game-factorial" if binding.profile_id else "qwen4-game")
     qualify.check_foreign_workloads()
@@ -452,7 +481,9 @@ class CaseSession:
         if self.binding.profile_id:
             common.update(profile_id=self.binding.profile_id,
                           condition=self.binding.condition,
-                          system_instruction_sha256=self.binding.system_instruction_sha256)
+                          system_instruction_sha256=self.binding.system_instruction_sha256,
+                          seed_freshness_receipt_sha256=
+                              self.binding.seed_freshness_receipt_sha256)
         if len(prompt_ids) + MAX_GENERATED > NATIVE_CONTEXT:
             self.incomplete = True
             return {**common, "status": "technical_incomplete",

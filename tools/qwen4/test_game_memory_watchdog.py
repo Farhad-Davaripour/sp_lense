@@ -31,7 +31,107 @@ class FakeChild:
         return 0
 
 
+class ExitedChild(FakeChild):
+    def poll(self):
+        return 0
+
+
 class WatchdogTests(unittest.TestCase):
+    def test_factorial_telemetry_never_stops_on_free_or_swap(self):
+        with self.assertRaisesRegex(ValueError, "No numeric memory policy"):
+            guard.policy("factorial")
+        self.assertEqual(guard.policy()["preflight"][
+            "minimum_system_free_percent"], 80)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            script = root / "game_factorial_case.py"
+            script.write_text("# fake")
+            for baseline_free in (89, 0):
+                binding = root / f"free_{baseline_free}.json"
+                binding.write_text("{}")
+                child = FakeChild()
+                def sample_and_exit():
+                    child.alive = False
+                    return {"free_percent": 0, "swap_used_mb": 100000}
+                admitted = guard.launch_guarded_case(binding, seconds=5400,
+                    script=script, memory_dir=root / f"guard_{baseline_free}",
+                    private_root=root, policy_profile="factorial",
+                    preflight=lambda baseline_free=baseline_free: {
+                        "free_percent": baseline_free, "swap_used_mb": 0},
+                    sample=sample_and_exit,
+                    process_factory=lambda *a, **k: child,
+                    verify_child=lambda *a, **k: True,
+                    clock=lambda: 0, sleep=lambda n: None)
+                self.assertEqual(admitted["status"], "child_exited")
+                self.assertEqual(admitted["exit_code"], 0)
+                receipt = json.loads((root / f"guard_{baseline_free}" /
+                    f"free_{baseline_free}.watchdog.json").read_bytes())
+                self.assertEqual(receipt["policy_profile"], "factorial")
+                self.assertEqual(receipt["memory_policy"], "none_telemetry_only")
+                self.assertIsNone(receipt["policy_sha256"])
+                self.assertTrue(receipt["startup_identity_verified"])
+                self.assertEqual(receipt["minimum_free_percent"], 0)
+                self.assertEqual(receipt["maximum_swap_growth_mb"], 100000)
+
+    def test_unverified_factorial_startup_keeps_parent_until_child_exits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            script = root / "game_factorial_case.py"
+            binding = root / "binding.json"
+            script.write_text("# fake")
+            binding.write_text("{}")
+            child = FakeChild()
+            sleeps = [0]
+            def sleep_until_exit(seconds):
+                sleeps[0] += 1
+                if sleeps[0] >= 13:
+                    child.alive = False
+            result = guard.launch_guarded_case(binding, seconds=5400,
+                script=script, memory_dir=root / "guard", private_root=root,
+                policy_profile="factorial",
+                preflight=lambda: {"free_percent": 0, "swap_used_mb": 1},
+                process_factory=lambda *a, **k: child,
+                verify_child=lambda *a, **k: False,
+                stop_child=lambda *a, **k: self.fail("Unverified PID was signalled"),
+                clock=lambda: 0, sleep=sleep_until_exit)
+            self.assertFalse(child.alive)
+            self.assertGreaterEqual(sleeps[0], 13)
+            self.assertEqual(result["status"], "parent_identity_unverified")
+            receipt = json.loads((root / "guard/binding.watchdog.json").read_bytes())
+            self.assertFalse(receipt["startup_identity_verified"])
+            self.assertEqual(receipt["child_exit_code"], 0)
+
+    def test_failed_wall_stop_verification_waits_without_signalling(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            script = root / "game_factorial_case.py"
+            binding = root / "binding.json"
+            script.write_text("# fake")
+            binding.write_text("{}")
+            child = FakeChild()
+            checks, sleeps = [0], [0]
+            def verify(*args, **kwargs):
+                checks[0] += 1
+                return checks[0] == 1
+            def sleep_until_exit(seconds):
+                sleeps[0] += 1
+                if sleeps[0] >= 3:
+                    child.alive = False
+            ticks = iter((0.0, 5400.0, 6001.0))
+            result = guard.launch_guarded_case(binding, seconds=5400,
+                script=script, memory_dir=root / "guard", private_root=root,
+                policy_profile="factorial",
+                preflight=lambda: {"free_percent": 0, "swap_used_mb": 1},
+                process_factory=lambda *a, **k: child,
+                verify_child=verify,
+                stop_child=lambda *a, **k: "identity_unverified_no_signal",
+                clock=lambda: next(ticks), sleep=sleep_until_exit)
+            self.assertFalse(child.alive)
+            self.assertEqual(result["status"], "parent_identity_unverified")
+            self.assertIsNotNone(result["watchdog_stop_reason"])
+            receipt = json.loads((root / "guard/binding.watchdog.json").read_bytes())
+            self.assertGreater(receipt["wall_seconds"], 5400)
+
     def test_frozen_policy_and_system_sample_parsing(self):
         self.assertEqual(guard.policy()["limits"]["soft_duration_seconds"], 10)
         with patch.object(guard, "_command", side_effect=[

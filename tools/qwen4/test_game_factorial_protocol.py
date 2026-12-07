@@ -34,7 +34,9 @@ def binding(condition="neutral"):
             "generation": dict(inference.GENERATION),
             "model_dir": "/synthetic", "identity_manifest": "/synthetic",
             "patch_file": "/synthetic", "tokenizer_manifest": "/synthetic",
-            "lease_file": "/synthetic", "adapter": None}
+            "lease_file": "/synthetic", "adapter": None,
+            "seed_freshness_receipt_path": "/synthetic",
+            "seed_freshness_receipt_sha256": inference.BASE_IDENTITY_SHA256}
 
 
 class FactorialTests(unittest.TestCase):
@@ -52,6 +54,10 @@ class FactorialTests(unittest.TestCase):
              patch.object(inference, "_sha", return_value=inference.BASE_IDENTITY_SHA256), \
              patch.object(inference.qualify, "validate_identity",
                           return_value={"revision": "f8a506500fc92edbc677b9155bf561745b85d942"}), \
+             patch.object(inference.freshness, "verify_mini_receipt",
+                          return_value={"profile_id": factorial.PROFILE_ID,
+                            "protocol_sha256": factorial.PROTOCOL_SHA256,
+                            "target_seeds": list(factorial.SEEDS)}), \
              patch.object(inference, "_verify_tokenizer"):
             verified = inference.validate_binding(value)
         self.assertEqual(verified.profile_id, factorial.PROFILE_ID)

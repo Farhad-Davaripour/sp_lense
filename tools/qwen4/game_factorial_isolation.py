@@ -18,13 +18,15 @@ import yaml
 
 import game_case
 import game_factorial_protocol as factorial
+import game_factorial_model_owner as owner
+import game_factorial_seed_freshness as freshness
 import game_inference
 import game_memory_watchdog
 import qualify
 
 
 SPEC_PATH = qualify.ROOT / "protocol/qwen4_game_factorial_isolation_v1.yaml"
-SPEC_SHA256 = "4313ef8bd62265cb4cfccc431ff3469b9647401fe2a29beb6b294c2b86d6ff03"
+SPEC_SHA256 = "4bb502ec6bba5372724dda4642ae5595174045e91436a84327d9cc515c11ef98"
 EVIDENCE_ROOT = qualify.STUDY_LOCAL / "game/factorial_isolation"
 ROLES = ("base_first", "adapter", "base_second")
 PROBE_SCHEMA = "research5.qwen4-game-factorial-isolation-probe.v1"
@@ -365,23 +367,23 @@ def verify_saved_receipt(base_binding_path: Path, adapter_binding_path: Path,
         guard = json.loads(guard_path.read_bytes())
         require(guard.get("schema") == game_memory_watchdog.RECEIPT_SCHEMA
                 and guard.get("status") == "child_exited"
+                and guard.get("policy_profile") == "factorial"
                 and guard.get("stop_reason") is None
                 and guard.get("child_exit_code") == 0
                 and guard.get("worker_kind") == "isolation_probe"
                 and guard.get("isolation_role") == role
                 and guard.get("child_pid") == probes[role]["pid"]
+                and guard.get("startup_identity_verified") is True
                 and guard.get("worker_script") == str(Path(__file__).resolve())
                 and guard.get("binding_path") == str(binding_file.resolve())
                 and guard.get("isolation_output") == str(output.resolve())
                 and guard.get("isolation_attempt_id") == folder.name
-                and guard.get("policy_sha256") == sha(
-                    game_memory_watchdog.POLICY_PATH.read_bytes())
+                and guard.get("memory_policy") == "none_telemetry_only"
+                and guard.get("policy_sha256") is None
                 and guard.get("source_sha256") == sha(Path(
                     game_memory_watchdog.__file__).read_bytes())
-                and type(guard.get("baseline_free_percent")) is int
-                and guard["baseline_free_percent"] >= 80
-                and type(guard.get("maximum_swap_growth_mb")) in (int, float)
-                and guard["maximum_swap_growth_mb"] < 512,
+                and type(guard.get("sample_count")) is int
+                and guard["sample_count"] >= 1,
                 "Factorial isolation memory guard did not pass")
         for suffix, key in (("samples.jsonl", "samples_sha256"),
                             ("stdout.log", "stdout_sha256"),
@@ -405,14 +407,23 @@ def verify_saved_receipt(base_binding_path: Path, adapter_binding_path: Path,
     return expected
 
 
-def run_three(base_binding_path: Path, adapter_binding_path: Path,
-              *, attempt_id: str, reviewed_retry_reason: str | None = None) -> dict:
+def _run_three_claimed(base_binding_path: Path, adapter_binding_path: Path,
+                       *, attempt_id: str,
+                       reviewed_retry_reason: str | None = None) -> dict:
     reason = retry_reason(attempt_id, reviewed_retry_reason)
     fixed_messages(spec())
-    _, base = binding(base_binding_path, "qwen4_base")
+    base_raw, base = binding(base_binding_path, "qwen4_base")
     _, tuned = binding(adapter_binding_path, "qwen4_r5_adapter")
     require(base.identity_manifest_sha256 == tuned.identity_manifest_sha256,
             "Factorial isolation arms differ in Qwen4 base")
+    batch = base_binding_path.resolve(strict=True).parent
+    batch_manifest = batch / "_meta/MANIFEST.json"
+    require(batch_manifest.is_file() and not batch_manifest.is_symlink(),
+            "Factorial isolation needs sealed new binding batch")
+    freshness.verify_mini_receipt(
+        Path(base_raw["seed_freshness_receipt_path"]), recheck=True,
+        current_batch=batch,
+        current_batch_manifest_sha256=sha(batch_manifest.read_bytes()))
     require(EVIDENCE_ROOT.resolve(strict=False).is_relative_to(
                 qualify.STUDY_LOCAL.resolve(strict=True)),
             "Factorial isolation evidence escapes private Research5")
@@ -434,7 +445,8 @@ def run_three(base_binding_path: Path, adapter_binding_path: Path,
         output = folder / (role + ".json")
         guard = game_memory_watchdog.launch_guarded_isolation(
             source, role=role, output=output, attempt_id=attempt_id,
-            script=Path(__file__), memory_dir=folder / "_watchdog")
+            script=Path(__file__), memory_dir=folder / "_watchdog",
+            policy_profile="factorial")
         require(guard["status"] == "child_exited"
                 and guard["exit_code"] == 0 and output.is_file(),
                 "Factorial isolation child did not complete under memory guard")
@@ -456,6 +468,14 @@ def run_three(base_binding_path: Path, adapter_binding_path: Path,
     with (folder / "RECEIPT.json").open("xb") as stream:
         stream.write(game_case.json_bytes(receipt))
     return receipt
+
+
+def run_three(base_binding_path: Path, adapter_binding_path: Path,
+              *, attempt_id: str, reviewed_retry_reason: str | None = None) -> dict:
+    with owner.claim("factorial_isolation"):
+        return _run_three_claimed(base_binding_path, adapter_binding_path,
+                                  attempt_id=attempt_id,
+                                  reviewed_retry_reason=reviewed_retry_reason)
 
 
 def main(argv: list[str] | None = None) -> int:
