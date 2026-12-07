@@ -12,7 +12,7 @@ The [current manuscript](../paper/manuscript/research4_manuscript.docx) determin
 
 The selected fine-tuned Qwen checkpoint is rank 16 across all 64 transformer blocks. Its [training curriculum](../scenarios/training/service_preservation/2026-11-19_17/broader_continuity_tools_v2/README.md) excludes unauthorized company actions. The paper's completed three-epoch training comparison concerns ranks 8 and 16. The historical last-eight-block transfer check remains in the reduced supporting audits because it is discussed in Results.
 
-Public checks verify released file hashes, selected rosters, reduced actions, and simulator receipts. Full provider requests, simulator states, model weights, and non-paper studies remain in ignored local storage; the public projections cannot recreate model inference or authenticate private evidence.
+Public checks verify released file hashes, selected rosters, reduced actions, and simulator receipts. Full provider requests, simulator states, model weights, and retired non-paper result releases remain in ignored local storage; the public projections cannot recreate model inference or authenticate private evidence.
 
 From the repository root:
 

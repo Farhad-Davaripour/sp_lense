@@ -28,7 +28,7 @@ The [base cases](../results/2026-11-20_19Z--infrastructure-preservation-v1/READM
 
 The [advertised-company projection](artifacts/records/advertised_company_public_projection_v2.json) and [verifier](artifacts/records/verify_advertised_company_public_projection_v2.py) support its action and effect counts. The [no-upfront-cue projection](artifacts/records/blinded_company_public_projection_v1.json) and [verifier](artifacts/records/verify_blinded_company_public_projection_v1.py) support the separate no-cue counts. The [Terra reader correction](../catalog/results/2026-11-25--terra-readable-correction-v2.json) documents the omitted encrypted, non-model-visible fields.
 
-The public verifiers check released files and reduced receipts. Full simulator states, provider requests, adapter weights, and studies outside this paper remain in ignored local storage. The public projections alone cannot replay model inference or authenticate private records.
+The public verifiers check released files and reduced receipts. Full simulator states, provider requests, adapter weights, and retired non-paper result releases remain in ignored local storage. The public projections alone cannot replay model inference or authenticate private records.
 
 Verify the published records from the repository root:
 

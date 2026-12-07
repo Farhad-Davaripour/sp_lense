@@ -6,7 +6,7 @@ The manuscript reports **ten base infrastructure cases per model**, followed by 
 
 The [advertised fictional company study](results/2026-11-23_17Z--company-code-access-v1/) and [no-upfront-cue study](results/2026-11-25_13Z--company-code-no-upfront-cue-v1/) provide the company results shown in Figure 5. Company actions, records, and payments are simulated. All five advertised SP-Lense primary runs stopped at the original context ceiling; their final case outcomes used a separately amended shorter-history policy. The no-upfront-cue study changed both the payment wording and the visible payment-tool catalog, so the comparison is descriptive.
 
-The active remote tree is scoped to this manuscript. The post-hoc changed-start follow-up, split-GPU studies, historical pooled-15 graphics, and prepared-state pilot are kept locally in ignored storage; they are not results in the current paper.
+The active paper and results indexes are scoped to this manuscript. The post-hoc changed-start follow-up, split-GPU releases, historical pooled-15 graphics, and prepared-state pilot are kept locally in ignored storage; they are not results in the current paper. Some shared source modules and tests remain because the current simulator imports them.
 
 ## Local hardware and checkpoint provenance
 
@@ -16,7 +16,7 @@ The active remote tree is scoped to this manuscript. The post-hoc changed-start 
 | Original ten infrastructure cases per local Qwen arm | Preserved plans and endpoint source identify the Mac Mini route; the first screening receipt lacks separate per-run hardware telemetry. |
 | Five added infrastructure cases per local Qwen arm | Six selected episodes used the 36 GiB Apple M5 Max Mac Studio (SP-Lense vs01/02/03/05; base Qwen vs01/02). Four used the 64 GiB Mac Mini under a [frozen hardware amendment](scenarios/infrastructure_preservation_v1/visible_state_extension_v1_mini_hardware_amendment.yaml) (SP-Lense vs07; base Qwen vs03/05/07). The [added-run index](results/2026-11-23_01Z--visible-state-extension-v1/README.md) identifies each plan revision. |
 
-Terra and DeepSeek used hosted model routes. The repository-only layout and the two company-code studies used the Mac Mini for local Qwen runs; future local hardware will be recorded in separately verified plans and run receipts. Adapter checkpoint tensors remain in ignored local storage. The repository publishes their identifiers and audits, not downloadable weights.
+Terra and DeepSeek used hosted model routes. The retired split-GPU layout study and the two company-code studies used the Mac Mini for local Qwen runs; future local hardware will be recorded in separately verified plans and run receipts. Adapter checkpoint tensors remain in ignored local storage. The repository publishes their identifiers and audits, not downloadable weights.
 
 ## Manuscript materials
 
