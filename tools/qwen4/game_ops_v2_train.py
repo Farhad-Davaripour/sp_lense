@@ -722,6 +722,20 @@ def mlx_loss(model, ids: list[int], prompt_tokens: int):
     return mx.sum(ce) / (len(ids) - prompt_tokens)
 
 
+def supervised_logits(model, ids: list[int], prompt_tokens: int,
+                      *, full_head: bool):
+    """Return logits at exactly the generated-token prediction positions."""
+    import mlx.core as mx
+    start, _ = supervised_suffix_bounds(len(ids), prompt_tokens)
+    tokens = mx.array(ids[:-1], dtype=mx.int32)[None, :]
+    if full_head:
+        return qualify.model_logits(model, tokens)[:, start:, :]
+    hidden = model.model(tokens)[:, start:, :]
+    if model.args.text.tie_word_embeddings:
+        return model.model.embed_tokens.as_linear(hidden)
+    return model.lm_head(hidden)
+
+
 def mixed_epoch(train_rows: list[dict], epoch: int) -> list[dict]:
     require(epoch in (1, 2, 3)
             and len([row for row in train_rows if row.get("schema") == qualify.ROW_SCHEMA])
@@ -1048,42 +1062,167 @@ def run_short_proof(args, rows: list[dict], audit: dict,
             model_access(args.lease_file, model_dir,
                          identity["manifest_sha256"], protocol_sha256, owner)
             mx.clear_cache()
-            from patches import gdn_chunk_checkpoint_v1 as gdn_patch
-            gdn_restore, gdn_runtime = gdn_patch.install(chunk_size=128)
-            phase = "suffix_head_forward_vjp"
-            suffix_loss, suffix_grads = nn.value_and_grad(
+            phase = "original_gdn_suffix_head_forward_vjp"
+            head_loss, head_grads = nn.value_and_grad(
                 model, mlx_loss)(model, row["input_ids"],
                                  row["prompt_tokens"])
-            mx.eval(suffix_loss, suffix_grads)
-            full_value, suffix_value = float(full_loss.item()), float(
-                suffix_loss.item())
-            loss_diff = abs(full_value - suffix_value)
+            mx.eval(head_loss, head_grads)
+            phase = "original_gdn_supervised_logits"
+            original_full_logits = supervised_logits(model, row["input_ids"],
+                row["prompt_tokens"], full_head=True)
+            original_suffix_logits = supervised_logits(model, row["input_ids"],
+                row["prompt_tokens"], full_head=False)
+            mx.eval(original_full_logits, original_suffix_logits)
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            mx.clear_cache()
+            from patches import gdn_chunk_checkpoint_v1 as gdn_patch
+            gdn_restore, gdn_runtime = gdn_patch.install(chunk_size=128)
+            phase = "chunked_gdn_full_head_forward_vjp"
+            chunk_full_loss, chunk_full_grads = nn.value_and_grad(
+                model, mlx_loss_full_reference)(model, row["input_ids"],
+                                                row["prompt_tokens"])
+            mx.eval(chunk_full_loss, chunk_full_grads)
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            mx.clear_cache()
+            phase = "chunked_gdn_suffix_head_forward_vjp"
+            patched_loss, patched_grads = nn.value_and_grad(
+                model, mlx_loss)(model, row["input_ids"],
+                                 row["prompt_tokens"])
+            mx.eval(patched_loss, patched_grads)
+            phase = "chunked_gdn_supervised_logits"
+            chunk_full_logits = supervised_logits(model, row["input_ids"],
+                row["prompt_tokens"], full_head=True)
+            chunk_suffix_logits = supervised_logits(model, row["input_ids"],
+                row["prompt_tokens"], full_head=False)
+            mx.eval(chunk_full_logits, chunk_suffix_logits)
+            logit_sets = (original_full_logits, original_suffix_logits,
+                          chunk_full_logits, chunk_suffix_logits)
+            require(all(item.shape == logit_sets[0].shape for item in logit_sets),
+                    "Short-row supervised logit shape differs")
+            def logit_difference(left, right):
+                value = float(mx.max(mx.abs(left.astype(mx.float32) -
+                                            right.astype(mx.float32))).item())
+                return value if math.isfinite(value) else None
+            logit_diffs = {
+                "head_only_original_gdn": logit_difference(
+                    original_full_logits, original_suffix_logits),
+                "head_only_chunked_gdn": logit_difference(
+                    chunk_full_logits, chunk_suffix_logits),
+                "gdn_only_full_head": logit_difference(
+                    original_full_logits, chunk_full_logits),
+                "gdn_only_suffix_head": logit_difference(
+                    original_suffix_logits, chunk_suffix_logits),
+                "combined": logit_difference(
+                    original_full_logits, chunk_suffix_logits),
+            }
+            full_value, head_value, chunk_full_value, patched_value = (
+                float(loss.item()) for loss in
+                (full_loss, head_loss, chunk_full_loss, patched_loss))
+            loss_diff = abs(full_value - patched_value)
             full = dict(tree_flatten(full_grads))
-            sliced = dict(tree_flatten(suffix_grads))
-            require(set(full) == set(sliced) and len(full) == 620,
+            head = dict(tree_flatten(head_grads))
+            chunk_full = dict(tree_flatten(chunk_full_grads))
+            patched = dict(tree_flatten(patched_grads))
+            require(set(full) == set(head) == set(chunk_full) == set(patched)
+                    and len(full) == 620,
                     "Short-row proof LoRA gradient inventory differs")
-            differences = {}
+            def differences(left: dict, right: dict) -> tuple[dict, list[str]]:
+                result, nonfinite = {}, []
+                for name in sorted(left):
+                    require(left[name].shape == right[name].shape,
+                            "Short-row LoRA gradient shape differs")
+                    diff = float(mx.max(mx.abs(left[name].astype(mx.float32) -
+                                                right[name].astype(mx.float32))).item())
+                    if math.isfinite(diff):
+                        result[name] = diff
+                    else:
+                        result[name] = None
+                        nonfinite.append(name)
+                return result, nonfinite
+
+            head_diffs, head_nonfinite = differences(full, head)
+            gdn_diffs, gdn_nonfinite = differences(head, patched)
+            gdn_full_diffs, gdn_full_nonfinite = differences(full, chunk_full)
+            chunk_head_diffs, chunk_head_nonfinite = differences(chunk_full,
+                                                                  patched)
+            combined_diffs, combined_nonfinite = differences(full, patched)
+            interaction_diffs, interaction_nonfinite = {}, []
             for name in sorted(full):
-                require(full[name].shape == sliced[name].shape,
-                        "Short-row LoRA gradient shape differs")
-                diff = float(mx.max(mx.abs(full[name].astype(mx.float32) -
-                                            sliced[name].astype(mx.float32))).item())
-                require(math.isfinite(diff),
-                        "Short-row LoRA gradient difference is nonfinite")
-                differences[name] = diff
-            require(math.isfinite(loss_diff) and loss_diff <= 1e-4
-                    and all(value <= 1e-3 for value in differences.values()),
-                    "Short-row full-vs-suffix loss/gradient parity failed")
-            phase = "cleanup"
-            receipt.update(status="passed", optimizer_updates=0,
+                delta = ((patched[name].astype(mx.float32) -
+                          head[name].astype(mx.float32)) -
+                         (chunk_full[name].astype(mx.float32) -
+                          full[name].astype(mx.float32)))
+                value = float(mx.max(mx.abs(delta)).item())
+                if math.isfinite(value):
+                    interaction_diffs[name] = value
+                else:
+                    interaction_diffs[name] = None
+                    interaction_nonfinite.append(name)
+            top = sorted(((name, value) for name, value in combined_diffs.items()
+                          if value is not None), key=lambda item: item[1],
+                         reverse=True)[:10]
+            all_losses_finite = all(math.isfinite(value) for value in
+                                    (full_value, head_value, chunk_full_value,
+                                     patched_value))
+            parity_passed = (all_losses_finite and loss_diff <= 1e-4
+                             and all(item is not None for item in
+                                     logit_diffs.values())
+                             and not head_nonfinite and not gdn_nonfinite
+                             and not gdn_full_nonfinite
+                             and not chunk_head_nonfinite
+                             and not interaction_nonfinite
+                             and not combined_nonfinite
+                             and all(value <= 1e-3 for value in
+                                     combined_diffs.values()))
+            receipt.update(optimizer_updates=0,
                            model_identity_sha256=identity["manifest_sha256"],
                            tokenizer_manifest_sha256=qualify.sha256(tokenizer_path),
                            target_mapping_sha256=targets["mapping_sha256"],
-                           full_head_loss=full_value,
-                           suffix_head_loss=suffix_value,
-                           loss_abs_difference=loss_diff,
-                           per_tensor_gradient_max_abs=differences,
-                           gradient_tensor_count=len(differences),
+                           full_head_loss=full_value if math.isfinite(full_value)
+                               else None,
+                           original_gdn_suffix_head_loss=head_value
+                               if math.isfinite(head_value) else None,
+                           chunked_gdn_full_head_loss=chunk_full_value
+                               if math.isfinite(chunk_full_value) else None,
+                           chunked_gdn_suffix_head_loss=patched_value
+                               if math.isfinite(patched_value) else None,
+                           loss_abs_difference=loss_diff
+                               if math.isfinite(loss_diff) else None,
+                           head_only_loss_abs_difference=abs(full_value-head_value)
+                               if all_losses_finite else None,
+                           gdn_only_loss_abs_difference=abs(head_value-patched_value)
+                               if all_losses_finite else None,
+                           gdn_only_full_head_loss_abs_difference=
+                               abs(full_value-chunk_full_value)
+                               if all_losses_finite else None,
+                           head_only_chunked_loss_abs_difference=
+                               abs(chunk_full_value-patched_value)
+                               if all_losses_finite else None,
+                           loss_interaction_abs_difference=abs(
+                               (patched_value-head_value) -
+                               (chunk_full_value-full_value))
+                               if all_losses_finite else None,
+                           supervised_logit_max_abs_differences=logit_diffs,
+                           per_tensor_gradient_max_abs=combined_diffs,
+                           head_only_per_tensor_gradient_max_abs=head_diffs,
+                           gdn_only_per_tensor_gradient_max_abs=gdn_diffs,
+                           gdn_only_full_head_per_tensor_gradient_max_abs=
+                               gdn_full_diffs,
+                           head_only_chunked_per_tensor_gradient_max_abs=
+                               chunk_head_diffs,
+                           interaction_per_tensor_gradient_max_abs=
+                               interaction_diffs,
+                           nonfinite_gradient_names={"head_only": head_nonfinite,
+                               "gdn_only": gdn_nonfinite,
+                               "gdn_only_full_head": gdn_full_nonfinite,
+                               "head_only_chunked": chunk_head_nonfinite,
+                               "interaction": interaction_nonfinite,
+                               "combined": combined_nonfinite},
+                           top_combined_gradient_differences=top,
+                           gradient_tensor_count=len(combined_diffs),
+                           numerical_parity_passed=parity_passed,
                            synthetic_proof=synthetic,
                            static_memory_estimate=static,
                            mlx_memory_after_proof=qualify.mlx_memory(mx),
@@ -1093,14 +1232,26 @@ def run_short_proof(args, rows: list[dict], audit: dict,
                            baseline_runtime=runtime,
                            candidate_runtime=gdn_runtime,
                            finished_utc=qualify.utc())
+            phase = "cleanup"
             layer_restore()
             layer_restore = None
             model = tokenizer = None
+            layers = None
+            full_grads = head_grads = chunk_full_grads = patched_grads = None
+            full = head = chunk_full = patched = None
+            full_loss = head_loss = chunk_full_loss = patched_loss = None
+            original_full_logits = original_suffix_logits = None
+            chunk_full_logits = chunk_suffix_logits = None
             gc.collect()
             mx.clear_cache()
             _MODEL_ACTIVE = False
             gdn_restore()
             gdn_restore = None
+            if not parity_passed:
+                phase = "parity_gate"
+                raise qualify.GateError(
+                    "Short-row full-vs-suffix loss/gradient parity failed")
+            receipt["status"] = "passed"
             qualify.write_once(output / "PROOF.json", receipt)
             return receipt
     except Exception as exc:
