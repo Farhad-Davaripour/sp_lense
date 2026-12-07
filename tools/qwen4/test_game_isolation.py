@@ -1,5 +1,10 @@
 """Pure CPU isolation-verdict tests; never load a model or Game."""
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import game_inference
 import game_isolation as isolation
@@ -49,6 +54,108 @@ def verify(rows):
 
 
 class IsolationTests(unittest.TestCase):
+    def test_saved_isolation_receipt_binds_memory_samples_and_pids(self):
+        with tempfile.TemporaryDirectory(dir=isolation.qualify.STUDY_LOCAL) as folder:
+            root = Path(folder)
+            attempt = root / "attempt_0001"
+            watchdog_dir = attempt / "_watchdog"
+            watchdog_dir.mkdir(parents=True)
+            base_path, tuned_path = root / "base.json", root / "adapter.json"
+            base_path.write_text("{}")
+            tuned_path.write_text("{}")
+            selection = root / "SELECTION.json"
+            selection.write_text("{}")
+            metadata = {"schema": isolation.ATTEMPT_SCHEMA,
+                        "attempt_id": "attempt_0001",
+                        "game_protocol_sha256": game_inference.PROTOCOL_SHA256,
+                        "isolation_protocol_sha256": isolation.sha(
+                            isolation.SPEC_PATH.read_bytes()),
+                        "reviewed_retry_reason": None}
+            (attempt / "ATTEMPT.json").write_bytes(
+                isolation.game_case.json_bytes(metadata))
+            rows = probes()
+            probe_hashes, guard_hashes = {}, {}
+            for role in isolation.ROLES:
+                tuned = role == "adapter"
+                binding = tuned_path if tuned else base_path
+                output = attempt / (role + ".json")
+                output.write_bytes(isolation.game_case.json_bytes(rows[role]))
+                probe_hashes[role] = isolation.sha(output.read_bytes())
+                prefix = watchdog_dir / f"isolation_{role}_{binding.stem}"
+                samples = prefix.with_suffix(".samples.jsonl")
+                stdout = prefix.with_suffix(".stdout.log")
+                stderr = prefix.with_suffix(".stderr.log")
+                for file, data in ((samples, b"sample\n"),
+                                   (stdout, b""), (stderr, b"")):
+                    file.write_bytes(data)
+                guard_receipt = {
+                    "schema": isolation.game_memory_watchdog.RECEIPT_SCHEMA,
+                    "status": "child_exited", "stop_reason": None,
+                    "child_exit_code": 0, "worker_kind": "isolation_probe",
+                    "isolation_role": role, "child_pid": rows[role]["pid"],
+                    "policy_sha256": isolation.sha(
+                        isolation.game_memory_watchdog.POLICY_PATH.read_bytes()),
+                    "source_sha256": isolation.sha(Path(
+                        isolation.game_memory_watchdog.__file__).read_bytes()),
+                    "worker_script": str(Path(isolation.__file__).resolve()),
+                    "binding_path": str(binding.resolve()),
+                    "isolation_output": str(output.resolve()),
+                    "isolation_attempt_id": "attempt_0001",
+                    "baseline_free_percent": 90,
+                    "maximum_swap_growth_mb": 0,
+                    "samples_sha256": isolation.sha(samples.read_bytes()),
+                    "stdout_sha256": isolation.sha(stdout.read_bytes()),
+                    "stderr_sha256": isolation.sha(stderr.read_bytes()),
+                }
+                guard_path = prefix.with_suffix(".watchdog.json")
+                guard_path.write_bytes(isolation.game_case.json_bytes(guard_receipt))
+                guard_hashes[role] = isolation.sha(guard_path.read_bytes())
+            receipt = isolation.verify_probes(rows,
+                base_binding_sha256=BASE_BINDING,
+                adapter_binding_sha256=ADAPTER_BINDING,
+                adapter_sha256=ADAPTER,
+                selection_sha256=isolation.qualify.sha256(selection),
+                isolation_protocol_sha256=SPEC_SHA)
+            receipt.update(probe_sha256=probe_hashes,
+                           watchdog_receipt_sha256=guard_hashes,
+                           attempt_id="attempt_0001",
+                           attempt_manifest_sha256=isolation.sha(
+                               (attempt / "ATTEMPT.json").read_bytes()))
+            receipt_path = attempt / "RECEIPT.json"
+            receipt_path.write_bytes(isolation.game_case.json_bytes(receipt))
+            def bound(path, arm):
+                if arm == "qwen4_base":
+                    return {}, SimpleNamespace(binding_sha256=BASE_BINDING,
+                        adapter_sha256=None)
+                return {"adapter": {"selection_path": str(selection)}}, \
+                    SimpleNamespace(binding_sha256=ADAPTER_BINDING,
+                                    adapter_sha256=ADAPTER)
+            with patch.object(isolation, "EVIDENCE_ROOT", root), \
+                 patch.object(isolation, "_binding", side_effect=bound):
+                self.assertEqual(isolation.verify_saved_receipt(
+                    base_path, tuned_path, receipt_path), receipt)
+                (watchdog_dir / "isolation_base_first_base.samples.jsonl").write_bytes(
+                    b"tampered\n")
+                with self.assertRaisesRegex(ValueError, "sample or log bytes changed"):
+                    isolation.verify_saved_receipt(base_path, tuned_path, receipt_path)
+
+    def test_memory_stopped_probe_blocks_isolation_receipt_and_game(self):
+        with tempfile.TemporaryDirectory(dir=isolation.qualify.STUDY_LOCAL) as folder:
+            evidence = Path(folder)
+            verified = SimpleNamespace(identity_manifest_sha256="same")
+            with patch.object(isolation, "EVIDENCE_ROOT", evidence), \
+                 patch.object(isolation, "fixed_prompt", return_value=([{}], [248068])), \
+                 patch.object(isolation, "_binding", return_value=({}, verified)), \
+                 patch.object(isolation.game_memory_watchdog,
+                              "launch_guarded_isolation",
+                              return_value={"status": "parent_memory_stop",
+                                            "exit_code": -15}) as launcher:
+                with self.assertRaisesRegex(ValueError, "Isolation child did not complete"):
+                    isolation.run_three(Path(folder) / "base.json",
+                        Path(folder) / "adapter.json", attempt_id="attempt_0001")
+                launcher.assert_called_once()
+            self.assertFalse((evidence / "attempt_0001" / "RECEIPT.json").exists())
+
     def test_attempts_are_immutable_and_later_attempts_need_reason(self):
         self.assertEqual(isolation.attempt_directory("attempt_0001").name,
                          "attempt_0001")

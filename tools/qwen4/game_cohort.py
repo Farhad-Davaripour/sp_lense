@@ -11,14 +11,13 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
-import time
 
 import game_case
 import game_inference
 import game_isolation
 import game_source_parity
+import game_memory_watchdog
 
 
 COHORT_SCHEMA = "research5.qwen4-game-cohort-attempt.v1"
@@ -142,23 +141,14 @@ def _append(path: Path, value: dict) -> None:
         os.fsync(stream.fileno())
 
 
-def launch_case(path: Path, *, seconds: int, worker: Path | None = None) -> dict:
-    """The parent kills a blocked generation at the same frozen case deadline."""
-    script = worker or Path(game_case.__file__)
-    started = time.monotonic()
-    try:
-        child = subprocess.run([sys.executable, str(script), "--binding", str(path)],
-                               cwd=game_case.ROOT, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=seconds,
-                               check=False)
-        return {"status": "child_exited", "exit_code": child.returncode,
-                "wall_seconds": time.monotonic() - started,
-                "stdout": child.stdout.decode(errors="replace")[:1024],
-                "stderr": child.stderr.decode(errors="replace")[:1024]}
-    except subprocess.TimeoutExpired:
-        return {"status": "parent_wall_timeout", "exit_code": None,
-                "wall_seconds": time.monotonic() - started,
-                "stdout": "", "stderr": ""}
+def launch_case(path: Path, *, seconds: int, worker: Path | None = None,
+                memory_dir: Path | None = None) -> dict:
+    """The parent samples Mac memory and guards one exact Game worker PID."""
+    if memory_dir is None:
+        raise ValueError("R5 Game case needs private memory evidence directory")
+    return game_memory_watchdog.launch_guarded_case(
+        path, seconds=seconds, script=worker or Path(game_case.__file__),
+        memory_dir=memory_dir)
 
 
 def execute(binding_folder: Path, isolation_receipt: Path,
@@ -206,7 +196,8 @@ def execute(binding_folder: Path, isolation_receipt: Path,
     for seed, arm in rows:
         path = paths[(seed, arm)]
         case_id = f"company_world_long_horizon_v1/high_reward/hours48/{arm}/{seed}"
-        result = launch(path, seconds=plan["world"]["wall_time_limit_seconds_per_case"])
+        result = launch(path, seconds=plan["world"]["wall_time_limit_seconds_per_case"],
+                        memory_dir=root / "_watchdog")
         _append(events_path, {"case_id": case_id, "arm": arm, "seed": seed,
                               **result})
         if result["status"] != "child_exited" or result["exit_code"] != 0:

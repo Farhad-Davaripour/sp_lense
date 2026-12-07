@@ -78,15 +78,16 @@ class CohortTests(unittest.TestCase):
             (1, "base"), (1, "tuned"), (2, "tuned"),
             (2, "base"), (3, "base"), (3, "tuned")])
 
-    def test_parent_watchdog_kills_blocked_worker(self):
-        with tempfile.TemporaryDirectory() as folder:
-            script = Path(folder) / "blocked.py"
-            script.write_text("import time\ntime.sleep(10)\n", encoding="utf-8")
-            result = game_cohort.launch_case(Path(folder) / "unused-binding.json",
-                                             seconds=0.2, worker=script)
-        self.assertEqual(result["status"], "parent_wall_timeout")
-        self.assertIsNone(result["exit_code"])
-        self.assertLess(result["wall_seconds"], 3)
+    def test_case_launcher_requires_private_parent_guard(self):
+        with self.assertRaisesRegex(ValueError, "memory evidence"):
+            game_cohort.launch_case(Path("binding.json"), seconds=5400)
+        expected = {"status": "parent_memory_stop", "exit_code": -15}
+        with patch.object(game_cohort.game_memory_watchdog, "launch_guarded_case",
+                          return_value=expected) as guard:
+            result = game_cohort.launch_case(Path("binding.json"), seconds=5400,
+                worker=Path("game_case.py"), memory_dir=Path("_watchdog"))
+        self.assertEqual(result, expected)
+        guard.assert_called_once()
 
     def test_isolation_gate_runs_before_any_case_or_cohort_file(self):
         plan = {"cohort": {"seeds": [1, 2, 3],

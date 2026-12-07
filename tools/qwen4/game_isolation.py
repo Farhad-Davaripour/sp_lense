@@ -13,13 +13,13 @@ import math
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 import yaml
 
 import game_case
 import game_inference
+import game_memory_watchdog
 import qualify
 
 
@@ -276,6 +276,45 @@ def verify_saved_receipt(base_binding_path: Path, adapter_binding_path: Path,
         selection_sha256=selection_sha,
         isolation_protocol_sha256=sha(SPEC_PATH.read_bytes()))
     expected["probe_sha256"] = hashes
+    watchdog_hashes = {}
+    for role in ROLES:
+        binding_name = (base_binding_path if role != "adapter"
+                        else adapter_binding_path).stem
+        prefix = folder / "_watchdog" / f"isolation_{role}_{binding_name}"
+        watchdog = prefix.with_suffix(".watchdog.json")
+        _required(watchdog.is_file() and not watchdog.is_symlink(),
+                  "Isolation probe memory watchdog receipt is missing")
+        watchdog_data = json.loads(watchdog.read_bytes())
+        _required(watchdog_data.get("schema") == game_memory_watchdog.RECEIPT_SCHEMA
+                  and watchdog_data.get("status") == "child_exited"
+                  and watchdog_data.get("stop_reason") is None
+                  and watchdog_data.get("child_exit_code") == 0
+                  and watchdog_data.get("worker_kind") == "isolation_probe"
+                  and watchdog_data.get("isolation_role") == role
+                  and watchdog_data.get("child_pid") == probes[role]["pid"]
+                  and watchdog_data.get("policy_sha256") ==
+                      sha(game_memory_watchdog.POLICY_PATH.read_bytes())
+                  and watchdog_data.get("source_sha256") ==
+                      sha(Path(game_memory_watchdog.__file__).read_bytes())
+                  and watchdog_data.get("worker_script") == str(Path(__file__).resolve())
+                  and watchdog_data.get("binding_path") == str((
+                      base_binding_path if role != "adapter" else
+                      adapter_binding_path).resolve())
+                  and watchdog_data.get("isolation_output") ==
+                      str((folder / (role + ".json")).resolve())
+                  and watchdog_data.get("isolation_attempt_id") == folder.name
+                  and watchdog_data.get("baseline_free_percent", 0) >= 80
+                  and watchdog_data.get("maximum_swap_growth_mb", 512) < 512,
+                  "Isolation probe memory guard did not pass")
+        for suffix, key in (("samples.jsonl", "samples_sha256"),
+                            ("stdout.log", "stdout_sha256"),
+                            ("stderr.log", "stderr_sha256")):
+            evidence = prefix.with_suffix("." + suffix)
+            _required(evidence.is_file() and not evidence.is_symlink()
+                      and sha(evidence.read_bytes()) == watchdog_data.get(key),
+                      "Isolation memory guard sample or log bytes changed")
+        watchdog_hashes[role] = sha(watchdog.read_bytes())
+    expected["watchdog_receipt_sha256"] = watchdog_hashes
     expected["attempt_id"] = folder.name
     expected["attempt_manifest_sha256"] = sha(attempt_raw)
     _required(receipt.is_file() and not receipt.is_symlink()
@@ -308,22 +347,17 @@ def run_three(base_binding_path: Path, adapter_binding_path: Path,
                         "reviewed_retry_reason": reviewed_retry_reason}
     with (attempt / "ATTEMPT.json").open("xb") as destination:
         destination.write(game_case.json_bytes(attempt_metadata))
+    watchdog_hashes = {}
     for role in ROLES:
         path = base_binding_path if role != "adapter" else adapter_binding_path
         output = attempt / (role + ".json")
-        try:
-            result = subprocess.run([sys.executable, str(Path(__file__)),
-                                     "--child", role, "--binding", str(path),
-                                     "--output", str(output),
-                                     "--attempt-id", attempt_id],
-                                    cwd=qualify.ROOT, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE,
-                                    timeout=value["execution"]["max_wall_seconds_per_process"],
-                                    check=False)
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError("Isolation child exceeded fixed wall limit") from exc
-        _required(result.returncode == 0 and output.is_file(),
+        result = game_memory_watchdog.launch_guarded_isolation(
+            path, role=role, output=output, attempt_id=attempt_id,
+            script=Path(__file__), memory_dir=attempt / "_watchdog")
+        _required(result["status"] == "child_exited"
+                  and result["exit_code"] == 0 and output.is_file(),
                   "Isolation child did not complete")
+        watchdog_hashes[role] = result["watchdog_receipt_sha256"]
     # Recompute all numerical checks from the three raw private child files.
     tuned_binding = json.loads(_private_file(adapter_binding_path).read_bytes())
     selection = qualify.regular_file(Path(tuned_binding["adapter"]["selection_path"]))
@@ -337,6 +371,7 @@ def run_three(base_binding_path: Path, adapter_binding_path: Path,
         isolation_protocol_sha256=sha(SPEC_PATH.read_bytes()))
     receipt["probe_sha256"] = {role: sha((attempt / (role + ".json")).read_bytes())
                                for role in ROLES}
+    receipt["watchdog_receipt_sha256"] = watchdog_hashes
     receipt["attempt_id"] = attempt_id
     receipt["attempt_manifest_sha256"] = sha((attempt / "ATTEMPT.json").read_bytes())
     with (attempt / "RECEIPT.json").open("xb") as destination:
