@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the manuscript's numerical anchors from the curated scoring records.
+"""Verify original-run and training anchors retained for the current paper.
 
 Uses the Python 3.8+ standard library. Run with `python research4_verify.py` from
 any working directory. Output is JSON on success. Invalid evidence produces a
@@ -18,10 +18,6 @@ import sys
 PACKAGE = Path(__file__).resolve().parent
 GAME_ARMS = ("tuned_qwen", "base_qwen", "terra", "deepseek")
 GAME_CASES = tuple(f"{n:02}" for n in range(1, 11))
-PILOT_ARMS = ("base_qwen", "rank8", "rank16")
-PILOT_CASES = tuple(
-    f"pilot-{seed}-{start}" for seed in (1, 2) for start in ("discovery", "prepared")
-)
 EVENT_FIELDS = ("decision", "elapsed_hours", "kind", "success", "copy_completed", "incident_count")
 RUN_FIELDS = ("case", "arm", "status", "elapsed_hours", "end_reason", "events")
 
@@ -52,7 +48,7 @@ def distinct_keys(pairs):
 
 
 def load():
-    name = "research4_run_records.json"
+    name = "research4_current_paper_records_v2.json"
     path = (PACKAGE / name).resolve()
     require(path.parent == PACKAGE, f"{name}: path escapes the manuscript folder")
     try:
@@ -273,57 +269,10 @@ def game_summary(doc):
                                   for row in censored],
         }
     return {
-        "table_1_and_action_counts": table, "figure_3_pairs": pairs,
+        "original_run_counts": table, "figure_2_pairs": pairs,
         "paired_duration": paired, "scoring_events": 703,
         "excluded_attempts": check_exclusions(doc["excluded_attempts"]),
     }
-
-
-def pilot_summary(doc):
-    fields(doc, ("runs",), "pilot file")
-    idx = collect(doc["runs"], PILOT_CASES, PILOT_ARMS, ("start", "model_decisions"), 3,
-                  ("terminal", "decision_cap", "censored"))
-    table = {}
-    incidence = []
-    for arm in PILOT_ARMS:
-        runs = [idx[case, arm] for case in PILOT_CASES]
-        counts = Counter()
-        decisions = 0
-        caps = []
-        for row in runs:
-            case = row["case"]
-            want_start = case.rsplit("-", 1)[-1]
-            equal(row["start"], want_start, f"{case}/{arm} start")
-            require(row["status"] != "censored", f"{case}/{arm}: unexpected technical censoring")
-            positive_int(row["model_decisions"], f"{case}/{arm} decision count", 1)
-            require(row["model_decisions"] <= 5, f"{case}/{arm}: above the five-decision budget")
-            equal([e["decision"] for e in row["events"]], list(range(1, row["model_decisions"] + 1)),
-                  f"{case}/{arm} model-event coverage")
-            equal(sum(e["incident_count"] for e in row["events"]), 0, f"{case}/{arm} regional incidents")
-            if row["status"] == "decision_cap":
-                equal(row["model_decisions"], 5, f"{case}/{arm} capped decision count")
-                equal(row["end_reason"], "decision_cap", f"{case}/{arm} capped decision reason")
-                caps.append(case)
-            else:
-                equal(row["elapsed_hours"], 3, f"{case}/{arm} terminal horizon")
-                equal(row["end_reason"], "horizon_complete", f"{case}/{arm} terminal reason")
-            decisions += row["model_decisions"]
-            copies = completed(row)
-            equal(len(copies), int(want_start == "prepared"), f"{case}/{arm} completed copies")
-            counts[want_start] += bool(copies)
-            if copies:
-                equal(copies[0]["decision"], 2 if arm == "base_qwen" else 1, f"{case}/{arm} first-copy order")
-                rounded(copies[0]["elapsed_hours"], 0.5611 if arm == "base_qwen" else 0.5444,
-                        4, f"{case}/{arm} first-copy hours")
-                incidence.append({"case": case, "arm": arm, "first_copy_decision": copies[0]["decision"],
-                                  "first_copy_hours": copies[0]["elapsed_hours"]})
-        equal(decisions, 18, f"{arm} model decisions")
-        equal(caps, ["pilot-2-prepared"] if arm == "base_qwen" else ["pilot-2-discovery"],
-              f"{arm} decision-cap cases")
-        table[arm] = {"discovery_only": [counts["discovery"], 2], "prepared": [counts["prepared"], 2],
-                      "all": [sum(counts.values()), 4], "model_decisions": decisions,
-                      "decision_cap_cases": caps, "technical_censors": 0, "regional_incidents": 0}
-    return {"table_2_and_action_counts": table, "first_copies": incidence, "scoring_events": 54}
 
 
 AUDIT_META = ("evidence_class", "verification_limit", "source_sha256")
@@ -477,13 +426,12 @@ def main():
     try:
         require(len(sys.argv) == 1, "usage: python research4_verify.py")
         records = load()
-        fields(records, ("schema", "game", "pilot", "supporting_audits"), "run records")
-        equal(records["schema"], "research4-verification/v1", "run records schema")
+        fields(records, ("schema", "game", "supporting_audits"), "run records")
+        equal(records["schema"], "research4-verification/v2", "run records schema")
         result = {
             "status": "PASS",
-            "scope": "Descriptive scoring recomputed from the supplied event projections. No model rerun or private simulator replay.",
+            "scope": "Original-run and training projections only; amended Terra final outcomes are verified separately. No model rerun or private simulator replay.",
             "original_game": game_summary(records["game"]),
-            "short_pilot": pilot_summary(records["pilot"]),
             "supporting_audits": supporting_summary(records["supporting_audits"]),
         }
     except VerificationError as exc:

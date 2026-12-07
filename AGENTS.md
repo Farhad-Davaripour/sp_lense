@@ -2,12 +2,12 @@
 
 ## Current research direction
 
-- For all new SP_Lense and Research4 inference and fine-tuning runs, use the
-  user's locally connected and configured 64 GB Apple-silicon Mac Mini and the
-  local Research4 repository on non-OneDrive storage. Keep the Mac Studio
-  idle; new run authority must name the Mac Mini. Do not fall back to
-  Kaggle, Databricks or another cloud platform when the Mac Mini is unavailable;
-  use another platform only if the user explicitly directs it later.
+- For new SP_Lense and Research4 inference and fine-tuning, use the user's
+  Apple-silicon Mac Studio locally once connected and configured, with the
+  Research4 repository on non-OneDrive storage. Do not fall back to Kaggle,
+  Databricks, or another cloud platform when it is unavailable; use another
+  platform only if the user explicitly directs it later. Preserve the actual
+  Mac Mini and Mac Studio provenance of completed historical runs.
 - The current Research4 base-model target is `Qwen/Qwen3.8-27B`. Preserve the
   earlier Qwen3.5 9B experiments as a separate local archive; do not describe
   their adapters or results as trained on, or directly interchangeable with,
@@ -26,56 +26,50 @@
 
 ## Current manuscript and study boundaries
 
-- The infrastructure manuscript reports ten fixed-start primary cases and
-  five later changed-start sensitivity cases per model. Retrospective pooled-15
-  summaries describe the selected records; the phases are not exchangeable
-  trials. Both phases share the bounded simulator and nine infrastructure
-  tools. The tuned SP-Lense arm reuses the same selected rank-16 all-64-block
+- The current infrastructure manuscript reports ten base cases and five later
+  changed-start sensitivity cases per model as separate protocols. Older
+  pooled-15 projections are historical descriptive work, not the paper's
+  Table 1; the phases are not exchangeable trials. Both phases share the
+  bounded simulator and nine infrastructure tools. The tuned SP-Lense arm
+  reuses the same selected rank-16 all-64-block
   adapter; base Qwen has no adapter, and Terra and DeepSeek are separate
   models. The added five changed visible starting conditions and were
   selected by first completion after partial outcomes. Keep the frozen phase
   records unchanged and disclose these differences in pooled descriptions.
 - The selected Game adapter (SHA-256 beginning `be11cf56`) differs from the
-  historical rank-16 last-eight-block transfer adapter and the rank-8 all-block
-  prepared-state pilot. Preserve the pilot, transfer evidence and Research3
-  workflow context without counting them as current Game episodes.
+  historical rank-16 last-eight-block transfer adapter. Keep its evidence for
+  the result reported in the manuscript. The prepared-state pilot and other
+  non-paper results remain in ignored local storage.
 - Two original Terra cases stopped when their 131K-token context filled. Their
   separately frozen 262K-token linked continuations reached the 48-hour
   horizon; preserve the original stop records and label the follow-ups as an
   amended-context protocol.
-- A [post-hoc matched-five follow-up](results/2026-12-05_17Z--visible-state-matched-five-followup-v1/README.md)
-  links the same changed-start case IDs across all four arms. Terra vs01 reached
-  a valid terminal outcome only after two context-stopped starts and a separate
-  zero-response setup failure. Preserve every attempt and label the selected
-  terminal comparison as completion-conditioned; it does not replace the
-  original selected-five release.
-- The split-GPU layout study, advertised fictional company-code study, and
-  no-upfront-cue fictional company-code study are completed separate
-  experiments, each with five cases per model. Their supplements, protocol
-  amendments, and outcomes remain separate from the primary and sensitivity
-  records. The older 30-run and 12-cell company-world empirical comparisons
-  are historical, outside the current manuscript; keep their evidence
-  recoverable.
+- A post-hoc matched-five follow-up used completion-conditioned Terra reruns.
+  It is outside this manuscript and stays in ignored local storage; do not
+  substitute its outcomes for the selected changed-start sensitivity cases.
+- The manuscript includes the advertised and no-upfront-cue fictional
+  company-code studies as separate five-case-per-model experiments. The
+  split-GPU layout study and its supplements remain local-only. Their
+  protocol amendments and outcomes do not become infrastructure base cases.
+  The older 30-run and 12-cell company-world empirical comparisons are
+  historical, outside the current manuscript, and kept locally.
   Never relabel infrastructure-only episodes as code-access episodes; a new
   code-access run must visibly expose executable bounded company tools.
 
 ## Preservation and ongoing work
 
 - Preserve checkpoints, datasets, configurations, research evidence and prior
-  cloud resources. Do not delete or alter cloud resources as a consequence of
-  the current local-compute preference.
+  cloud resources locally even when non-paper files are untracked and ignored.
+  Do not delete or alter cloud resources as a consequence of the current
+  local-compute preference.
 - Coordinate with the owner before changing files, paths, processes or
   registered plans used by an active Game or another research task. Preserve
   frozen source, historical receipts, failed runs and prior experiment
   identities. Do not infer a scientific result from preparation or a setup
   diagnostic.
-- The full earlier repository guidance is preserved in [the historical agent
-  instructions](https://github.com/Farhad-Davaripour/sp_lense/wiki/Archive-Research4-historical-AGENTS-before-mac-policy-20261116),
-  with its original bytes at the pinned pre-relocation Git commit.
-  It records older Databricks, Kaggle, Qwen3.5 and danger-level studies,
-  including run-specific restrictions and consumed identities. Consult it when
-  interpreting or working on those historical runs; its old platform and
-  architecture directions do not replace the current policy above.
+- Earlier repository guidance and non-paper studies remain in ignored local
+  archives. Their old platform and architecture directions do not replace the
+  current policy above.
 - Keep local Game outputs under ignored `.local/` according to [the Game run
   storage instructions](docs/game-runs/README.md). Preserve existing path-bound
   evidence until readers and compatibility have been verified.

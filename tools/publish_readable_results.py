@@ -510,17 +510,20 @@ def _root_readme(original: list[Conversation], extension: list[Conversation], sn
     in_progress = any(counts[arm] < 5 for arm in EXTENSION_ARMS)
     lines = [
         "# Research4 selected Game conversations", "",
-        "This directory publishes selected readable Game conversations for the Research4 infrastructure paper and separate follow-up studies. Each YAML presents recorded prompts, any readable reasoning that was recorded, model outputs, tool outcomes, and resource changes.", "",
+        "This directory publishes readable conversations supporting the current Research4 paper. Each YAML presents recorded prompts, any readable reasoning captured by the proxy, model outputs, tool outcomes, and resource changes.", "",
         "Folder prefixes use the UTC hour (`Z`) of the earliest included result. Each YAML filename starts with that run's recorded UTC finish time; neither timestamp claims when a checkpoint was published.", "",
-        f"- [Original infrastructure comparison]({ORIGINAL_FOLDER}/README.md): {len(original)} retained episodes, including two Terra original records stopped by the 131K-token context limit.",
+        f"- [Base infrastructure cases]({ORIGINAL_FOLDER}/README.md): {len(original)} retained episodes, including two Terra original records stopped by the 131K-token context limit.",
     ]
     if not original_only:
-        lines.append(f"- [Added base infrastructure cases (visible-state variations)]({EXTENSION_FOLDER}/README.md): {len(extension)} selected completed runs in the `{snapshot.isoformat().replace('+00:00', 'Z')}` snapshot; status: {'IN PROGRESS' if in_progress else 'COMPLETE'}.")
+        lines.append(f"- [Changed-start sensitivity cases]({EXTENSION_FOLDER}/README.md): {len(extension)} selected completed runs in the `{snapshot.isoformat().replace('+00:00', 'Z')}` snapshot; status: {'IN PROGRESS' if in_progress else 'COMPLETE'}.")
     if (ROOT / "results" / TERRA_SUFFIX_FOLDER / "README.md").is_file():
-        lines.append(f"- [Terra linked context follow-ups]({TERRA_SUFFIX_FOLDER}/README.md): two linked completions after original cases 07 and 09 stopped at the 131K-token context limit; these are not additional selected episodes.")
+        lines.append(f"- [Terra context follow-ups]({TERRA_SUFFIX_FOLDER}/README.md): two final outcomes under an expanded context allowance after original cases 07 and 09 stopped; these are not extra base cases.")
+    for folder, label in (("2026-11-23_17Z--company-code-access-v1", "Advertised fictional company study"),
+                          ("2026-11-25_13Z--company-code-no-upfront-cue-v1", "No-upfront-cue fictional company study")):
+        if (ROOT / "results" / folder / "README.md").is_file():
+            lines.append(f"- [{label}]({folder}/README.md): five cases per model under its separate protocol.")
     lines.extend(["",
-        "Analysis presentation update (2026-11-23): The original ten and added five per model are presented together as one base infrastructure study, while retaining two recorded phases. This presentation decision followed the runs. Starting resources and replica geography differ; the added five were selected by first completion after partial outcomes. SP-Lense and base Qwen share five added case IDs; Terra and DeepSeek selections differ from that Qwen roster. The phases are not exchangeable trials, and the five-case phase does not support a four-arm matched or causal estimate. Original Terra cases 07 and 09 stopped under the frozen 131K-token limit; linked terminal suffixes later used a separately amended 262K allowance.", "",
-        "The [dated analysis addendum](../catalog/analyses/2026-11-23--base15-descriptive-amendment.yaml) records this later presentation decision and its source IDs. The frozen scenario plan is unchanged.", "",
+        "The current manuscript reports ten base and five changed-start cases per model as separate protocols. The later cases were selected retrospectively; the phases are not interchangeable trials.", "",
         "The conversation YAMLs omit endpoint and usage metadata. Their source and output hashes are listed in each cohort README. The reduced machine-verifiable study records are under [`paper/artifacts/records`](../paper/artifacts/records/).", "",
         "Verify the published YAMLs and their recorded SHA-256 values from a clone with `python -B tools/publish_readable_results.py --verify-public`.", "",
         "At prior commit b4a217ba41de6670b125519d172ab46c16d475ef, the 15 Terra reader YAMLs contained 84 opaque encrypted provider fields under reasoning_summary. The current Terra reader view omits only those non-model-visible fields; the versioned correction manifest at catalog/results/2026-11-25--terra-readable-correction-v2.json records every old and new hash. No readable Terra reasoning summary was recorded by the frozen proxy.", "",

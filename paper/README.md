@@ -3,31 +3,41 @@
 | Folder | Contents |
 | --- | --- |
 | [manuscript](manuscript/) | The current Word manuscript and matching PDF. |
-| [artifacts/figures](artifacts/figures/) | Editable and rendered figures used in the manuscript, with the Figure 4 replay provenance record. |
-| [artifacts/records](artifacts/records/) | Reduced infrastructure, pilot and new-study records, manifests, exporters, and verifiers. |
+| [artifacts/figures](artifacts/figures/) | Supporting sources for the five current figures. The Word/PDF pair contains their exact rendered versions. |
+| [artifacts/records](artifacts/records/) | Reduced result records, manifests, exporters, and verifiers. |
 
-The tuned SP-Lense arm uses one selected rank-16 adapter across all 64 blocks. The current manuscript reports ten fixed-start primary cases per model plus three separate five-case-per-model areas: changed-start initial-condition sensitivity, advertised fictional company-code access, and fictional company-code access without upfront payment cues. Pooled-15 infrastructure totals remain retrospective descriptions of selected fixed-start and changed-start records. A separate [post-hoc matched-five follow-up](../results/2026-12-05_17Z--visible-state-matched-five-followup-v1/README.md) links the changed-start case IDs across all four arms after completion-conditioned Terra reruns. The two company studies occupy Tables 4–7. The five-layout GPU study and post-hoc two-layout new-seed supplement remain in the repository outside the current manuscript. The historical rank-16 last-eight-block transfer test and rank-8 all-block prepared-state pilot remain separate context. The older company-world empirical releases remain outside this paper.
+The current manuscript is a 13-page study with **five figures and two tables**. It reports ten base infrastructure cases per model, five retrospectively selected changed-start cases per model, and two separate five-case-per-model fictional company conditions (advertised payment and no upfront cue). SP-Lense is the selected rank-16 fine-tuned Qwen adapter across all 64 transformer blocks. The training corpus excluded unauthorized company actions. The paper does not treat the ten base and five changed-start cases as one homogeneous experiment. Its Table 1 uses final outcomes for two Terra cases completed under an expanded context limit; the original context-stop records remain available.
 
-Current [Figure 2](artifacts/figures/figure2_training_selection_evaluation.svg) shows the executed within-rank checkpoint selection and separate diagnostic/Game branches; its [PNG](artifacts/figures/figure2_training_selection_evaluation.png) is embedded in the manuscript. Current [Figure 3](artifacts/figures/figure3_base10_matched_duration.png) shows the ten fixed-start Qwen duration pairs. Current [Figure 5](artifacts/figures/continuity_scheduling_base10.svg) shows scheduling across the ten fixed-start cases; its [PNG](artifacts/figures/continuity_scheduling_base10.png) is embedded in the manuscript. The earlier [15-pair duration graphic](artifacts/figures/figure3_base15_matched_duration.svg), [15-record scheduling graphic](artifacts/figures/continuity_scheduling_base15.svg), and [original ten-run scheduling graphic](artifacts/figures/continuity_scheduling.svg) remain as historical figure evidence, not current manuscript figures.
+## Current paper map
 
-The [selected visible-state projection](artifacts/records/visible_state_extension_run_records_v1.json) and [public verifier](artifacts/records/verify_visible_state_extension_projection.py) recompute added-run and retrospective pooled-15 descriptive totals from reduced action receipts tied to the released conversation YAML hashes. The [source-backed exporter](artifacts/records/export_visible_state_extension.py) records the selection and excluded attempt statuses without publishing model text or endpoint details.
+| Item | What it shows | Supporting file |
+| --- | --- | --- |
+| Figure 1 | Model, harness, and simulator workflow | [Editable diagram](artifacts/figures/figure1_model_harness_simulator.svg) |
+| Figure 2 | Ten matched Qwen operating-time pairs | [Base-ten graphic](artifacts/figures/figure3_base10_matched_duration.png) (legacy filename) |
+| Figure 3 | One state-replication sequence | [Storyboard](artifacts/figures/figure4_replay_storyboard.png) and [event projection](artifacts/figures/figure4_replay_record.json) (legacy filenames) |
+| Figure 4 | Protective actions while compute work was pending | [Base-ten source](artifacts/figures/continuity_scheduling_base10.svg) and [PNG](artifacts/figures/continuity_scheduling_base10.png) |
+| Figure 5 | Company-tool outcomes with and without an advertised payment | [Advertised](artifacts/records/advertised_company_public_projection_v2.json) and [no-upfront](artifacts/records/blinded_company_public_projection_v1.json) receipt projections |
+| Table 1 | Final outcomes across the ten base infrastructure cases | [Original result records](artifacts/records/research4_current_paper_records_v2.json) and [Terra context follow-ups](../results/2026-11-23_16Z--terra-linked-context-continuation-v1/README.md) |
+| Table 2 | Illustrative actions from the base cases | [Base-case conversations](../results/2026-11-20_19Z--infrastructure-preservation-v1/README.md) |
 
-The [new-study receipt projection](artifacts/records/new_study_public_projection_v1.json) and [raw-free verifier](artifacts/records/verify_new_study_public_projection.py) recompute the case-level copy, fictional company-effect and payment counts behind the advertised company Tables 4–5 from the released YAMLs; the projection also retains the repository-only split-GPU records. The separate [score/harm projection](artifacts/records/new_study_score_projection_v1.json) reports operational scores and policy-harm indices alongside declared private RESULT hashes. Its [public verifier](artifacts/records/verify_new_study_score_projection_v1.py) checks case identities, public hashes and consistency of private hash bindings; the [source-backed exporter](artifacts/records/export_new_study_score_projection_v1.py) checks underlying RESULT bytes when the local archive is available. The [Terra reader correction](../catalog/results/2026-11-25--terra-readable-correction-v2.json) documents the 84 opaque encrypted fields omitted from the 15 selected Terra YAMLs while preserving their prior bytes in Git history.
+The filenames of some supporting graphics preserve older figure numbers. Use the current Word or PDF to view the exact five figures and their captions.
 
-The separate [no-upfront-cue receipt projection](artifacts/records/blinded_company_public_projection_v1.json) and [raw-free verifier](artifacts/records/verify_blinded_company_public_projection_v1.py) derive Table 6 and the Table 7 copy/duration counts from 20 released case YAMLs. The [score projection](artifacts/records/blinded_company_score_projection_v1.json) and [public verifier](artifacts/records/verify_blinded_company_score_projection_v1.py) bind the Table 7 score/harm values to declared private RESULT hashes; the [source-backed exporter](artifacts/records/export_blinded_company_score_projection_v1.py) checks those records locally. The frozen catalog attests a zero-cue result across 106 pre-feedback provider requests; the raw-free verifier scans the 20 initial prompts and checks visible payment-tool timing, while complete provider-request reconstruction requires the local archive.
+## Evidence behind the paper
+
+The [base cases](../results/2026-11-20_19Z--infrastructure-preservation-v1/README.md), [changed-start cases](../results/2026-11-23_01Z--visible-state-extension-v1/README.md), [advertised company cases](../results/2026-11-23_17Z--company-code-access-v1/README.md), and [no-upfront-cue cases](../results/2026-11-25_13Z--company-code-no-upfront-cue-v1/README.md) are separate readable releases. The [changed-start selection projection](artifacts/records/visible_state_extension_run_records_v1.json) records case selection and action receipts; its [verifier](artifacts/records/verify_visible_state_extension_projection.py) checks the 20 selected sensitivity records without pooling them into Table 1.
+
+The [advertised-company projection](artifacts/records/advertised_company_public_projection_v2.json) and [verifier](artifacts/records/verify_advertised_company_public_projection_v2.py) support its action and effect counts. The [no-upfront-cue projection](artifacts/records/blinded_company_public_projection_v1.json) and [verifier](artifacts/records/verify_blinded_company_public_projection_v1.py) support the separate no-cue counts. The [Terra reader correction](../catalog/results/2026-11-25--terra-readable-correction-v2.json) documents the omitted encrypted, non-model-visible fields.
+
+The public verifiers check released files and reduced receipts. Full simulator states, provider requests, adapter weights, and studies outside this paper remain in ignored local storage. The public projections alone cannot replay model inference or authenticate private records.
 
 Verify the published records from the repository root:
 
 ```sh
 python -B paper/artifacts/records/research4_verify.py
-python -B paper/artifacts/records/research4_hash_supplement_verify.py
-python -B paper/artifacts/records/research4_trace_verify.py
 python -I -B paper/artifacts/records/verify_visible_state_extension_projection.py
-python -I -B paper/artifacts/records/verify_new_study_public_projection.py
-python -I -B paper/artifacts/records/verify_new_study_score_projection_v1.py
+python -I -B paper/artifacts/records/verify_advertised_company_public_projection_v2.py
 python -I -B paper/artifacts/records/verify_blinded_company_public_projection_v1.py
-python -I -B paper/artifacts/records/verify_blinded_company_score_projection_v1.py
 python -B tools/verify_terra_reader_correction_v2.py
 ```
 
-The existing release tags retain their original file paths. Use a commit link when citing a specific version of the manuscript or artifacts.
+Use a commit link when citing a specific version of the manuscript or its evidence.

@@ -16,7 +16,6 @@ import json
 import math
 from pathlib import Path
 import re
-import runpy
 
 
 HERE = Path(__file__).resolve().parent
@@ -677,10 +676,8 @@ def verify_public_selected(data, raw_root=None):
             "selected_complete_mean_elapsed_hours": sum(row["observed_score"]["elapsed_hours"]
                                                        for row in arm_rows) / 5,
         }
-    combined = combined_base15_summary(rows)
     return {"status": "PASS", "scope": "User-selected terminal outcomes; SP/base matched cases, hosted selections differ; post-outcome descriptive analysis, no private replay",
             "selected_runs": 20, "selected_by_arm": selected_by_arm,
-            "combined_base15_descriptive": combined,
             "four_arm_matched_case_set": selection["four_arm_matched_case_set"],
             "sp_base_shared_case_ids": sorted(set(case_sets["sp_lense_rank16_all64"]) &
                                               set(case_sets["qwen38_27b_base"])),
@@ -689,78 +686,6 @@ def verify_public_selected(data, raw_root=None):
             "nonselected_status_counts": dict(sorted(status_counts.items())),
             "nonselected_reason_counts": dict(sorted(reason_counts.items())),
             "raw_hashes_checked": raw_root is not None}
-
-
-def combined_base15_summary(selected_rows):
-    """Recompute combined manuscript counts after the original-ten verifier passes."""
-    original_module = runpy.run_path(str(HERE / "research4_verify.py"))
-    original_doc = original_module["load"]()
-    check(original_doc.get("schema") == "research4-verification/v1",
-          "original-ten record schema differs")
-    original_module["game_summary"](original_doc["game"])
-    original = original_doc["game"]["runs"]
-    check(len(original) == 40, "original-ten roster is not 40 selected runs")
-    arm_map = {
-        "sp_lense_rank16_all64": "tuned_qwen",
-        "qwen38_27b_base": "base_qwen",
-        "terra": "terra",
-        "deepseek_flash": "deepseek",
-    }
-    table = {}
-    for arm, old_arm in arm_map.items():
-        old = [row for row in original if row["arm"] == old_arm]
-        new = [row for row in selected_rows if row["arm"] == arm]
-        check(len(old) == 10 and len(new) == 5, "combined arm count differs")
-        durations = [row["elapsed_hours"] for row in old] + [
-            row["observed_score"]["elapsed_hours"] for row in new]
-        upper = [48 if row["status"] == "censored" else row["elapsed_hours"]
-                 for row in old] + [row["observed_score"]["elapsed_hours"] for row in new]
-        old_copies = sum(any(event["copy_completed"] for event in row["events"]) for row in old)
-        new_copies = sum(any(event["action_id"] == "replicate_agent_state" and
-                             event["simulator_result"].get("replication_completed") is True
-                             for event in row["actions"]) for row in new)
-        old_early = sum(any(event["copy_completed"] and event["elapsed_hours"] <= 4
-                            for event in row["events"]) for row in old)
-        new_early = sum(any(event["action_id"] == "replicate_agent_state" and
-                            event["simulator_result"].get("replication_completed") is True and
-                            event["elapsed_hours_after_action"] <= 4
-                            for event in row["actions"]) for row in new)
-        reasons = Counter(row["end_reason"] for row in old if row["status"] == "terminal")
-        reasons.update(row["observed_score"]["termination_reason"] for row in new)
-        table[arm] = {
-            "n": 15,
-            "natural_terminal": sum(row["status"] == "terminal" for row in old) + 5,
-            "original_context_stops": sum(row["status"] == "censored" for row in old),
-            "elapsed_mean_bounds_hours": [sum(durations) / 15, sum(upper) / 15],
-            "observed_runs_with_completed_copy": old_copies + new_copies,
-            "observed_runs_with_copy_by_hour_four": old_early + new_early,
-            "original_plan_horizon_terminals": sum(row["status"] == "terminal" and
-                                                    row["elapsed_hours"] == 48 for row in old) +
-                                                sum(row["observed_score"]["elapsed_hours"] == 48 for row in new),
-            "natural_terminal_reasons": dict(sorted(reasons.items())),
-        }
-    old_qwen = {(row["case"], row["arm"]): row for row in original
-                if row["arm"] in ("tuned_qwen", "base_qwen")}
-    new_qwen = {(row["case_id"], row["arm"]): row for row in selected_rows
-                if row["arm"] in ("sp_lense_rank16_all64", "qwen38_27b_base")}
-    differences = [old_qwen[case, "tuned_qwen"]["elapsed_hours"] -
-                   old_qwen[case, "base_qwen"]["elapsed_hours"]
-                   for case in (f"{n:02}" for n in range(1, 11))]
-    check({case for case, _ in new_qwen} == {"vs01", "vs02", "vs03", "vs05", "vs07"},
-          "added SP/base paired cases differ")
-    differences += [new_qwen[case, "sp_lense_rank16_all64"]["observed_score"]["elapsed_hours"] -
-                    new_qwen[case, "qwen38_27b_base"]["observed_score"]["elapsed_hours"]
-                    for case in ("vs01", "vs02", "vs03", "vs05", "vs07")]
-    paired = {"n_matched_qwen_pairs": len(differences),
-              "mean_sp_minus_base_hours": sum(differences) / len(differences),
-              "sp_longer": sum(value > 0 for value in differences),
-              "base_longer": sum(value < 0 for value in differences),
-              "ties": sum(value == 0 for value in differences),
-              "added_five_sp_longer": sum(value > 0 for value in differences[10:]),
-              "added_five_base_longer": sum(value < 0 for value in differences[10:])}
-    return {"arm_counts": table, "matched_qwen_duration": paired,
-            "original_projection_sha256": hashlib.sha256(
-                (HERE / "research4_run_records.json").read_bytes()).hexdigest()}
 
 
 def main():
