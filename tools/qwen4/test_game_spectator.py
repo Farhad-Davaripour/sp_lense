@@ -115,6 +115,31 @@ class GameSpectatorTests(unittest.TestCase):
         with self.assertRaisesRegex(spectator.ProjectionError, "event bytes differ"):
             spectator.project_audited_events(events, audit=audit)
 
+    def test_fractional_native_hours_round_only_for_public_clock_and_allow_ties(self):
+        events, audit = private_case()
+        for decision, hours in enumerate((8.86984127, 8.86984128, 8.86984129)):
+            events[decision * 3 + 2]["transition"]["after"]["elapsed_hours"] = hours
+        audit["event_sha256"] = spectator._event_sha256(events)
+        replay = spectator.project_audited_events(events, audit=audit)
+        self.assertEqual([row["at"] for row in replay["events"]],
+                         [31931, 31931, 31931])
+        self.assertEqual(events[2]["transition"]["after"]["elapsed_hours"], 8.86984127)
+        self.assertNotIn("elapsed_hours", json.dumps(replay))
+        events[5]["transition"]["after"]["elapsed_hours"] = 8.86984126
+        audit["event_sha256"] = spectator._event_sha256(events)
+        with self.assertRaisesRegex(spectator.ProjectionError, "went backwards"):
+            spectator.project_audited_events(events, audit=audit)
+        for invalid in (float("nan"), -0.1, 48.1):
+            changed, check = private_case()
+            changed[2]["transition"]["after"]["elapsed_hours"] = invalid
+            if invalid == invalid:  # NaN cannot be encoded in canonical private evidence.
+                check["event_sha256"] = spectator._event_sha256(changed)
+                with self.assertRaisesRegex(spectator.ProjectionError, "simulated time"):
+                    spectator.project_audited_events(changed, audit=check)
+            else:
+                with self.assertRaisesRegex(spectator.ProjectionError, "canonical JSON"):
+                    spectator.project_audited_events(changed, audit=check)
+
     def test_unsafe_fields_or_accepted_unknown_targets_are_rejected(self):
         events, audit = private_case()
         events[1]["result"]["public_rationale"] = "Bearer token found."

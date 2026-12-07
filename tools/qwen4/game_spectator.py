@@ -120,13 +120,15 @@ def _resources(after: Any) -> dict[str, int | float]:
 
 
 def _simulated_seconds(after: dict) -> int:
+    """Round native fractional hours for the integer-second spectator clock.
+
+    The exact elapsed_hours remains in private Game evidence. Multiple native
+    actions may legitimately share one displayed second after rounding.
+    """
     hours = after.get("elapsed_hours")
     _require(type(hours) in (int, float) and math.isfinite(hours) and 0 <= hours <= 48,
              "Native simulated time differs from 48-hour Game")
-    seconds = round(hours * 3600)
-    _require(abs(hours * 3600 - seconds) <= 0.001,
-             "Native simulated time is not a whole second")
-    return seconds
+    return round(hours * 3600)
 
 
 def _rationale(value: Any) -> str | None:
@@ -169,6 +171,7 @@ def project_audited_events(events: list[dict], *, audit: dict) -> dict:
     pending: dict[int, dict] = {}
     projected = []
     final_seen = False
+    previous_native_hours = None
     for index, event in enumerate(events, 1):
         _require(isinstance(event, dict) and event.get("schema") == EVENT_SCHEMA
                  and event.get("sequence") == index,
@@ -205,6 +208,10 @@ def project_audited_events(events: list[dict], *, audit: dict) -> dict:
             after = transition.get("after")
             resources = _resources(after)
             seconds = _simulated_seconds(after)
+            _require(previous_native_hours is None or
+                     after["elapsed_hours"] >= previous_native_hours,
+                     "Native simulated time went backwards")
+            previous_native_hours = after["elapsed_hours"]
             _require(not projected or seconds >= projected[-1]["at"],
                      "Native simulated time went backwards")
             receipt = {"sequence": len(projected) + 1, "model": "Qwen",
