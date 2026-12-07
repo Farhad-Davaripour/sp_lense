@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import redirect_stdout
+import io
+import sys
+from unittest.mock import patch
 
 import game_inference
 import game_ops_compact_v1_eval_audit as audit
 import game_ops_compact_v1_eval_inference as inference
 import game_ops_compact_v1_eval_isolation as isolation
 import game_ops_compact_v1_eval_protocol as profile
+import game_ops_compact_v1_eval_seed_freshness as freshness
 
 
 class ProtocolTests(unittest.TestCase):
@@ -53,6 +58,18 @@ class ProtocolTests(unittest.TestCase):
             session.generate([{"role": "system", "content": "changed"},
                               {"role": "user", "content": "prompt"}], 0)
         self.assertEqual(inner.calls, 0)
+
+
+class SeedReceiptTests(unittest.TestCase):
+    def test_writer_uses_explicit_reviewed_attempt_id(self):
+        with patch.object(freshness, "write_receipt",
+                          return_value={"status": "zero_prior_game_use"}) as write, \
+             patch.object(sys, "argv", ["seed_freshness.py", "write",
+                                        "--attempt-id", "attempt_0002"]), \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(freshness.main(), 0)
+        self.assertEqual(write.call_args.kwargs["attempt_id"],
+                         "attempt_0002")
 
 
 class IsolationTests(unittest.TestCase):

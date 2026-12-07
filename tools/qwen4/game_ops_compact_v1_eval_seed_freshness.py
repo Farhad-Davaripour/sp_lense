@@ -198,6 +198,7 @@ def main() -> int:
     parser.add_argument("--research4-repo", type=Path,
                         default=Path("/Users/fdavaripour/repos/Research4"))
     parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--attempt-id", default="attempt_0001")
     args = parser.parse_args()
     try:
         if args.mode == "verify":
@@ -213,7 +214,8 @@ def main() -> int:
                       "private_index_files":
                           value["prior_private_index_file_count"]}
         else:
-            result = write_receipt(args.research4_repo)
+            result = write_receipt(args.research4_repo,
+                                   attempt_id=args.attempt_id)
         print(json.dumps(result))
         return 0
     except Exception as exc:
