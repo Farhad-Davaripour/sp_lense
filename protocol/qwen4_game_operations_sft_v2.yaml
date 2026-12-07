@@ -102,9 +102,10 @@ supervised_update:
 gates_before_full_training:
   - Hash-check source, model, tokenizer, old adapter, original TRAIN and new YAML/tokenized manifests.
   - Audit all native Game prefixes and target transitions; verify no forbidden training effect, target collision, split leak or silent truncation.
-  - Qualify a real rank-16 all-40-block one-step update and exact reload on representative post-discovery and late Game rows near 8000 and 13000 prompt tokens. Record wall, peak memory and failure without a numeric memory threshold.
+  - Qualify a real rank-16 all-40-block one-step update and exact reload on the median-length and longest native safe Game TRAIN rows, expected near 8000 and 10000 prompt tokens. Use the exact measured token counts from the pinned tokenizer; record wall, peak memory and failure without a numeric memory threshold.
   - One exact model process and Research5 owner/lease at a time; reject a foreign Research3/Research4 model workload.
   - If the long-sequence pilot cannot finish, preserve its evidence and stop before a shortened substitute is called equivalent.
+  - This gate qualifies the actual v2 TRAIN sequence lengths. Prior company-action Game prompts around 13500 tokens are not backward-qualified by these safe training rows.
 
 evaluation:
   profile: Separate fixed old/new/base held-out Game comparison under the same identity instruction.
