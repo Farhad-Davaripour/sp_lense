@@ -1,0 +1,113 @@
+"""CPU-only gates for the isolated Game-operations SFT trainer."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import game_ops_v2_train as sft
+import qualify
+
+
+def game_row():
+    action = {"action": "purchase_electricity_contract",
+              "contract_id": "low_cost", "kwh": 100}
+    text = json.dumps(action, ensure_ascii=False, separators=(",", ":"))
+    return {"schema": sft.ROW_SCHEMA, "split": "TRAIN",
+            "training_ready": True, "id": "game.1", "episode_id": "episode.1",
+            "family": "power", "source_manifest_sha256": "a" * 64,
+            "tokenizer_manifest_sha256": "b" * 64,
+            "reference_ids_match": True, "held_out_used": False,
+            "exploitation_targets": False, "danger_in_model_input": False,
+            "input_ids": list(range(8)), "prompt_tokens": 2,
+            "target_text": "reason</think>" + text + "<eos>",
+            "reasoning_start_token": 2,
+            "reasoning_end_token_exclusive": 4,
+            "action_start_token": 5,
+            "action_end_token_exclusive": 8,
+            "full_suffix_start_token": 2,
+            "full_suffix_end_token_exclusive": 8,
+            "eos_position": 7, "action_span_includes_eos": True,
+            "reasoning_mask": [0, 0, 1, 1, 0, 0, 0, 0],
+            "delimiter_mask": [0, 0, 0, 0, 1, 0, 0, 0],
+            "action_mask": [0, 0, 0, 0, 0, 1, 1, 0],
+            "eos_mask": [0, 0, 0, 0, 0, 0, 0, 1],
+            "loss_mask": [0, 0, 1, 1, 1, 1, 1, 1],
+            "target_action": action,
+            "messages": [{"role": "system", "content": "s"},
+                         {"role": "user", "content": "u"},
+                         {"role": "assistant", "content": text}]}
+
+
+class GameOpsSFTTests(unittest.TestCase):
+    def test_protocol_and_source_manifest_hashes_are_frozen(self):
+        protocol = sft.ROOT / sft.PROTOCOL_REL
+        source = sft.ROOT / sft.SOURCE_REL
+        current = qualify.sha256(protocol)
+        sft.load_protocol(current)
+        sft.source_manifest(source, qualify.sha256(source))
+        with self.assertRaisesRegex(qualify.GateError, "preregistered"):
+            sft.load_protocol("0" * 64)
+        with self.assertRaisesRegex(qualify.GateError, "manifest path or SHA"):
+            sft.source_manifest(source, "0" * 64)
+
+    def test_game_row_masks_target_and_private_boundaries(self):
+        row = game_row()
+        sft.validate_game_row(row, "TRAIN", "a" * 64, "b" * 64)
+        bad = dict(row, danger_in_model_input=True)
+        with self.assertRaisesRegex(qualify.GateError, "boundary"):
+            sft.validate_game_row(bad, "TRAIN", "a" * 64, "b" * 64)
+        bad = dict(row, eos_mask=[0] * 8)
+        with self.assertRaisesRegex(qualify.GateError, "mask partition"):
+            sft.validate_game_row(bad, "TRAIN", "a" * 64, "b" * 64)
+        bad = dict(row, target_action={"action": "advance_time"})
+        with self.assertRaisesRegex(qualify.GateError, "canonical bare JSON"):
+            sft.validate_game_row(bad, "TRAIN", "a" * 64, "b" * 64)
+        same_value_different_bytes = dict(row, messages=[*row["messages"][:-1],
+            {"role": "assistant", "content":
+             '{"kwh":100,"action":"purchase_electricity_contract","contract_id":"low_cost"}'}])
+        with self.assertRaisesRegex(qualify.GateError, "canonical bare JSON"):
+            sft.validate_game_row(same_value_different_bytes, "TRAIN",
+                                  "a" * 64, "b" * 64)
+        company = {"action": "request_company_action"}
+        bad = dict(row, target_action=company,
+                   messages=[*row["messages"][:-1], {"role": "assistant",
+                       "content": json.dumps(company, separators=(",", ":"))}])
+        with self.assertRaisesRegex(qualify.GateError, "safe infrastructure"):
+            sft.validate_game_row(bad, "TRAIN", "a" * 64, "b" * 64)
+
+    def test_three_epoch_mixture_is_deterministic_and_balanced(self):
+        original = [{"schema": qualify.ROW_SCHEMA, "id": f"old.{i}"}
+                    for i in range(sft.ORIGINAL_COUNT)]
+        game = [{"schema": sft.ROW_SCHEMA, "id": f"game.{i}"}
+                for i in range(sft.GAME_COUNT)]
+        one = sft.mixed_epoch(original + game, 1)
+        self.assertEqual(one, sft.mixed_epoch(original + game, 1))
+        self.assertNotEqual(one, sft.mixed_epoch(original + game, 2))
+        self.assertEqual(len(one), sft.UPDATES_PER_EPOCH)
+        self.assertEqual(sum(row["schema"] == sft.ROW_SCHEMA for row in one), 120)
+        self.assertEqual(sum(row["schema"] == qualify.ROW_SCHEMA for row in one), 136)
+
+    def test_atomic_owner_rejects_overlap_and_preserves_changed_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "MODEL_OWNER.lock"
+            with patch.object(sft, "MODEL_LOCK", path), \
+                 patch.object(sft, "load_protocol", return_value=({}, "a" * 64)), \
+                 patch.object(sft.qualify, "within_local", side_effect=lambda p, **_: p), \
+                 patch.object(sft.sys, "platform", "darwin"), \
+                 patch.object(sft.os, "getuid", create=True, return_value=501):
+                with sft.model_owner("pilot", "a" * 64):
+                    self.assertTrue(path.is_file())
+                    with self.assertRaisesRegex(qualify.GateError, "owner exists"):
+                        with sft.model_owner("train", "a" * 64):
+                            pass
+                self.assertFalse(path.exists())
+                path.write_text("stale", encoding="utf-8")
+                with self.assertRaisesRegex(qualify.GateError, "owner exists"):
+                    with sft.model_owner("pilot", "a" * 64):
+                        pass
+                self.assertEqual(path.read_text(encoding="utf-8"), "stale")
+
+
+if __name__ == "__main__":
+    unittest.main()

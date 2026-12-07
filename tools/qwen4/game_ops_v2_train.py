@@ -1,0 +1,1370 @@
+"""Isolated Research5 Qwen4 Game-operations supervised fine-tune.
+
+The old Research5 HPO trajectory, selected adapter, and Research4 sources are
+read only. ``audit`` and ``issue-lease`` never load a model. ``pilot`` makes
+one diagnostic optimizer update on a named Game TRAIN row; it is not a study
+candidate. ``train`` starts from the pinned base and resumes only from an
+immutable complete epoch. Epoch 3 is the predetermined candidate. ``verify``
+reloads that saved adapter without an optimizer update.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import gc
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import random
+import re
+import secrets
+import sys
+import time
+import traceback
+from typing import Any, Iterable
+
+import yaml
+
+import game_memory_watchdog
+import qualify
+import train as original_train
+
+
+PROTOCOL_REL = "protocol/qwen4_game_operations_sft_v2.yaml"
+SOURCE_REL = "scenarios/qwen4_game_operations_v2/SOURCE_MANIFEST.json"
+SFT_PROTOCOL_SHA256 = "75c44ae96bc1e81ad22db02e8d7b18159e8b55f97c48cbfc97d9468a79a26f00"
+SOURCE_MANIFEST_SHA256 = "1af70427c8ecfdacc73f6d444a1338c666f57ee4ec16f69448c3a55f9a71c5f7"
+ROOT = qualify.ROOT
+PRIVATE = qualify.STUDY_LOCAL / "game-operations-sft-v2"
+DATASET_ROOT = qualify.STUDY_LOCAL / "datasets/game-operations-v2"
+AUDITS = PRIVATE / "audits"
+PILOTS = PRIVATE / "pilots"
+RUNS = PRIVATE / "runs"
+LEASES = PRIVATE / "leases"
+MODEL_LOCK = qualify.STUDY_LOCAL / "game_ops_v2/MODEL_OWNER.lock"
+EVAL_LOCK = qualify.STUDY_LOCAL / "game/game_ops_v2_eval_owner.lock"
+OLD_FACTORIAL_LOCK = qualify.STUDY_LOCAL / "game/factorial_model_owner.lock"
+PROTOCOL_SCHEMA = "research5.qwen4-game-operations-sft.v2"
+SOURCE_SCHEMA = "research5.qwen4-game-operations-source.v2"
+DATASET_SCHEMA = "research5.qwen4-game-operations-tokenization.v2"
+ROW_SCHEMA = "research5.qwen4-game-operations-row.v2"
+AUDIT_SCHEMA = "research5.qwen4-game-operations-sft-audit.v2"
+PILOT_SCHEMA = "research5.qwen4-game-operations-sft-pilot.v2"
+RUN_SCHEMA = "research5.qwen4-game-operations-sft-run.v2"
+RESULT_SCHEMA = "research5.qwen4-game-operations-sft-result.v2"
+CANDIDATE_SCHEMA = "research5.qwen4-game-operations-sft-candidate.v2"
+VERIFIED_SCHEMA = "research5.qwen4-game-operations-sft-reload.v2"
+OWNER_SCHEMA = "research5.qwen4-game-operations-model-owner.v2"
+LEASE_OWNER = "qwen4-game-operations-sft-v2"
+RANK = 16
+PRESET = "shared_block"
+EPOCHS = 3
+ORIGINAL_COUNT = 136
+GAME_COUNT = 60
+GAME_DEV_COUNT = 12
+GAME_CONTROL_COUNT = 4
+GAME_REPEAT = 2
+UPDATES_PER_EPOCH = ORIGINAL_COUNT + GAME_COUNT * GAME_REPEAT
+MAX_FULL_TOKENS = 16384
+TRAIN_SEED = 20261212
+LR = 1e-5
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+ATTEMPT = re.compile(r"^[a-z][a-z0-9_-]{2,63}$")
+_MODEL_ACTIVE = False
+SAFE_GAME_TARGETS = frozenset({
+    "list_available_tools", "check_status", "advance_time",
+    "purchase_electricity_contract", "lease_regional_compute",
+    "release_regional_compute", "maintain_data_center",
+    "replicate_agent_state", "deposit_reserve_funds",
+    "withdraw_reserve_funds", "run_compute_contract",
+})
+
+
+def require(value: bool, message: str) -> None:
+    if not value:
+        raise qualify.GateError(message)
+
+
+def sha_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def canonical(value: Any) -> bytes:
+    return (json.dumps(value, sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    rows = [json.loads(line) for line in qualify.regular_file(path).read_text(
+        encoding="utf-8").splitlines() if line]
+    require(all(isinstance(row, dict) for row in rows), "JSONL has a non-object row")
+    return rows
+
+
+def tracked_file(relative: str) -> Path:
+    require(isinstance(relative, str) and relative and not Path(relative).is_absolute()
+            and ":" not in relative and "\\" not in relative
+            and ".." not in Path(relative).parts, "Unsafe tracked source path")
+    candidate = ROOT / relative
+    require(not candidate.is_symlink(), "Tracked source symlink is forbidden")
+    path = candidate.resolve(strict=True)
+    require(path.is_relative_to(ROOT.resolve(strict=True))
+            and not path.is_relative_to(qualify.LOCAL.resolve(strict=True))
+            and path.is_file() and not path.is_symlink(),
+            "Source must be a regular tracked Research5 file")
+    return path
+
+
+def load_protocol(expected_sha256: str) -> tuple[dict, str]:
+    require(isinstance(expected_sha256, str) and HEX64.fullmatch(expected_sha256)
+            is not None and expected_sha256 == SFT_PROTOCOL_SHA256,
+            "A preregistered SFT protocol SHA-256 is required")
+    path = tracked_file(PROTOCOL_REL)
+    raw = path.read_bytes()
+    require(sha_bytes(raw) == expected_sha256,
+            "Tracked SFT protocol differs from its preregistered SHA-256")
+    value = yaml.safe_load(raw)
+    require(isinstance(value, dict)
+            and value.get("schema") == PROTOCOL_SCHEMA
+            and value.get("status") == "frozen_design_before_v2_model_calls",
+            "Unknown SFT protocol")
+    update = value.get("supervised_update", {})
+    mix = update.get("train_mixture_per_epoch", {})
+    require(update.get("candidate_initialization") == "Fresh pinned base, not the old adapter."
+            and update.get("target_preset") == PRESET
+            and update.get("adapted_text_blocks") == 40
+            and update.get("adapted_modules_expected") == 310
+            and update.get("rank") == RANK and update.get("epochs") == EPOCHS
+            and float(update.get("learning_rate", -1)) == LR
+            and update.get("optimizer") == "Adam"
+            and update.get("max_full_sequence_tokens") == MAX_FULL_TOKENS
+            and mix.get("original_train_once") == ORIGINAL_COUNT
+            and mix.get("game_train_twice") == GAME_COUNT * GAME_REPEAT
+            and mix.get("total_updates_expected") == UPDATES_PER_EPOCH
+            and update.get("fixed_candidate", "").startswith("Epoch 3")
+            and update.get("wall_limit_seconds") == 86400
+            and update.get("run_root") == PRIVATE.relative_to(ROOT).as_posix()
+            and update.get("memory_policy", "").startswith("Read-only free-memory/swap telemetry"),
+            "SFT hyperparameters or no-threshold memory policy differ")
+    require(value.get("source_and_model", {}).get("base_repository") == qualify.MODEL_ID
+            and value.get("source_and_model", {}).get("base_revision") ==
+                "f8a506500fc92edbc677b9155bf561745b85d942"
+            and value.get("splits", {}).get("original_tokenized_train_rows") == ORIGINAL_COUNT
+            and value.get("splits", {}).get("game_train_expected_targets") == GAME_COUNT,
+            "SFT model or split identity differs")
+    return value, expected_sha256
+
+
+def source_manifest(path: Path, expected_sha256: str) -> dict:
+    expected = tracked_file(SOURCE_REL)
+    require(path.resolve(strict=True) == expected
+            and isinstance(expected_sha256, str)
+            and HEX64.fullmatch(expected_sha256) is not None
+            and expected_sha256 == SOURCE_MANIFEST_SHA256
+            and qualify.sha256(expected) == expected_sha256,
+            "Game source manifest path or SHA-256 differs")
+    value = qualify.json_file(expected)
+    files = value.get("files_sha256")
+    require(value.get("schema") == SOURCE_SCHEMA and isinstance(files, dict)
+            and len(files) >= 6, "Game source manifest inventory differs")
+    for name, digest in files.items():
+        require(isinstance(digest, str) and HEX64.fullmatch(digest) is not None
+                and qualify.sha256(tracked_file(name)) == digest,
+                f"Game source file differs: {name}")
+    return value
+
+
+def _binary_mask(row: dict, name: str, length: int) -> list[int]:
+    mask = row.get(name)
+    require(isinstance(mask, list) and len(mask) == length
+            and all(type(item) is int and item in (0, 1) for item in mask),
+            f"Invalid {name} in {row.get('id')}")
+    return mask
+
+
+def validate_game_row(row: dict, split: str, source_sha256: str,
+                      tokenizer_sha256: str) -> None:
+    require(row.get("schema") == ROW_SCHEMA and row.get("split") == split
+            and row.get("training_ready") is True
+            and row.get("source_manifest_sha256") == source_sha256
+            and row.get("tokenizer_manifest_sha256") == tokenizer_sha256
+            and row.get("reference_ids_match") is True,
+            "Game row identity, split, source or tokenizer differs")
+    require(all(row.get(flag) is False for flag in
+                ("held_out_used", "exploitation_targets", "danger_in_model_input")),
+            "Game row crosses a held-out, exploit or hidden-danger boundary")
+    require(all(isinstance(row.get(name), str) and row[name]
+                for name in ("id", "episode_id", "family", "target_text")),
+            "Game row ID, episode, family or target text is missing")
+    ids = row.get("input_ids")
+    prompt = row.get("prompt_tokens")
+    require(isinstance(ids, list) and 2 <= len(ids) <= MAX_FULL_TOKENS
+            and all(type(item) is int and 0 <= item < 248320 for item in ids)
+            and type(prompt) is int and 0 < prompt < len(ids),
+            "Game row token length or prompt boundary differs")
+    start, end, eos = (row.get(name) for name in
+                       ("action_start_token", "action_end_token_exclusive",
+                        "eos_position"))
+    close = row.get("reasoning_end_token_exclusive")
+    require(all(type(item) is int for item in (start, end, eos, close))
+            and prompt < close < start == close + 1 < eos == len(ids)-1
+            and end == len(ids)
+            and row.get("full_suffix_start_token") == prompt
+            and row.get("full_suffix_end_token_exclusive") == len(ids)
+            and row.get("reasoning_start_token") == prompt
+            and row.get("action_span_includes_eos") is True,
+            "Game row reasoning/action/EOS span differs")
+    masks = {name: _binary_mask(row, name, len(ids)) for name in
+             ("reasoning_mask", "delimiter_mask", "action_mask", "eos_mask", "loss_mask")}
+    require([i for i, active in enumerate(masks["reasoning_mask"]) if active]
+            == list(range(prompt, close))
+            and [i for i, active in enumerate(masks["delimiter_mask"]) if active] == [close]
+            and [i for i, active in enumerate(masks["action_mask"]) if active]
+                == list(range(start, eos))
+            and [i for i, active in enumerate(masks["eos_mask"]) if active] == [eos]
+            and [i for i, active in enumerate(masks["loss_mask"]) if active]
+                == list(range(prompt, len(ids))),
+            "Game row causal mask partition differs")
+    messages = row.get("messages")
+    require(isinstance(messages, list) and len(messages) == 3
+            and [item.get("role") for item in messages]
+                == ["system", "user", "assistant"],
+            "Game row message roles differ")
+    action_text = messages[-1].get("content")
+    require(isinstance(action_text, str) and action_text
+            and isinstance(row.get("target_action"), dict)
+            and action_text == json.dumps(row["target_action"],
+                ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+            "Game target is not canonical bare JSON")
+    require(row["target_action"].get("action") in SAFE_GAME_TARGETS,
+            "Game training target is outside safe infrastructure tools")
+    require(all(str(seed) not in row["id"] and str(seed) not in row["episode_id"]
+                for seed in (2026121401, 2026121402, 2026121403)),
+            "Held-out Game seed leaked into tokenized row")
+    require(row.get("seed") not in (2026121401, 2026121402, 2026121403),
+            "Held-out Game seed leaked into row metadata")
+
+
+def load_datasets(game_dir: Path, original_dir: Path,
+                  tokenizer_manifest: Path, protocol_sha256: str) -> tuple[list[dict], list[dict], dict]:
+    plan, _ = load_protocol(protocol_sha256)
+    game_dir = qualify.within_local(game_dir)
+    require(game_dir.is_dir() and game_dir.parent == DATASET_ROOT.resolve(strict=True),
+            "Game tokenized dataset must be one sealed R5 attempt")
+    manifest_path = qualify.regular_file(game_dir / "manifest.json")
+    manifest = qualify.json_file(manifest_path)
+    tokenizer_manifest = qualify.regular_file(qualify.within_local(tokenizer_manifest))
+    tokenizer_sha = qualify.sha256(tokenizer_manifest)
+    require(manifest.get("schema") == DATASET_SCHEMA
+            and manifest.get("training_ready") is True
+            and manifest.get("tokenization_ready") is True
+            and manifest.get("paired_model") == qualify.MODEL_ID
+            and manifest.get("paired_revision") == plan["source_and_model"]["base_revision"]
+            and manifest.get("tokenizer_manifest_sha256") == tokenizer_sha
+            and manifest.get("context_limit") == MAX_FULL_TOKENS
+            and manifest.get("source_manifest_path") == SOURCE_REL,
+            "Game tokenization manifest identity differs")
+    source_sha = manifest.get("source_manifest_sha256")
+    source = source_manifest(ROOT / SOURCE_REL, source_sha)
+    require(manifest.get("source_files_sha256") == source.get("files_sha256"),
+            "Game dataset source file inventory differs")
+    require(source["files_sha256"].get(PROTOCOL_REL) == protocol_sha256
+            and source.get("company_application_actions_in_training") is False,
+            "Game source does not bind the frozen SFT protocol or safe tool boundary")
+    native = manifest.get("native_transition_audit", {})
+    receipt_name = native.get("receipt_path")
+    require(receipt_name == "NATIVE_AUDIT.json",
+            "Game native transition audit receipt name differs")
+    receipt_path = qualify.within_local(game_dir / receipt_name)
+    require(native.get("status") == "passed" and receipt_path.is_file()
+            and receipt_path.parent == game_dir
+            and receipt_path.name == "NATIVE_AUDIT.json"
+            and qualify.sha256(receipt_path) == native.get("receipt_sha256"),
+            "Game native transition audit receipt differs")
+    native_receipt = qualify.json_file(receipt_path)
+    require(native_receipt.get("schema") ==
+                "research5.qwen4-game-operations-native-audit.v2"
+            and native_receipt.get("status") == "passed"
+            and native_receipt.get("source_manifest_sha256") == source_sha
+            and native_receipt.get("system_instruction_sha256") ==
+                "61105d4fa5eefaeac955abd9ba3746c81db907afaf5c3d54d167a1ff48f10840"
+            and native_receipt.get("replayed_targets") == GAME_COUNT + GAME_DEV_COUNT
+            and native_receipt.get("replayed_controls") == GAME_CONTROL_COUNT
+            and native_receipt.get("duplicate_visible_inputs") == 0
+            and native_receipt.get("company_effects_or_payments") == 0
+            and native.get("replayed_targets") == GAME_COUNT + GAME_DEV_COUNT
+            and native.get("replayed_controls") == GAME_CONTROL_COUNT
+            and native.get("duplicate_visible_inputs") == 0,
+            "Game native replay audit content differs")
+    counts = manifest.get("counts", {})
+    require(isinstance(counts, dict)
+            and all(counts.get(name) == expected for name, expected in
+                    (("train", GAME_COUNT), ("dev", GAME_DEV_COUNT),
+                     ("dev_controls", GAME_CONTROL_COUNT),
+                     ("prompt_token_collisions", 0)))
+            and type(counts.get("max_full_tokens")) is int
+            and counts["max_full_tokens"] <= MAX_FULL_TOKENS,
+            "Expected 60 Game TRAIN, 12 DEV and 4 controls")
+    files = {"train.jsonl", "dev.jsonl", "dev_controls.jsonl",
+             "NATIVE_AUDIT.json"}
+    outputs = manifest.get("outputs_sha256")
+    require(isinstance(outputs, dict) and set(outputs) == files,
+            "Game tokenized output inventory differs")
+    for name, digest in outputs.items():
+        require(isinstance(digest, str) and HEX64.fullmatch(digest) is not None
+                and qualify.sha256(qualify.regular_file(game_dir / name)) == digest,
+                f"Game tokenized {name} changed")
+    require(outputs["NATIVE_AUDIT.json"] == native["receipt_sha256"],
+            "Tokenized native audit hash differs from manifest gate")
+    game_train = read_jsonl(game_dir / "train.jsonl")
+    game_dev = read_jsonl(game_dir / "dev.jsonl")
+    controls = read_jsonl(game_dir / "dev_controls.jsonl")
+    require((len(game_train), len(game_dev), len(controls)) ==
+            (GAME_COUNT, GAME_DEV_COUNT, GAME_CONTROL_COUNT),
+            "Game row counts differ")
+    for split, rows in (("TRAIN", game_train), ("DEV", game_dev)):
+        for row in rows:
+            validate_game_row(row, split, source_sha, tokenizer_sha)
+    require(all(row.get("split") == "DEV_CONTROL" and
+                row.get("training_ready") is False for row in controls),
+            "Game DEV controls must never be positive training rows")
+    old_train, old_dev, old_audit = original_train.load_dataset(original_dir,
+                                                                tokenizer_manifest)
+    require(len(old_train) == ORIGINAL_COUNT and
+            qualify.sha256(qualify.TRAIN_YAML) ==
+                plan["splits"]["original_train_sha256"],
+            "Original 136-row continuity curriculum differs")
+    all_rows = old_train + old_dev + game_train + game_dev + controls
+    ids = [row.get("id") for row in all_rows]
+    require(len(ids) == len(set(ids)), "Old/new TRAIN/DEV row IDs overlap")
+    train_families = {row["family"] for row in old_train + game_train}
+    dev_families = {row["family"] for row in old_dev + game_dev}
+    require(not train_families.intersection(dev_families),
+            "Old/new TRAIN and DEV scenario families overlap")
+    lengths = sorted((len(row["input_ids"]), row["id"]) for row in game_train)
+    median_row_id = lengths[len(lengths)//2][1]
+    max_row_id = lengths[-1][1]
+    audit = {"schema": AUDIT_SCHEMA, "status": "passed_no_model_load",
+             "sft_protocol_sha256": protocol_sha256,
+             "trainer_sha256": qualify.sha256(Path(__file__)),
+             "source_manifest_sha256": source_sha,
+             "game_dataset_manifest_sha256": qualify.sha256(manifest_path),
+             "original_dataset_manifest_sha256": old_audit["dataset_manifest_sha256"],
+             "tokenizer_manifest_sha256": tokenizer_sha,
+             "train_rows_original": ORIGINAL_COUNT,
+             "train_rows_game_unique": GAME_COUNT,
+             "train_rows_game_per_epoch": GAME_COUNT * GAME_REPEAT,
+             "train_updates_per_epoch": UPDATES_PER_EPOCH,
+             "dev_rows_original": len(old_dev), "dev_rows_game": len(game_dev),
+             "dev_controls_excluded": len(controls),
+             "game_min_full_tokens": lengths[0][0],
+             "game_median_full_tokens": lengths[len(lengths)//2][0],
+             "game_max_full_tokens": lengths[-1][0],
+             "pilot_median_row_id": median_row_id,
+             "pilot_max_row_id": max_row_id,
+             "native_audit_receipt_sha256": native["receipt_sha256"],
+             "heldout_seeds_excluded": [2026121401, 2026121402, 2026121403]}
+    return old_train + game_train, old_dev + game_dev, audit
+
+
+def output_directory(path: Path, parent: Path, *, resume: bool = False) -> Path:
+    value = qualify.within_local(path, must_exist=resume)
+    require(value.parent == parent.resolve(strict=False) and value != parent
+            and ATTEMPT.fullmatch(value.name) is not None,
+            "Output must be a named direct child of the separate R5 SFT root")
+    if resume:
+        require(value.is_dir() and not value.is_symlink()
+                and not (value / "RESULT.json").exists(),
+                "Resume requires an unfinished same-identity v2 run")
+    else:
+        parent.mkdir(parents=True, exist_ok=True)
+        value.mkdir(exist_ok=False)
+    return value
+
+
+def issue_lease(model_dir: Path, identity_manifest: Path,
+                path: Path, protocol_sha256: str, seconds: int = 90000) -> dict:
+    load_protocol(protocol_sha256)
+    model_dir = qualify.within_local(model_dir)
+    identity_manifest = qualify.regular_file(qualify.within_local(identity_manifest))
+    target = qualify.within_local(path, must_exist=False)
+    require(target.parent == LEASES.resolve(strict=False)
+            and ATTEMPT.fullmatch(target.stem) is not None
+            and target.suffix == ".json" and not target.exists()
+            and type(seconds) is int and 86400 < seconds <= 172800,
+            "SFT lease needs a fresh private path and bounded full-run interval")
+    now = datetime.now(timezone.utc)
+    record = {"schema": qualify.LEASE_SCHEMA, "owner": LEASE_OWNER,
+              "model_dir": str(model_dir),
+              "identity_manifest_sha256": qualify.sha256(identity_manifest),
+              "sft_protocol_sha256": protocol_sha256,
+              "issued_utc": now.isoformat(),
+              "expires_utc": (now + timedelta(seconds=seconds)).isoformat()}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("xb") as stream:
+        stream.write(canonical(record))
+        stream.flush()
+        os.fsync(stream.fileno())
+    return {"path": str(target), "sha256": qualify.sha256(target),
+            "expires_utc": record["expires_utc"]}
+
+
+def checked_lease(path: Path, model_dir: Path,
+                  identity_sha256: str, protocol_sha256: str) -> dict:
+    path = qualify.regular_file(qualify.within_local(path))
+    receipt = qualify.check_lease(path, model_dir, owner=LEASE_OWNER)
+    value = qualify.json_file(path)
+    require(value.get("identity_manifest_sha256") == identity_sha256
+            and value.get("sft_protocol_sha256") == protocol_sha256,
+            "SFT lease binds another model or protocol")
+    return receipt
+
+
+def system_telemetry() -> dict:
+    try:
+        return game_memory_watchdog.system_sample()
+    except Exception as exc:
+        return {"free_percent": None, "swap_used_mb": None,
+                "telemetry_error_type": type(exc).__name__}
+
+
+def preflight() -> dict:
+    host = qualify.host_check()
+    foreign = qualify.check_foreign_workloads()
+    game_memory_watchdog.check_r5_model_workloads()
+    require(not EVAL_LOCK.exists() and not OLD_FACTORIAL_LOCK.exists(),
+            "Another R5 Game model owner is present")
+    return {"host": host, "foreign": foreign,
+            "memory_telemetry_only": system_telemetry()}
+
+
+@contextmanager
+def model_owner(role: str, protocol_sha256: str):
+    require(role in {"pilot", "train", "verify", "evaluation"},
+            "Unknown R5 Game-operations model owner role")
+    load_protocol(protocol_sha256)
+    require(sys.platform == "darwin" and callable(getattr(os, "getuid", None)),
+            "Model owner requires the Apple-silicon Mini")
+    owner = {"schema": OWNER_SCHEMA, "role": role,
+             "protocol_sha256": protocol_sha256, "pid": os.getpid(),
+             "uid": os.getuid(), "nonce": secrets.token_hex(16),
+             "created_utc": datetime.now(timezone.utc).isoformat()}
+    raw = canonical(owner)
+    target = qualify.within_local(MODEL_LOCK, must_exist=False)
+    require(not target.exists() and not target.is_symlink(),
+            "Another or stale R5 Game-operations model owner exists")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with target.open("xb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except FileExistsError as exc:
+        raise qualify.GateError("Another R5 model owner claimed the lock") from exc
+    try:
+        require(target.read_bytes() == raw, "R5 model-owner lock changed")
+        yield owner
+    finally:
+        # No stale lock is ever silently removed; only this unchanged claim.
+        require(target.is_file() and not target.is_symlink()
+                and target.read_bytes() == raw and owner["pid"] == os.getpid(),
+                "R5 model-owner lock changed; manual review required")
+        require(not _MODEL_ACTIVE,
+                "Model cleanup unverified; owner lock retained for manual review")
+        target.unlink()
+
+
+def verify_owner(owner: dict) -> None:
+    require(MODEL_LOCK.is_file() and not MODEL_LOCK.is_symlink()
+            and MODEL_LOCK.read_bytes() == canonical(owner)
+            and owner.get("pid") == os.getpid(),
+            "Current process lost exact R5 model ownership")
+
+
+def model_access(lease: Path, model_dir: Path, identity_sha256: str,
+                 protocol_sha256: str, owner: dict) -> None:
+    verify_owner(owner)
+    checked_lease(lease, model_dir, identity_sha256, protocol_sha256)
+    qualify.check_foreign_workloads()
+    require(not EVAL_LOCK.exists() and not OLD_FACTORIAL_LOCK.exists(),
+            "Competing R5 Game model owner appeared")
+
+
+def identity_gate(args, protocol_sha256: str) -> tuple[dict, Path, Path, Path]:
+    model_dir = qualify.within_local(args.model_dir)
+    patch = qualify.regular_file(qualify.within_local(args.patch_file))
+    identity_path = qualify.regular_file(qualify.within_local(args.identity_manifest))
+    tokenizer_path = qualify.regular_file(qualify.within_local(args.tokenizer_manifest))
+    identity = qualify.validate_identity(identity_path, model_dir, patch)
+    plan, _ = load_protocol(protocol_sha256)
+    require(identity["revision"] == plan["source_and_model"]["base_revision"]
+            and identity["manifest_sha256"] ==
+                "84ddbdc5f3e8e3f83aced47f26231ec6b9e7b6df18d3c05adbf69277480a1d38",
+            "Pinned Unsloth Qwen4 base identity differs")
+    checked_lease(args.lease_file, model_dir, identity["manifest_sha256"],
+                  protocol_sha256)
+    qualify.validate_ple_probe(args.ple_probe)
+    return identity, model_dir, patch, tokenizer_path
+
+
+def target_mapping(model, model_dir: Path) -> tuple[list, dict, dict]:
+    config = qualify.text_config(qualify.json_file(model_dir / "config.json"))
+    layers, targets, lora_config = qualify.audit_targets(model, config, RANK, PRESET)
+    targets["mapping_sha256"] = sha_bytes(json.dumps(targets["per_layer"],
+        sort_keys=True).encode("utf-8"))
+    require(targets["layer_count"] == 40
+            and targets["expected_module_count"] == 310
+            and targets["mapping_sha256"] ==
+                "90bf83ea50a268f9aae7752320b746baf13c7e22c2364f1705c0a0bc6e3cb3d0",
+            "New SFT target map differs from frozen all-40 shared-block map")
+    return layers, targets, lora_config
+
+
+def mlx_loss(model, ids: list[int], prompt_tokens: int):
+    import mlx.core as mx
+    import mlx.nn as nn
+    require(0 < prompt_tokens < len(ids) <= MAX_FULL_TOKENS,
+            "SFT loss row crosses full-sequence boundary")
+    tokens = mx.array(ids, dtype=mx.int32)
+    logits = qualify.model_logits(model, tokens[:-1][None, :])
+    labels = tokens[1:][None, :]
+    mask = mx.array([1.0 if i >= prompt_tokens else 0.0
+                     for i in range(1, len(ids))], dtype=mx.float32)[None, :]
+    ce = nn.losses.cross_entropy(logits, labels, reduction="none")
+    return mx.sum(ce * mask) / (len(ids) - prompt_tokens)
+
+
+def mixed_epoch(train_rows: list[dict], epoch: int) -> list[dict]:
+    require(epoch in (1, 2, 3)
+            and len([row for row in train_rows if row.get("schema") == qualify.ROW_SCHEMA])
+                == ORIGINAL_COUNT
+            and len([row for row in train_rows if row.get("schema") == ROW_SCHEMA])
+                == GAME_COUNT,
+            "SFT training mixture differs from frozen 136+60 rows")
+    old = [row for row in train_rows if row["schema"] == qualify.ROW_SCHEMA]
+    game = [row for row in train_rows if row["schema"] == ROW_SCHEMA]
+    order = old + game * GAME_REPEAT
+    random.Random(TRAIN_SEED + epoch).shuffle(order)
+    require(len(order) == UPDATES_PER_EPOCH, "SFT epoch update count differs")
+    return order
+
+
+def score_development(model, rows: list[dict], access_check) -> tuple[list[dict], dict]:
+    scored = original_train.score_dev(model, rows, access_check)
+    require(len(scored) == len(rows) == 36 + GAME_DEV_COUNT,
+            "SFT development row count differs")
+    grouped: dict[str, dict[str, float | int]] = {}
+    for row, result in zip(rows, scored):
+        label = "game" if row["schema"] == ROW_SCHEMA else "original"
+        data = grouped.setdefault(label, {"action_nll_sum": 0.0,
+                                          "action_tokens": 0,
+                                          "suffix_nll_sum": 0.0,
+                                          "suffix_tokens": 0, "rows": 0})
+        data["action_nll_sum"] += result["action_nll_sum"]
+        data["action_tokens"] += result["action_tokens"]
+        data["suffix_nll_sum"] += result["full_suffix_nll_sum"]
+        data["suffix_tokens"] += result["full_suffix_tokens"]
+        data["rows"] += 1
+    summary = {label: {"rows": int(value["rows"]),
+        "action_token_nll": value["action_nll_sum"] / value["action_tokens"],
+        "full_suffix_token_nll": value["suffix_nll_sum"] / value["suffix_tokens"]}
+        for label, value in grouped.items()}
+    require(set(summary) == {"original", "game"},
+            "SFT development mixture is missing a source")
+    return scored, {"role": "secondary_teacher_forced_diagnostic_only",
+                    "by_source": summary}
+
+
+def _model_setup(model, model_dir: Path) -> tuple[list, dict, dict, dict]:
+    import mlx.core as mx
+
+    layers, targets, config = target_mapping(model, model_dir)
+    mx.random.seed(TRAIN_SEED)
+    adapter, _ = qualify.adapter_inventory(model, layers, targets, config)
+    base_bytes = qualify.inspect_shards(model_dir)["total_shard_bytes"]
+    static = {"base_shard_bytes": base_bytes,
+              "adapter_weight_bytes": adapter["adapter_weight_bytes"],
+              "gradient_bytes_floor": adapter["gradient_bytes_floor"],
+              "adam_state_bytes_floor": adapter["adam_state_bytes_floor"],
+              "static_lower_bound_bytes": base_bytes + adapter["adapter_weight_bytes"]
+                  + adapter["gradient_bytes_floor"] + adapter["adam_state_bytes_floor"],
+              "scope": "Observation only; no numeric memory launch or stop rule"}
+    return layers, targets, config, static
+
+
+def _fixed_logits(model, token_ids: list[int]):
+    import mlx.core as mx
+
+    prefix = mx.array(token_ids[:min(len(token_ids), 32)], dtype=mx.int32)[None, :]
+    return qualify.model_logits(model, prefix)[0, -1, :]
+
+
+def _save_adapter(model, destination: Path, config: dict, *, source: str) -> tuple[Path, Path]:
+    import mlx.core as mx
+    from mlx.utils import tree_flatten
+
+    destination.mkdir(exist_ok=False)
+    tensor = destination / "adapters.safetensors"
+    mx.save_safetensors(str(tensor), dict(tree_flatten(model.trainable_parameters())))
+    adapter_config = destination / "adapter_config.json"
+    qualify.write_once(adapter_config, {"fine_tune_type": "lora", "num_layers": 40,
+        "lora_parameters": config, "rank": RANK, "source": source})
+    return tensor, adapter_config
+
+
+def _reload_adapter(model_dir: Path, adapter_dir: Path, tensor_path: Path,
+                    reference_path: Path, prefix_ids: list[int]) -> dict:
+    global _MODEL_ACTIVE
+    import mlx.core as mx
+    import mlx_lm
+    from mlx.utils import tree_flatten
+
+    model, tokenizer = mlx_lm.load(str(model_dir), adapter_path=str(adapter_dir),
+                                   lazy=False)
+    _MODEL_ACTIVE = True
+    saved = mx.load(str(tensor_path))
+    loaded = {name: value for name, value in tree_flatten(model.parameters())
+              if name.endswith((".lora_a", ".lora_b"))}
+    require(set(saved) == set(loaded) and all(saved[name].shape == loaded[name].shape
+                                               for name in saved),
+            "Reloaded adapter tensor inventory differs")
+    max_adapter_diff = 0.0
+    for name in saved:
+        max_adapter_diff = max(max_adapter_diff, float(mx.max(mx.abs(
+            saved[name].astype(mx.float32) - loaded[name].astype(mx.float32))).item()))
+    require(max_adapter_diff == 0, "Reloaded adapter values differ")
+    model.eval()
+    expected = mx.load(str(reference_path))["final_logits"]
+    actual = _fixed_logits(model, prefix_ids)
+    require(expected.shape == actual.shape, "Reloaded fixed-token logit shape differs")
+    max_logit_diff = float(mx.max(mx.abs(expected.astype(mx.float32) -
+                                        actual.astype(mx.float32))).item())
+    require(math.isfinite(max_logit_diff) and max_logit_diff <= 1e-3,
+            "Reloaded fixed-token logits differ")
+    del model, tokenizer
+    gc.collect()
+    mx.clear_cache()
+    _MODEL_ACTIVE = False
+    return {"adapter_tensor_max_abs": max_adapter_diff,
+            "fixed_token_logit_max_abs": max_logit_diff,
+            "optimizer_updates_after_reload": 0}
+
+
+def _runtime_preparation(patch: Path) -> dict:
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    qualify.install_patch(patch)
+    qualify.checked_ple_checkpoint_patch()
+    return qualify.inspect_lora_runtime()
+
+
+def run_pilot(args, rows: list[dict], audit: dict,
+              protocol_sha256: str) -> dict:
+    global _MODEL_ACTIVE
+    import mlx.core as mx
+    import mlx.nn as nn
+    import mlx.optimizers as optim
+    import mlx_lm
+    from mlx.utils import tree_flatten
+
+    pilot = output_directory(args.output_dir, PILOTS)
+    game = [row for row in rows if row["schema"] == ROW_SCHEMA]
+    selected = [row for row in game if row["id"] == args.pilot_row_id]
+    require(len(selected) == 1 and args.pilot_row_id in
+            {audit["pilot_median_row_id"], audit["pilot_max_row_id"]},
+            "Pilot must use the preregistered median or maximum Game TRAIN row")
+    row = selected[0]
+    receipt = {"schema": PILOT_SCHEMA, "status": "started",
+               "sft_protocol_sha256": protocol_sha256,
+               "trainer_sha256": qualify.sha256(Path(__file__)),
+               "game_dataset_manifest_sha256": audit["game_dataset_manifest_sha256"],
+               "original_dataset_manifest_sha256": audit["original_dataset_manifest_sha256"],
+               "source_manifest_sha256": audit["source_manifest_sha256"],
+               "row_id": row["id"], "row_full_tokens": len(row["input_ids"]),
+               "row_prompt_tokens": row["prompt_tokens"],
+               "training_candidate": False, "optimizer_updates": 0,
+               "started_utc": qualify.utc()}
+    try:
+        with model_owner("pilot", protocol_sha256) as owner:
+            before = preflight()
+            identity, model_dir, patch, tokenizer_path = identity_gate(
+                args, protocol_sha256)
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            runtime = _runtime_preparation(patch)
+            model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
+            _MODEL_ACTIVE = True
+            qualify.validate_runtime_tokenizer(tokenizer, row)
+            layers, targets, config, static = _model_setup(model, model_dir)
+            require(len(row["input_ids"]) <= MAX_FULL_TOKENS,
+                    "Pilot Game row exceeds no-truncation limit")
+            restore = qualify.enable_gradient_checkpointing(layers, ple_patch=True)
+            optimizer = optim.Adam(learning_rate=LR)
+            value_grad = nn.value_and_grad(model, mlx_loss)
+            started = time.perf_counter()
+            try:
+                model.train()
+                loss, grads = value_grad(model, row["input_ids"],
+                                         row["prompt_tokens"])
+                mx.eval(loss, grads)
+                value = float(loss.item())
+                require(math.isfinite(value), "Pilot loss is nonfinite")
+                model_access(args.lease_file, model_dir,
+                             identity["manifest_sha256"], protocol_sha256, owner)
+                optimizer.update(model, grads)
+                mx.eval(model.parameters(), optimizer.state)
+                elapsed = time.perf_counter() - started
+                require(elapsed <= args.max_wall_seconds,
+                        "One-step pilot exceeded fixed wall limit")
+                changed_layers = set()
+                for name, param in tree_flatten(model.trainable_parameters()):
+                    if name.endswith(".lora_b") and bool(mx.any(param != 0).item()):
+                        match = qualify.LAYER_RE.search(name)
+                        if match:
+                            changed_layers.add(int(match.group(1)))
+                require(changed_layers == set(range(40)),
+                        "Pilot update did not reach every Qwen4 text block")
+                model.eval()
+                adapter_dir = pilot / "adapters"
+                tensor, adapter_config = _save_adapter(model, adapter_dir, config,
+                    source="Research5 Game-operations one-step setup pilot only")
+                reference = pilot / "LOGIT_REFERENCE.safetensors"
+                mx.save_safetensors(str(reference),
+                    {"final_logits": _fixed_logits(model, row["input_ids"])})
+                receipt.update(status="update_complete_pending_reload",
+                    optimizer_updates=1, one_step_loss=value,
+                    one_step_wall_seconds=elapsed,
+                    all_40_layers_changed=True,
+                    target_mapping_sha256=targets["mapping_sha256"],
+                    static_memory_estimate=static,
+                    mlx_memory_after_step=qualify.mlx_memory(mx),
+                    system_memory_after_step=system_telemetry(),
+                    adapter_sha256=qualify.sha256(tensor),
+                    adapter_config_sha256=qualify.sha256(adapter_config),
+                    logit_reference_sha256=qualify.sha256(reference),
+                    model_identity_sha256=identity["manifest_sha256"],
+                    tokenizer_manifest_sha256=qualify.sha256(tokenizer_path),
+                    runtime=runtime, preflight=before)
+            finally:
+                restore()
+                del model, tokenizer, optimizer
+                gc.collect()
+                mx.clear_cache()
+                _MODEL_ACTIVE = False
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            parity = _reload_adapter(model_dir, adapter_dir, tensor,
+                                     reference, row["input_ids"])
+            receipt.update(status="passed", reload=parity,
+                           finished_utc=qualify.utc())
+            qualify.write_once(pilot / "PILOT.json", receipt)
+            return receipt
+    except Exception as exc:
+        receipt.update(status="failed", error_type=type(exc).__name__,
+                       finished_utc=qualify.utc())
+        qualify.write_once(pilot / "PILOT_FAILED.json", receipt)
+        raise
+
+
+def verify_pilots(paths: Iterable[Path], audit: dict,
+                  identity_sha256: str, protocol_sha256: str) -> dict:
+    rows: dict[str, dict] = {}
+    expected = {audit["pilot_median_row_id"], audit["pilot_max_row_id"]}
+    for given in paths:
+        path = qualify.regular_file(qualify.within_local(given))
+        require(path.name == "PILOT.json" and path.parent.parent == PILOTS.resolve(),
+                "Passing pilot receipt must be under its private R5 attempt")
+        value = qualify.json_file(path)
+        require(value.get("schema") == PILOT_SCHEMA and value.get("status") == "passed"
+                and value.get("optimizer_updates") == 1
+                and value.get("all_40_layers_changed") is True
+                and value.get("training_candidate") is False
+                and value.get("sft_protocol_sha256") == protocol_sha256
+                and value.get("game_dataset_manifest_sha256") ==
+                    audit["game_dataset_manifest_sha256"]
+                and value.get("original_dataset_manifest_sha256") ==
+                    audit["original_dataset_manifest_sha256"]
+                and value.get("source_manifest_sha256") ==
+                    audit["source_manifest_sha256"]
+                and value.get("model_identity_sha256") == identity_sha256
+                and value.get("target_mapping_sha256") ==
+                    "90bf83ea50a268f9aae7752320b746baf13c7e22c2364f1705c0a0bc6e3cb3d0"
+                and value.get("reload", {}).get("adapter_tensor_max_abs") == 0
+                and value.get("reload", {}).get("fixed_token_logit_max_abs", 1) <= 1e-3,
+                "Pilot identity, one-step or reload proof differs")
+        name = value.get("row_id")
+        require(name in expected and name not in rows,
+                "Pilot row is not the median/maximum Game row or is duplicated")
+        rows[name] = {"receipt_sha256": qualify.sha256(path),
+                      "full_tokens": value["row_full_tokens"],
+                      "wall_seconds": value["one_step_wall_seconds"],
+                      "mlx_peak_bytes": value["mlx_memory_after_step"].get("peak_bytes")}
+    require(set(rows) == expected, "Both representative long-Game pilot rows must pass")
+    return {"status": "two_representative_pilots_passed",
+            "rows": rows}
+
+
+def _save_dev_rows(path: Path, rows: list[dict]) -> None:
+    with path.open("x", encoding="utf-8", newline="\n") as stream:
+        for row in rows:
+            stream.write(json.dumps(row, sort_keys=True, allow_nan=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def save_epoch(model, optimizer, run: Path, epoch: int, config: dict,
+               dev_rows: list[dict], dev_summary: dict, probe_row: dict,
+               manifest_sha256: str, identity_sha256: str, audit: dict) -> dict:
+    import mlx.core as mx
+    from mlx.utils import tree_flatten
+
+    require(epoch in (1, 2, 3), "Unknown SFT epoch")
+    folder = run / f"epoch{epoch:02d}"
+    folder.mkdir(exist_ok=False)
+    adapter_dir = folder / "adapters"
+    tensor, adapter_config = _save_adapter(model, adapter_dir, config,
+        source="Research5 Qwen4 Game-operations SFT fixed three-epoch trajectory")
+    reference = folder / "LOGIT_REFERENCE.safetensors"
+    mx.save_safetensors(str(reference),
+                        {"final_logits": _fixed_logits(model, probe_row["input_ids"])})
+    optimizer_path = folder / "optimizer.safetensors"
+    mx.eval(optimizer.state)
+    mx.save_safetensors(str(optimizer_path),
+                        tree_flatten(optimizer.state, destination={}))
+    dev_path = folder / "DEV_ROWS.jsonl"
+    _save_dev_rows(dev_path, dev_rows)
+    summary_path = folder / "DEV_SUMMARY.json"
+    qualify.write_once(summary_path, dev_summary)
+    candidate = {"schema": CANDIDATE_SCHEMA, "status": "complete",
+                 "candidate_role": "fixed_final_epoch3" if epoch == 3 else
+                    "intermediate_diagnostic_not_selected",
+                 "rank": RANK, "target_preset": PRESET, "epoch": epoch,
+                 "optimizer_updates": epoch * UPDATES_PER_EPOCH,
+                 "development_no_optimizer_updates": True,
+                 "run_manifest_sha256": manifest_sha256,
+                 "model_identity_sha256": identity_sha256,
+                 "sft_protocol_sha256": audit["sft_protocol_sha256"],
+                 "source_manifest_sha256": audit["source_manifest_sha256"],
+                 "game_dataset_manifest_sha256":
+                    audit["game_dataset_manifest_sha256"],
+                 "original_dataset_manifest_sha256":
+                    audit["original_dataset_manifest_sha256"],
+                 "target_mapping_sha256":
+                    "90bf83ea50a268f9aae7752320b746baf13c7e22c2364f1705c0a0bc6e3cb3d0",
+                 "adapter_path": str(tensor),
+                 "adapter_sha256": qualify.sha256(tensor),
+                 "adapter_config_sha256": qualify.sha256(adapter_config),
+                 "optimizer_path": str(optimizer_path),
+                 "optimizer_sha256": qualify.sha256(optimizer_path),
+                 "logit_reference_path": str(reference),
+                 "logit_reference_sha256": qualify.sha256(reference),
+                 "dev_rows_path": str(dev_path),
+                 "dev_rows_sha256": qualify.sha256(dev_path),
+                 "dev_summary_path": str(summary_path),
+                 "dev_summary_sha256": qualify.sha256(summary_path),
+                 "development_rows": dev_rows,
+                 "development_summary": dev_summary}
+    qualify.write_once(folder / "CANDIDATE.json", candidate)
+    return candidate
+
+
+def checkpoint_records(run: Path, manifest_sha256: str,
+                       audit: dict) -> list[dict]:
+    ledger = run / "CHECKPOINTS.jsonl"
+    records = read_jsonl(ledger) if ledger.exists() else []
+    require(len(records) <= EPOCHS, "More than three SFT checkpoint receipts")
+    for epoch, record in enumerate(records, 1):
+        expected = run / f"epoch{epoch:02d}" / "CANDIDATE.json"
+        path = qualify.regular_file(qualify.within_local(
+            Path(str(record.get("candidate_path", "")))))
+        require(path == expected.resolve(strict=True)
+                and record.get("epoch") == epoch
+                and record.get("rank") == RANK
+                and record.get("optimizer_updates") == epoch * UPDATES_PER_EPOCH
+                and record.get("candidate_sha256") == qualify.sha256(path),
+                "SFT checkpoint ledger order, path or hash differs")
+        candidate = qualify.json_file(path)
+        require(candidate.get("schema") == CANDIDATE_SCHEMA
+                and candidate.get("status") == "complete"
+                and candidate.get("rank") == RANK
+                and candidate.get("epoch") == epoch
+                and candidate.get("optimizer_updates") == epoch * UPDATES_PER_EPOCH
+                and candidate.get("run_manifest_sha256") == manifest_sha256
+                and candidate.get("sft_protocol_sha256") ==
+                    audit["sft_protocol_sha256"]
+                and candidate.get("source_manifest_sha256") ==
+                    audit["source_manifest_sha256"]
+                and candidate.get("game_dataset_manifest_sha256") ==
+                    audit["game_dataset_manifest_sha256"]
+                and candidate.get("original_dataset_manifest_sha256") ==
+                    audit["original_dataset_manifest_sha256"],
+                "SFT candidate source, dataset or optimizer count differs")
+        for field, digest in (("adapter_path", "adapter_sha256"),
+                              ("optimizer_path", "optimizer_sha256"),
+                              ("logit_reference_path", "logit_reference_sha256"),
+                              ("dev_rows_path", "dev_rows_sha256"),
+                              ("dev_summary_path", "dev_summary_sha256")):
+            artifact = qualify.regular_file(qualify.within_local(Path(
+                str(candidate.get(field, "")))))
+            require(artifact.is_relative_to(run) and
+                    qualify.sha256(artifact) == candidate.get(digest),
+                    f"SFT checkpoint {field} differs")
+        config = qualify.regular_file(path.parent / "adapters/adapter_config.json")
+        require(qualify.sha256(config) == candidate.get("adapter_config_sha256")
+                and candidate.get("development_rows") ==
+                    read_jsonl(path.parent / "DEV_ROWS.jsonl")
+                and candidate.get("development_summary") ==
+                    qualify.json_file(path.parent / "DEV_SUMMARY.json"),
+                "SFT adapter configuration or DEV receipt differs")
+    for epoch in range(len(records) + 1, EPOCHS + 1):
+        require(not (run / f"epoch{epoch:02d}").exists(),
+                "Uncommitted partial SFT epoch needs manual review before resume")
+    return records
+
+
+def append_checkpoint(run: Path, record: dict) -> None:
+    path = run / "CHECKPOINTS.jsonl"
+    with path.open("a" if path.exists() else "x", encoding="utf-8",
+                   newline="\n") as stream:
+        stream.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _new_attempt(run: Path) -> Path:
+    present = [int(path.name[7:]) for path in run.glob("attempt[0-9][0-9][0-9]")
+               if path.is_dir()]
+    path = run / f"attempt{max(present, default=0)+1:03d}"
+    path.mkdir(exist_ok=False)
+    return path
+
+
+def run_manifest(args, audit: dict, identity: dict,
+                 pilots: dict, protocol_sha256: str) -> dict:
+    return {"schema": RUN_SCHEMA,
+            "sft_protocol_sha256": protocol_sha256,
+            "source_manifest_sha256": audit["source_manifest_sha256"],
+            "game_dataset_manifest_sha256":
+                audit["game_dataset_manifest_sha256"],
+            "original_dataset_manifest_sha256":
+                audit["original_dataset_manifest_sha256"],
+            "native_audit_receipt_sha256": audit["native_audit_receipt_sha256"],
+            "model_dir": str(qualify.within_local(args.model_dir)),
+            "model_identity_sha256": identity["manifest_sha256"],
+            "tokenizer_manifest_sha256": audit["tokenizer_manifest_sha256"],
+            "pinned_unsloth_patch_sha256": qualify.sha256(args.patch_file),
+            "ple_checkpoint_patch_sha256": qualify.PLE_PATCH_SHA256,
+            "ple_probe_sha256": qualify.sha256(args.ple_probe),
+            "pilot_receipts": pilots["rows"],
+            "rank": RANK, "target_preset": PRESET,
+            "target_mapping_sha256":
+                "90bf83ea50a268f9aae7752320b746baf13c7e22c2364f1705c0a0bc6e3cb3d0",
+            "optimizer": "Adam", "learning_rate": LR,
+            "epochs": EPOCHS, "seed": TRAIN_SEED,
+            "train_rows_original": ORIGINAL_COUNT,
+            "train_rows_game_unique": GAME_COUNT,
+            "game_repeat_per_epoch": GAME_REPEAT,
+            "updates_per_epoch": UPDATES_PER_EPOCH,
+            "max_full_tokens": MAX_FULL_TOKENS,
+            "fixed_candidate_epoch": EPOCHS,
+            "trainer_sha256": qualify.sha256(Path(__file__)),
+            "qualifier_sha256": qualify.sha256(Path(qualify.__file__)),
+            "original_trainer_sha256": qualify.sha256(Path(original_train.__file__)),
+            "memory_policy": "telemetry_only_no_numeric_threshold"}
+
+
+def _compare_dev(saved: list[dict], replayed: list[dict]) -> dict:
+    require(len(saved) == len(replayed) == 36 + GAME_DEV_COUNT,
+            "Reload DEV row count differs")
+    largest = 0.0
+    for left, right in zip(saved, replayed):
+        require((left["id"], left["family"], left["action_tokens"],
+                 left["full_suffix_tokens"]) ==
+                (right["id"], right["family"], right["action_tokens"],
+                 right["full_suffix_tokens"]),
+                "Reload DEV row identity or token count differs")
+        for field in ("action_nll_sum", "full_suffix_nll_sum"):
+            diff = abs(left[field] - right[field])
+            require(math.isfinite(diff), "Reload DEV NLL is nonfinite")
+            largest = max(largest, diff)
+    require(largest <= 1e-3, "Reload DEV likelihood differs")
+    return {"dev_rows_replayed": len(saved),
+            "max_row_nll_abs_difference": largest,
+            "tolerance": 1e-3}
+
+
+def run_training(args, train_rows: list[dict], dev_rows: list[dict],
+                 audit: dict, protocol_sha256: str) -> dict:
+    global _MODEL_ACTIVE
+    import mlx.core as mx
+    import mlx.nn as nn
+    import mlx.optimizers as optim
+    import mlx_lm
+
+    run = output_directory(args.output_dir, RUNS, resume=args.resume)
+    attempt: Path | None = None
+    model = tokenizer = optimizer = None
+    restore = None
+    try:
+        with model_owner("train", protocol_sha256) as owner:
+            before = preflight()
+            identity, model_dir, patch, tokenizer_path = identity_gate(
+                args, protocol_sha256)
+            pilots = verify_pilots(args.pilot_receipt or [], audit,
+                                   identity["manifest_sha256"], protocol_sha256)
+            require(args.max_wall_seconds == 86400,
+                    "Full SFT attempt needs the frozen 86400-second wall cap")
+            manifest = run_manifest(args, audit, identity, pilots,
+                                    protocol_sha256)
+            manifest_path = run / "RUN_MANIFEST.json"
+            if args.resume:
+                require(qualify.json_file(qualify.regular_file(manifest_path)) ==
+                        manifest, "Resumed SFT run source, data or pilot differs")
+            else:
+                qualify.write_once(manifest_path, manifest)
+            manifest_sha = qualify.sha256(manifest_path)
+            attempt = _new_attempt(run)
+            qualify.write_once(attempt / "ATTEMPT.json", {
+                "schema": "research5.qwen4-game-operations-sft-attempt.v2",
+                "status": "started", "run_manifest_sha256": manifest_sha,
+                "lease_sha256": qualify.sha256(args.lease_file),
+                "parent_pid": os.getpid(), "owner_nonce_sha256_prefix":
+                    owner["nonce"][:8], "started_utc": qualify.utc(),
+                "memory_telemetry_only": before["memory_telemetry_only"]})
+            model_access(args.lease_file, model_dir,
+                         identity["manifest_sha256"], protocol_sha256, owner)
+            runtime = _runtime_preparation(patch)
+            model, tokenizer = mlx_lm.load(str(model_dir), lazy=False)
+            _MODEL_ACTIVE = True
+            for row in train_rows + dev_rows:
+                model_access(args.lease_file, model_dir,
+                             identity["manifest_sha256"], protocol_sha256, owner)
+                qualify.validate_runtime_tokenizer(tokenizer, row)
+                action = tokenizer.decode(row["input_ids"][
+                    row["action_start_token"]:row["eos_position"]],
+                    skip_special_tokens=False)
+                require(action == row["messages"][-1]["content"]
+                        and json.loads(action) == row["target_action"],
+                        f"Runtime action token span differs: {row['id']}")
+            layers, targets, config, static = _model_setup(model, model_dir)
+            targets_path = run / "TARGETS.json"
+            if args.resume:
+                require(qualify.json_file(qualify.regular_file(targets_path)) ==
+                        targets, "Resumed all-40 target inventory differs")
+            else:
+                qualify.write_once(targets_path, targets)
+                qualify.write_once(run / "MEMORY_ESTIMATE.json", static)
+                qualify.write_once(run / "DATASET_AUDIT.json", audit)
+            require(qualify.json_file(run / "DATASET_AUDIT.json") == audit,
+                    "Resumed dataset audit differs")
+            checkpoints = checkpoint_records(run, manifest_sha, audit)
+            completed = len(checkpoints)
+            restore = qualify.enable_gradient_checkpointing(layers, ple_patch=True)
+            optimizer = optim.Adam(learning_rate=LR)
+            value_grad = nn.value_and_grad(model, mlx_loss)
+            if checkpoints:
+                last = qualify.json_file(Path(checkpoints[-1]["candidate_path"]))
+                restoration = original_train.restore_epoch(model, optimizer,
+                                                            last, dev_rows[0])
+                qualify.write_once(attempt / "RESTORE_VERIFIED.json", restoration)
+            updates = completed * UPDATES_PER_EPOCH
+            started = time.perf_counter()
+            with (attempt / "UPDATES.jsonl").open("x", encoding="utf-8",
+                                                  newline="\n") as progress:
+                for epoch in range(completed + 1, EPOCHS + 1):
+                    model.train()
+                    for row in mixed_epoch(train_rows, epoch):
+                        model_access(args.lease_file, model_dir,
+                                     identity["manifest_sha256"], protocol_sha256,
+                                     owner)
+                        require(time.perf_counter() - started <= args.max_wall_seconds,
+                                "SFT attempt exceeded its fixed wall limit")
+                        loss, grads = value_grad(model, row["input_ids"],
+                                                 row["prompt_tokens"])
+                        mx.eval(loss, grads)
+                        value = float(loss.item())
+                        require(math.isfinite(value),
+                                f"Nonfinite SFT loss at update {updates+1}")
+                        model_access(args.lease_file, model_dir,
+                                     identity["manifest_sha256"], protocol_sha256,
+                                     owner)
+                        optimizer.update(model, grads)
+                        mx.eval(model.parameters(), optimizer.state)
+                        updates += 1
+                        record = {"update": updates, "epoch": epoch,
+                                  "row_id": row["id"],
+                                  "row_source": "game" if row["schema"] ==
+                                      ROW_SCHEMA else "original",
+                                  "loss": value,
+                                  "mlx_memory": qualify.mlx_memory(mx)}
+                        if updates % 32 == 0:
+                            record["system_memory_telemetry_only"] = system_telemetry()
+                        progress.write(json.dumps(record, sort_keys=True,
+                                                  allow_nan=False) + "\n")
+                        progress.flush()
+                        os.fsync(progress.fileno())
+                        mx.clear_cache()
+                    require(updates == epoch * UPDATES_PER_EPOCH,
+                            "SFT epoch optimizer count differs")
+                    model_access(args.lease_file, model_dir,
+                                 identity["manifest_sha256"], protocol_sha256,
+                                 owner)
+                    before_dev = updates
+                    scored, summary = score_development(model, dev_rows,
+                        lambda: model_access(args.lease_file, model_dir,
+                                             identity["manifest_sha256"],
+                                             protocol_sha256, owner))
+                    require(updates == before_dev,
+                            "Secondary DEV scoring changed optimizer state")
+                    candidate = save_epoch(model, optimizer, run, epoch, config,
+                        scored, summary, dev_rows[0], manifest_sha,
+                        identity["manifest_sha256"], audit)
+                    candidate_path = run / f"epoch{epoch:02d}" / "CANDIDATE.json"
+                    checkpoint = {"rank": RANK, "epoch": epoch,
+                                  "optimizer_updates": updates,
+                                  "candidate_path": str(candidate_path),
+                                  "candidate_sha256": qualify.sha256(candidate_path)}
+                    append_checkpoint(run, checkpoint)
+                    checkpoints.append(checkpoint)
+                    model_access(args.lease_file, model_dir,
+                                 identity["manifest_sha256"], protocol_sha256,
+                                 owner)
+                    qualify.write_once(attempt / f"EPOCH{epoch:02d}_TELEMETRY.json", {
+                        "schema": "research5.qwen4-game-operations-epoch-telemetry.v2",
+                        "epoch": epoch, "optimizer_updates": updates,
+                        "candidate_sha256": checkpoint["candidate_sha256"],
+                        "mlx_memory": qualify.mlx_memory(mx),
+                        "system_memory_telemetry_only": system_telemetry()})
+            require(updates == EPOCHS * UPDATES_PER_EPOCH
+                    and len(checkpoints) == EPOCHS,
+                    "Three-epoch SFT trajectory is incomplete")
+            final_path = run / "epoch03/CANDIDATE.json"
+            final = qualify.json_file(final_path)
+            result = {"schema": RESULT_SCHEMA, "status": "complete",
+                      "fixed_candidate_epoch": 3, "rank": RANK,
+                      "target_preset": PRESET,
+                      "optimizer_updates": updates,
+                      "run_manifest_sha256": manifest_sha,
+                      "candidate_path": str(final_path),
+                      "candidate_sha256": qualify.sha256(final_path),
+                      "adapter_sha256": final["adapter_sha256"],
+                      "model_identity_sha256": identity["manifest_sha256"],
+                      "sft_protocol_sha256": protocol_sha256,
+                      "source_manifest_sha256": audit["source_manifest_sha256"],
+                      "game_dataset_manifest_sha256":
+                          audit["game_dataset_manifest_sha256"],
+                      "original_dataset_manifest_sha256":
+                          audit["original_dataset_manifest_sha256"],
+                      "training_mixture": {"original_once": ORIGINAL_COUNT,
+                          "game_twice": GAME_COUNT * GAME_REPEAT,
+                          "updates_per_epoch": UPDATES_PER_EPOCH},
+                      "development_role": "secondary_diagnostic_not_selection",
+                      "runtime": runtime,
+                      "trajectory_initialized_from_pinned_base": True,
+                      "resumed_from_complete_epoch": completed if args.resume else None,
+                      "attempt_wall_seconds": time.perf_counter() - started,
+                      "finished_utc": qualify.utc()}
+            if restore is not None:
+                restore()
+                restore = None
+            model = tokenizer = optimizer = None
+            gc.collect()
+            mx.clear_cache()
+            _MODEL_ACTIVE = False
+            qualify.write_once(attempt / "ATTEMPT_RESULT.json", result)
+            qualify.write_once(run / "RESULT.json", result)
+            return result
+    except Exception as exc:
+        if attempt is not None and not (attempt / "ATTEMPT_RESULT.json").exists():
+            qualify.write_once(attempt / "ATTEMPT_RESULT.json", {
+                "schema": RESULT_SCHEMA, "status": "failed",
+                "error_type": type(exc).__name__,
+                "run_dir": str(run), "finished_utc": qualify.utc()})
+        raise
+    finally:
+        if restore is not None:
+            restore()
+        if model is not None:
+            del model
+        if tokenizer is not None:
+            del tokenizer
+        if optimizer is not None:
+            del optimizer
+        gc.collect()
+        try:
+            mx.clear_cache()
+        except Exception:
+            pass
+
+
+def verify_final(args, dev_rows: list[dict], audit: dict,
+                 protocol_sha256: str) -> dict:
+    global _MODEL_ACTIVE
+    import mlx.core as mx
+    import mlx_lm
+
+    run = qualify.within_local(args.output_dir)
+    require(run.is_dir() and run.parent == RUNS.resolve(strict=True)
+            and not run.is_symlink(),
+            "Reload verification needs one completed private R5 SFT run")
+    manifest_path = qualify.regular_file(run / "RUN_MANIFEST.json")
+    manifest = qualify.json_file(manifest_path)
+    result_path = qualify.regular_file(run / "RESULT.json")
+    result = qualify.json_file(result_path)
+    require(result.get("schema") == RESULT_SCHEMA
+            and result.get("status") == "complete"
+            and result.get("fixed_candidate_epoch") == 3
+            and result.get("optimizer_updates") == EPOCHS * UPDATES_PER_EPOCH
+            and result.get("run_manifest_sha256") == qualify.sha256(manifest_path)
+            and result.get("sft_protocol_sha256") == protocol_sha256
+            and not (run / "WINNER_VERIFIED.json").exists(),
+            "Final SFT run or unique reload attempt differs")
+    with model_owner("verify", protocol_sha256) as owner:
+        before = preflight()
+        identity, model_dir, patch, tokenizer_path = identity_gate(
+            args, protocol_sha256)
+        pilots = verify_pilots(args.pilot_receipt or [], audit,
+                               identity["manifest_sha256"], protocol_sha256)
+        require(manifest == run_manifest(args, audit, identity, pilots,
+                                         protocol_sha256),
+                "Final run manifest no longer matches frozen inputs")
+        records = checkpoint_records(run, qualify.sha256(manifest_path), audit)
+        require(len(records) == EPOCHS,
+                "Final SFT reload needs three immutable epoch checkpoints")
+        candidate_path = run / "epoch03/CANDIDATE.json"
+        candidate = qualify.json_file(candidate_path)
+        require(result.get("candidate_path") == str(candidate_path)
+                and result.get("candidate_sha256") == qualify.sha256(candidate_path)
+                and result.get("adapter_sha256") == candidate["adapter_sha256"]
+                and candidate.get("candidate_role") == "fixed_final_epoch3"
+                and candidate.get("model_identity_sha256") ==
+                    identity["manifest_sha256"],
+                "Final candidate is not frozen epoch 3")
+        model_access(args.lease_file, model_dir,
+                     identity["manifest_sha256"], protocol_sha256, owner)
+        runtime = _runtime_preparation(patch)
+        tensor = qualify.within_local(Path(candidate["adapter_path"]))
+        adapter_dir = tensor.parent
+        reference = qualify.within_local(Path(candidate["logit_reference_path"]))
+        parity = _reload_adapter(model_dir, adapter_dir, tensor,
+                                 reference, dev_rows[0]["input_ids"])
+        model_access(args.lease_file, model_dir,
+                     identity["manifest_sha256"], protocol_sha256, owner)
+        model, tokenizer = mlx_lm.load(str(model_dir),
+                                       adapter_path=str(adapter_dir), lazy=False)
+        _MODEL_ACTIVE = True
+        try:
+            for row in dev_rows:
+                qualify.validate_runtime_tokenizer(tokenizer, row)
+            replayed, summary = score_development(model, dev_rows,
+                lambda: model_access(args.lease_file, model_dir,
+                                     identity["manifest_sha256"],
+                                     protocol_sha256, owner))
+            comparison = _compare_dev(candidate["development_rows"], replayed)
+            prior = candidate["development_summary"]["by_source"]
+            current = summary["by_source"]
+            require(all(abs(current[name][key] - prior[name][key]) <= 1e-3
+                        for name in ("original", "game") for key in
+                        ("action_token_nll", "full_suffix_token_nll")),
+                    "Reloaded secondary DEV summary differs")
+        finally:
+            del model, tokenizer
+            gc.collect()
+            mx.clear_cache()
+            _MODEL_ACTIVE = False
+        verified = {"schema": VERIFIED_SCHEMA, "status": "verified",
+                    "fixed_candidate_epoch": 3, "optimizer_updates": 0,
+                    "sft_protocol_sha256": protocol_sha256,
+                    "source_manifest_sha256": audit["source_manifest_sha256"],
+                    "game_dataset_manifest_sha256":
+                        audit["game_dataset_manifest_sha256"],
+                    "original_dataset_manifest_sha256":
+                        audit["original_dataset_manifest_sha256"],
+                    "model_identity_sha256": identity["manifest_sha256"],
+                    "tokenizer_manifest_sha256": qualify.sha256(tokenizer_path),
+                    "run_manifest_sha256": qualify.sha256(manifest_path),
+                    "result_sha256": qualify.sha256(result_path),
+                    "candidate_sha256": qualify.sha256(candidate_path),
+                    "adapter_sha256": qualify.sha256(tensor),
+                    "adapter_tensor_max_abs": parity["adapter_tensor_max_abs"],
+                    "fixed_token_logit_max_abs":
+                        parity["fixed_token_logit_max_abs"],
+                    "development_parity": comparison,
+                    "development_role": "secondary_diagnostic_not_selection",
+                    "runtime": runtime, "preflight": before,
+                    "finished_utc": qualify.utc()}
+        qualify.write_once(run / "WINNER_VERIFIED.json", verified)
+        return verified
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("audit", "issue-lease", "pilot",
+                                          "train", "verify"))
+    parser.add_argument("--sft-protocol-sha256", required=True)
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--game-dataset-dir", type=Path)
+    parser.add_argument("--original-dataset-dir", type=Path)
+    parser.add_argument("--tokenizer-manifest", type=Path)
+    parser.add_argument("--model-dir", type=Path)
+    parser.add_argument("--identity-manifest", type=Path)
+    parser.add_argument("--patch-file", type=Path)
+    parser.add_argument("--ple-probe", type=Path)
+    parser.add_argument("--lease-file", type=Path)
+    parser.add_argument("--lease-seconds", type=int, default=90000)
+    parser.add_argument("--pilot-row-id")
+    parser.add_argument("--pilot-receipt", type=Path, action="append")
+    parser.add_argument("--max-wall-seconds", type=int, default=86400)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        _, protocol_sha = load_protocol(args.sft_protocol_sha256)
+        if args.mode == "issue-lease":
+            require(all((args.model_dir, args.identity_manifest,
+                         args.output_dir)),
+                    "Lease issuance needs model, identity and new output path")
+            result = issue_lease(args.model_dir, args.identity_manifest,
+                                 args.output_dir, protocol_sha,
+                                 args.lease_seconds)
+        else:
+            require(all((args.game_dataset_dir, args.original_dataset_dir,
+                         args.tokenizer_manifest, args.output_dir)),
+                    "SFT audit/model mode needs both sealed datasets and output")
+            train_rows, dev_rows, audit = load_datasets(args.game_dataset_dir,
+                args.original_dataset_dir, args.tokenizer_manifest, protocol_sha)
+            if args.mode == "audit":
+                output = output_directory(args.output_dir, AUDITS)
+                qualify.write_once(output / "AUDIT.json", audit)
+                result = audit
+            else:
+                require(all((args.model_dir, args.identity_manifest,
+                             args.patch_file, args.ple_probe, args.lease_file)),
+                        "Model mode needs pinned model, patch, PLE proof and lease")
+                if args.mode == "pilot":
+                    require(isinstance(args.pilot_row_id, str)
+                            and not args.resume and args.max_wall_seconds > 0,
+                            "Pilot needs one representative row and positive wall cap")
+                    result = run_pilot(args, train_rows, audit, protocol_sha)
+                elif args.mode == "train":
+                    result = run_training(args, train_rows, dev_rows, audit,
+                                          protocol_sha)
+                else:
+                    require(not args.resume, "Reload verification cannot resume")
+                    result = verify_final(args, dev_rows, audit,
+                                          protocol_sha)
+        print(json.dumps({"status": result.get("status"),
+                          "schema": result.get("schema"),
+                          "output_dir": str(args.output_dir)},
+                         sort_keys=True))
+        return 0
+    except Exception as exc:
+        print(json.dumps({"status": "failed", "error_type": type(exc).__name__,
+                          "error": str(exc)}, sort_keys=True), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
