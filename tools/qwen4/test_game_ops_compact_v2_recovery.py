@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -187,6 +188,57 @@ class RecoveryTests(unittest.TestCase):
             raw = path.read_text(encoding="utf-8")
             for seed in frozen_eval.FINAL_SEEDS:
                 self.assertNotIn(str(seed), raw)
+
+    def test_source_provenance_survives_result_commit_but_rejects_drift(self):
+        with tempfile.TemporaryDirectory(dir=qualify.STUDY_LOCAL) as scratch:
+            repo = Path(scratch).resolve(strict=True)
+            self.assertTrue(repo.is_relative_to(
+                qualify.STUDY_LOCAL.resolve(strict=True)))
+
+            def git(*args: str) -> str:
+                result = subprocess.run(["git", "-C", str(repo), *args],
+                    check=True, capture_output=True, text=True, timeout=30)
+                return result.stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.name", "R5 Test")
+            git("config", "user.email", "r5-test@example.invalid")
+            wrapper_rel = "tools/qwen4/recovery.py"
+            evaluator_rel = "tools/qwen4/evaluator.py"
+            wrapper = repo / wrapper_rel
+            evaluator = repo / evaluator_rel
+            wrapper.parent.mkdir(parents=True)
+            wrapper.write_bytes(b"frozen recovery source\n")
+            evaluator.write_bytes(b"frozen evaluator source\n")
+            hashes = {wrapper_rel: recovery.sha(wrapper),
+                      evaluator_rel: recovery.sha(evaluator)}
+            git("add", wrapper_rel, evaluator_rel)
+            git("commit", "-qm", "source")
+            source_commit = git("rev-parse", "HEAD")
+            with mock.patch.object(recovery, "ROOT", repo):
+                recovery.committed_blob_sha.cache_clear()
+                self.assertTrue(recovery.source_commit_binds_files(
+                    source_commit, hashes))
+                result_path = repo / "results/result.json"
+                result_path.parent.mkdir()
+                result_path.write_text("{}", encoding="utf-8")
+                git("add", "results/result.json")
+                git("commit", "-qm", "later result")
+                self.assertTrue(recovery.source_commit_binds_files(
+                    source_commit, hashes))
+                wrapper.write_bytes(b"changed source\n")
+                self.assertFalse(recovery.source_commit_binds_files(
+                    source_commit, hashes))
+                wrapper.write_bytes(b"frozen recovery source\n")
+                git("switch", "--orphan", "unrelated")
+                wrapper.parent.mkdir(parents=True, exist_ok=True)
+                wrapper.write_bytes(b"frozen recovery source\n")
+                evaluator.write_bytes(b"frozen evaluator source\n")
+                git("add", "-A")
+                git("commit", "-qm", "unrelated source")
+                self.assertFalse(recovery.source_commit_binds_files(
+                    source_commit, hashes))
+                recovery.committed_blob_sha.cache_clear()
 
 
 if __name__ == "__main__":

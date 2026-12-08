@@ -11,9 +11,11 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from typing import Any
@@ -83,6 +85,60 @@ def head() -> str:
                              "rev-parse", "HEAD"], capture_output=True,
                             timeout=30, check=True, env=environment)
     return result.stdout.decode().strip()
+
+
+def source_commit_is_ancestor(recorded: Any) -> bool:
+    """Provenance survives later append-only result commits on this R5 branch."""
+    if (not isinstance(recorded, str) or
+            re.fullmatch(r"[0-9a-f]{40}", recorded) is None):
+        return False
+    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    object_type = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(ROOT),
+         "cat-file", "-t", recorded], capture_output=True,
+        timeout=30, check=False, env=environment)
+    if object_type.returncode != 0 or object_type.stdout.strip() != b"commit":
+        return False
+    lineage = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(ROOT),
+         "merge-base", "--is-ancestor", recorded, "HEAD"],
+        capture_output=True, timeout=30, check=False, env=environment)
+    return lineage.returncode == 0
+
+
+@lru_cache(maxsize=16)
+def committed_blob_sha(recorded: str, relative: str) -> str | None:
+    """Read the immutable Git blob at the recorded R5 source commit."""
+    path = Path(relative)
+    if (path.is_absolute() or ".." in path.parts or
+            ":" in relative or "\\" in relative):
+        return None
+    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    result = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(ROOT),
+         "show", f"{recorded}:{relative}"], capture_output=True,
+        timeout=30, check=False, env=environment)
+    return frozen_eval.digest(result.stdout) if result.returncode == 0 else None
+
+
+def source_commit_binds_files(recorded: Any,
+                              files_sha256: dict[str, str]) -> bool:
+    if not source_commit_is_ancestor(recorded):
+        return False
+    return all((ROOT / relative).is_file()
+               and not (ROOT / relative).is_symlink()
+               and sha(ROOT / relative) == expected
+               and committed_blob_sha(recorded, relative) == expected
+               for relative, expected in files_sha256.items())
+
+
+def source_files(value: dict) -> dict[str, str]:
+    return {
+        Path(__file__).resolve().relative_to(ROOT.resolve()).as_posix():
+            value["wrapper_sha256"],
+        Path(frozen_eval.__file__).resolve().relative_to(
+            ROOT.resolve()).as_posix(): value["original_evaluator_sha256"],
+    }
 
 
 def _summary(phase: str, arm: str, seeds: tuple[int, ...]) -> tuple[Path, dict]:
@@ -254,7 +310,8 @@ def verify_case_receipt(path: Path) -> dict:
     frozen_row, frozen_sha, _, _ = frozen_eval.frozen()
     require(value.get("schema") == CASE_SCHEMA
             and value.get("status") == STATUS
-            and value.get("source_commit") == head()
+            and source_commit_binds_files(value.get("source_commit"),
+                                          source_files(value))
             and value.get("original_evaluator_sha256") ==
                 sha(Path(frozen_eval.__file__)) ==
                 frozen_row["evaluator_sha256"]
@@ -383,7 +440,8 @@ def verify_receipt(path: Path) -> dict:
     freeze_row, frozen_sha, _, _ = frozen_eval.frozen()
     require(value.get("schema") == SCHEMA
             and value.get("status") == STATUS
-            and value.get("source_commit") == head()
+            and source_commit_binds_files(value.get("source_commit"),
+                                          source_files(value))
             and value.get("original_evaluator_path") ==
                 str(Path(frozen_eval.__file__).resolve())
             and value.get("original_evaluator_sha256") ==
