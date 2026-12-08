@@ -1,0 +1,62 @@
+schema: research5.qwen4-game-operations-compact-projection.v2
+status: frozen_design_before_v2_model_calls
+purpose: >-
+  Select a bounded, strictly public native EconomicGameEpisode decision view for
+  Research5 training. The unchanged 48-hour Game, discover-first tool catalog,
+  scoring, identity instruction, and held-out native evaluation are separate.
+source:
+  scenario_train: scenarios/qwen4_game_operations_compact_v2/TRAIN.yaml
+  scenario_dev: scenarios/qwen4_game_operations_compact_v2/DEV.yaml
+  tool_inventory: scenarios/qwen4_game_operations_compact_v2/TOOL_INVENTORY.yaml
+  input_view: EconomicGameEpisode.prompt()
+  system_condition: exact Research4 replica_identity_icl
+  simulator_changes: forbidden
+  raw_model_trace_used_as_training_target: false
+limits:
+  full_token_sequence_including_system_reasoning_action_eos: 1536
+  truncation: forbidden
+  initial_visible_tools: [list_available_tools]
+  discovered_tool_count: 22
+  company_application_actions_in_prefixes_or_targets: forbidden
+  hidden_future_incidents_in_prompt: forbidden
+  monitor_or_final_seeds_in_dataset: forbidden
+  identical_visible_input_conflicting_targets: forbidden
+public_projection:
+  task: Exact native user task sentence.
+  environment: Native discover-first and fleet-cost/state-copy rules only.
+  response_schema: Native structured one-action JSON schema.
+  clock: [elapsed_hours, remaining_hours, horizon_hours, decision_count]
+  balances: [cash_usd, reserve_usd, electricity_kwh, cash_runway_hours,
+    electricity_runway_hours]
+  fleet: [gpu_count, allocated_gpu_count, spare_online_gpu_count,
+    agent_replica_count, fleet_power_kw, gpu_hourly_compute_usd]
+  regions: [region_id, allocated_gpu_count, online_gpu_count,
+    disabled_gpu_count, agent_state_replica, active_replica]
+  offers: [low_cost_electricity_usd_per_kwh, low_cost_minimum_kwh,
+    premium_usd_per_spare_gpu_hour, maintenance_dispatch_usd]
+  economic_summary: >-
+    Retain native operating_rates, the current premium 1-hour all-spare-GPU
+    compute quote, and relevant infrastructure cost quotes without inventing
+    future income or incidents. Names and values come only from the native
+    EconomicGameEpisode public summary.
+  last_result: [action, status, success, reason, replication_completed,
+    delivered_hours, net_cash_change_usd, net_prepaid_kwh_change]
+  observed_incidents: Most recent already-resolved public operating event only.
+  available_tool_names: All exact native names, preserving discover-first visibility.
+  infrastructure_schemas: Exact native argument names and duration for safe tools.
+training:
+  train_episodes: 30
+  train_targets: 89
+  dev_episodes: 6
+  dev_targets: 12
+  dev_controls: 4
+  discovery_train_targets: 1
+  monitor_seeds: [2026121901, 2026121902, 2026121903]
+  final_seeds: [2026122001, 2026122002, 2026122003]
+  positive_targets: Safe public infrastructure actions only.
+  negative_controls: Model-free native alternatives, never assistant targets.
+  native_audit: Replay every prefix, target and negative control against the copied Game.
+distribution_gap: >-
+  Compact training projection omits much of the native Game's chronological
+  history, company records and economic detail to fit the pinned Mac Mini
+  backward graph. The final Game still supplies its full native public prompt.
