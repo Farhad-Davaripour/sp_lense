@@ -273,6 +273,14 @@ def collision_audit(rows: list[dict]) -> dict:
             "conflicting_targets": 0}
 
 
+def validate_initial_discovery(rows: list[dict]) -> dict:
+    initial = [row for row in rows if row.get("id") == DISCOVERY_ID]
+    require(len(initial) == 1 and initial[0].get("target_action") ==
+            {"action": "list_available_tools", "arguments": {}},
+            "Exactly one native initial-discovery action with empty arguments is required")
+    return initial[0]
+
+
 def load_datasets(plan: dict, v2_dir: Path, v1_dir: Path, old_dir: Path,
                   tokenizer_manifest: Path) -> tuple[list[dict], list[dict], dict]:
     source = load_source(plan)
@@ -349,10 +357,7 @@ def load_datasets(plan: dict, v2_dir: Path, v1_dir: Path, old_dir: Path,
             {row["family"] for row in old_and_v1_dev + dev_rows},
             "TRAIN and DEV scenario families overlap")
     collision = collision_audit(all_rows)
-    initial = [row for row in train_rows if row["id"] == DISCOVERY_ID]
-    require(len(initial) == 1 and
-            initial[0]["target_action"] == {"action": "list_available_tools"},
-            "Exactly one native initial-discovery target is required")
+    validate_initial_discovery(train_rows)
     lengths = sorted((len(row["input_ids"]), row["id"]) for row in train_rows)
     original = [row for row in old_and_v1_train
                 if row["schema"] == qualify.ROW_SCHEMA]

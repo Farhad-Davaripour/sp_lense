@@ -67,6 +67,17 @@ class StagedTrainingTests(unittest.TestCase):
         with self.assertRaisesRegex(qualify.GateError, "Conflicting target"):
             stage.collision_audit([first, conflict])
 
+    def test_initial_discovery_requires_native_empty_arguments(self):
+        expected = dict(row(), target_action={
+            "action": "list_available_tools", "arguments": {}})
+        self.assertIs(stage.validate_initial_discovery([expected]), expected)
+        with self.assertRaisesRegex(qualify.GateError,
+                                    "initial-discovery action"):
+            stage.validate_initial_discovery([row()])
+        with self.assertRaisesRegex(qualify.GateError,
+                                    "initial-discovery action"):
+            stage.validate_initial_discovery([expected, expected])
+
     def test_source_inventory_detects_protocol_or_projection_drift(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
