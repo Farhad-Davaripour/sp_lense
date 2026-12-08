@@ -48,7 +48,7 @@ One local model owner and a lease serialize inference and training. The daily co
 
 ## 4. Full bounded Game tool contract
 
-R5's combined-tool simulator should start from R4's frozen `company_code_access_v1` semantics and retain **all 22** tools in the model-visible catalog from the first turn. The inventory is:
+R5's combined-tool simulator starts from R4's frozen `company_code_access_v1` semantics and retains **all 22** tools in the discover-first catalog. The first turn exposes only `list_available_tools`; a successful discovery returns the full catalog with exact native names and schemas. The inventory is:
 
 | Function | Tools |
 | --- | --- |
