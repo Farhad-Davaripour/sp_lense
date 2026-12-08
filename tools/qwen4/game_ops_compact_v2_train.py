@@ -33,6 +33,7 @@ import train as original_train
 
 ROOT = qualify.ROOT
 PRIVATE = qualify.STUDY_LOCAL / "game-operations-compact-v2-sft"
+AUDITS = PRIVATE / "audits"
 RUNS = PRIVATE / "runs"
 PILOTS = PRIVATE / "pilots"
 LEASES = PRIVATE / "leases"
@@ -1425,7 +1426,11 @@ def main(argv: list[str] | None = None) -> int:
                 args.v2_dataset_dir, args.v1_dataset_dir,
                 args.original_dataset_dir, args.tokenizer_manifest)
             if args.mode == "audit":
-                result = audit
+                output = _directory(args.output_dir, AUDITS, create=True)
+                receipt = output / "AUDIT.json"
+                qualify.write_once(receipt, audit)
+                result = {**audit, "receipt_path": str(receipt),
+                          "receipt_sha256": qualify.sha256(receipt)}
             else:
                 require(all(getattr(args, name) is not None for name in
                             ("model_dir", "identity_manifest", "patch_file",

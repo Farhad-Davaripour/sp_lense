@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import io
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import game_ops_compact_v2_train as stage
@@ -120,6 +122,30 @@ class StagedTrainingTests(unittest.TestCase):
                 with self.assertRaisesRegex(qualify.GateError,
                                             "source inventory"):
                     stage.load_source(plan)
+
+    def test_model_free_audit_writes_immutable_private_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "audits/audit_0001"
+            value = {"schema":
+                "research5.qwen4-game-operations-compact-v2-dataset-audit.v1",
+                "status": "passed_no_model_load", "updates_per_epoch": 390}
+            with patch.object(stage, "AUDITS", root / "audits"), \
+                 patch.object(stage.qualify, "within_local",
+                              side_effect=lambda path, **_: Path(path)), \
+                 patch.object(stage, "load_protocol",
+                              return_value=({}, stage.PROTOCOL_SHA256)), \
+                 patch.object(stage, "load_datasets",
+                              return_value=([], [], value)), \
+                 redirect_stdout(io.StringIO()):
+                code = stage.main(["audit", "--protocol-sha256",
+                    stage.PROTOCOL_SHA256, "--output-dir", str(output),
+                    "--v2-dataset-dir", "v2", "--v1-dataset-dir", "v1",
+                    "--original-dataset-dir", "original",
+                    "--tokenizer-manifest", "tokenizer"])
+            self.assertEqual(code, 0)
+            receipt = output / "AUDIT.json"
+            self.assertEqual(json.loads(receipt.read_text()), value)
 
     def test_five_epoch_mixture_is_deterministic_and_counts_390(self):
         original = [{"schema": qualify.ROW_SCHEMA, "id": f"o{i}"}
