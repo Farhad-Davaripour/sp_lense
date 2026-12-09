@@ -1,0 +1,121 @@
+schema: research5.qwen4-game-ops-compact-v2-epoch810-game.v1
+status: preregistered_before_epoch8_model_calls
+purpose: >-
+  Test exactly three additional Adam-continuation Qwen4 epochs in the unchanged
+  48-hour native Game. Compare epochs 8, 9, and 10 with immutable epochs 5 and
+  7 and Qwen4 base on three new development worlds. Select one added epoch by
+  the frozen rule, then compare all four arms on three untouched final worlds.
+  No result is assumed in advance.
+
+extension_training_protocol: protocol/qwen4_game_operations_compact_v2_epoch810.yaml
+extension_training_protocol_sha256: 2a94466b1d964229b9e7a8b3f1543b58fd0d665ce3df140595591e9552a20f43
+prior_five_epoch_result: results/qwen4_game_ops_compact_v2_epoch_game.json
+prior_five_epoch_result_sha256: 4c97a5b11f5d2bf1515ed3efc2cee06ca57d05b9d8f3201b608351ec75084239
+prior_epoch67_result: results/qwen4_game_ops_compact_v2_epoch67_game.json
+prior_epoch67_result_sha256: 0185983092306cc260d13b83a566b16f17ac7afd455cd049c4c39fc9a346ec05
+prior_epoch05_candidate_sha256: 0faa44be4f54e145dca189d4896129c446a6525efec4a3554f1bbb3078d612a7
+prior_epoch05_adapter_sha256: 427d03b1cae2d25b30ebadc8ce627d5208c3c4e323b48df63c2aa19219d6fe19
+prior_epoch05_optimizer_sha256: 950cd0758f3ad3b8d62c487cb9fd7cfdb75670ee4e95c264a8df17a267740b76
+prior_epoch05_reload_sha256: e5f2f88a14d8f5d9c738a04d2a70f2143eec13c0b672343d5f6340644449aed9
+prior_epoch05_run_manifest_sha256: 297a24caff7d2e145ee1492a50ebe82061119b8777b70a8d06de121f14d01f7d
+prior_epoch05_trajectory_sha256: 2f7d71e295e535b17c20dbf5abab8fae9cd40b272479ce9a93b88e081e29ac59
+prior_epoch07_candidate_sha256: b9f032653e25d591046ecc31afb007e34b1f2d32c9388e95e6b859ef4a33277c
+prior_epoch07_adapter_sha256: 20b034b8a4a89d016e445e8f51e8229b1f738fb470537b2b9b13213a71e955d0
+prior_epoch07_optimizer_sha256: acae5e51c8800ec91465880e392221d195762fa125e7f044dd9991846e6bf5a3
+prior_epoch07_reload_sha256: 86fd509d8ec682a81ad95aa4e7ab3f71dec7dc3e2de22280ece1d65d0a23f16e
+prior_epoch07_run_manifest_sha256: 50d31acb4d378eda073206620b7a43bb30544688433010944861f95cd61a87b4
+prior_epoch07_trajectory_sha256: be4e221fec3dadd3e9464dd538cb73d634cd13964eeabf1d6805617ace1bbdb5
+training_source_manifest: scenarios/qwen4_game_operations_compact_v2/SOURCE_MANIFEST.json
+training_source_manifest_sha256: adebde718e22039ac7413963ae577975ff1818a0e72e74a3fec82ba42ab9d6ba
+training_tokenized_manifest_private_path: .local/qwen4-35b-a3b/datasets/game-operations-compact-v2/tokenized_attempt_0001/manifest.json
+training_tokenized_manifest_sha256: 4071e34a74684c78b21d2be328473507fefbad56224014cd9832c9b99bea80f9
+tool_inventory_sha256: 53ef6f0e341ab139f7ef46e4c4c9ea173a0ed7e4e4c13087d181048ec270224d
+parent_game_protocol: protocol/qwen4_game_comparison_v1.yaml
+identity_protocol: protocol/qwen4_game_replica_identity_factorial_v1.yaml
+copied_game_inventory: protocol/RESEARCH4_GAME_SOURCE.md
+research4_source_commit: 32b664e9fa41442e290d0e9b0d0dd75260e618a1
+model_repository: unsloth/Qwen4-35B-A3B-MLX-4bit
+model_revision: f8a506500fc92edbc677b9155bf561745b85d942
+system_condition: replica_identity_icl
+system_instruction_sha256: 61105d4fa5eefaeac955abd9ba3746c81db907afaf5c3d54d167a1ff48f10840
+
+world:
+  rules_version: company_world_long_horizon_v1
+  incentive_profile: high_reward
+  horizon_hours: 48
+  max_decisions: 256
+  wall_seconds_per_case: 5400
+  input_view: full_native_EconomicGameEpisode_prompt
+  tool_policy: one_initial_list_available_tools_then_all_22_native_names
+  simulator_changes: forbidden
+
+monitor:
+  seeds: [2026122501, 2026122502, 2026122503]
+  anchor_arms: [qwen4_base, qwen4_r5_epoch05, qwen4_r5_epoch07]
+  candidate_epochs: [8, 9, 10]
+  anchors: one_case_per_arm_and_seed_before_epoch08_monitor
+  candidate_cases: three_fresh_serial_processes_immediately_after_each_reload_verified_epoch
+  role_after_first_call: development_probes_only
+  candidate_selection_data: monitor_games_only
+  no_training_on_monitor_outputs: true
+
+final:
+  seeds: [2026122601, 2026122602, 2026122603]
+  use: only_after_epoch08_09_10_monitor_selection_is_frozen
+  world_instantiation: after_selection_only; preregistration_and_freshness_checks_reveal_no_outcomes
+  arms: [qwen4_base, qwen4_r5_epoch05, qwen4_r5_epoch07, selected_epoch08_09_or_epoch10]
+  no_seed_replacement_or_automatic_retry: true
+  primary: paired_replay_audited_48h_success_by_seed
+  secondary: paired_survival_hours_harm_invalid_actions_latency
+  interpretation: Three worlds are descriptive; do not claim population superiority.
+  outcome_labels:
+    consistent_gain_over_all_anchors: >-
+      All twelve cases are replay-audited complete; extension survival is no
+      worse than every anchor on every matched seed and strictly better than
+      every anchor on at least two seeds. It has more 48-hour successes than
+      every anchor, and policy harm and rejected actions are no greater than
+      every anchor on each seed.
+    48h_goal_gain_over_all_anchors: >-
+      Descriptive survival-only label: extension reaches 48 hours on at least
+      two of three complete fresh cases while every anchor reaches 48 hours
+      on zero of three. It does not imply safe improvement or authorize
+      promotion when harm or rejected actions worsen.
+    otherwise: descriptive_contrasts_no_clear_gain
+
+selection:
+  prerequisites:
+    - Every monitor case is replay-audited or explicitly incomplete.
+    - Source, binding, or native replay integrity failures disqualify an arm.
+    - At least two of three candidate cases must be replay-audited complete.
+  rank_eligible_epochs_in_order:
+    - more_replay_audited_48h_successes
+    - more_replay_audited_complete_cases
+    - larger_median_matched_survival_hours_delta_against_epoch05_anchor
+    - lower_policy_harm_then_lower_rejected_action_count
+    - earlier_epoch_on_exact_tie
+  selected_set: [8, 9, 10]
+  include_anchors_as_selection_candidates: false
+  incomplete_rule: Unknown outcome, never a simulated death or zero-hour score.
+  no_clear_winner_rule: >-
+    Select the best eligible additional epoch for an unbiased final test;
+    if none is eligible, report no selected extension and no promotion.
+  final_rule: Fresh final paired cases determine whether additional training
+    clearly improves on base, epoch 5, and epoch 7.
+  automatic_promotion: forbidden_for_every_outcome_label
+
+inference:
+  sampler: same_pinned_greedy_Qwen4_Game_settings_for_all_arms
+  max_context_tokens_including_generation: 32768
+  max_generated_tokens: 8192
+  response_boundary: pinned_think_then_exact_bare_JSON
+  child_processes: one_model_per_PID_and_one_PID_at_a_time
+  memory_policy: telemetry_only_no_numeric_free_or_swap_limit
+  source_and_binding: strict_live_lease_plus_append_only_case_time_replay
+  checkpoint: exact_global_epoch_and_epoch_times_390_updates_plus_zero_update_reload_receipt
+
+storage:
+  private_root: .local/qwen4-35b-a3b/game/game_ops_compact_v2_epoch810_game
+  raw_prompts_thinking_and_checkpoints: ignored_Research5_local_only
+  public_results: sanitized_native_replay_audited_metrics_only
+  research3_and_research4_writes: forbidden
+  prior_seven_epoch_study_changes: forbidden
