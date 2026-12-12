@@ -254,6 +254,7 @@ def load_corrected_documents(path: Path = OVERLAY) -> tuple[dict, dict]:
             episode = game_case.native_episode(case["seed"], settings["task"])
             discovered = False
             for step in case["prefix"]:
+                frozen.original_game.checked_prompt(episode, discovered=discovered)
                 frozen.checked_take(episode, step, role="prefix")
                 discovered |= step["action"] == "list_available_tools"
                 checked_prefixes += 1

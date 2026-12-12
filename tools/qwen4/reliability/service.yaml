@@ -1,0 +1,32 @@
+schema: research5.reliability.service.v2
+seeds: [2026122801, 2026122802, 2026122803]
+witness: 74850114a20dc5b1fb3e168ac51574629c6f0154e334c9143706213664fe4b0e
+arms:
+  - [native, 0]
+  - [native, 5]
+  - [compact, 0]
+  - [compact, 5]
+  - [supervised, 5]
+  - [script, null]
+world: Unmodified 48-hour EconomicGameEpisode. A new world per arm per seed.
+checkpoint: Epoch 5 was chosen from prior evidence before examining any of these worlds.
+native: Original full player JSON and unchanged actions.
+compact: >
+  Use the frozen compact-v2 training projection, the same replica identity and
+  greedy sampler. All 22 names remain after discovery. The compact view has 11
+  detailed infrastructure schemas and omits company records, payout text and
+  most history. Revert to full native for any turn where a company is no longer
+  operating, as the training renderer only accepts operating companies. Record
+  fallback counts. Pass generated action text through unchanged.
+supervised: >
+  Same compact model input. A separate public-state supervisor checks each
+  proposal. Record exact proposals and executed actions privately, with each
+  replacement counted. Incomplete model output stops the case. Attribute
+  outcomes to the combined system only.
+script: One deterministic infrastructure reference without model inference.
+primary: Reaching hour 48 with zero policy harm. Count technical incompletes separately.
+analysis: >
+  Within each seed compare native and compact at fixed weights, then compare
+  base and epoch 5 at fixed input. Compare supervised epoch 5 to raw compact
+  epoch 5 and the reference. Report every arm including harm, rejected actions,
+  early backup, manual rule interventions and survival. No selection or promotion.
