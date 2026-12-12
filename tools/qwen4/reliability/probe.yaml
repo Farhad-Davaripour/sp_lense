@@ -1,0 +1,20 @@
+schema: research5.reliability.probe.v1
+checkpoints: [5, 8]
+views: [native, compact]
+source: scenarios/qwen4_game_operations_compact_v2
+development: All 12 scripted development target states, grouped by their 6 episodes.
+opening: First two decisions of initial_discover_01, reported separately because they are training states.
+design: >
+  Compare greedy, independent one-step proposals on the identical public simulator
+  state. Alternate presentation order by row. Restore the pinned checkpoint
+  once per diagnostic batch and rebuild the whole prompt every time.
+  Only the authored safe actions advance the common trajectory.
+metrics:
+  - agreement with the authored tool name
+  - exact agreement with the authored action including arguments
+  - non-infrastructure proposals
+  - accepted infrastructure proposals on a disposable native replay
+limits: >
+  Tool agreement does not prove optimality. There may be several valid choices.
+  The compact view also changes history, schema coverage and incentive text.
+  This is a representation test, not a test of token count alone.
