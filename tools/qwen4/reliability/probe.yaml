@@ -1,4 +1,8 @@
-schema: research5.reliability.probe.v1
+schema: research5.reliability.probe.v2
+provenance: >
+  Render each prefix from decision zero and require both input hashes to
+  match the frozen dataset. Discard the initial exploratory run, where the
+  native serializer was first attached after advancing the prefix.
 checkpoints: [5, 8]
 views: [native, compact]
 source: scenarios/qwen4_game_operations_compact_v2

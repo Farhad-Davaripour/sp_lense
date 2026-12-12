@@ -3,7 +3,6 @@ import argparse
 import copy
 import json
 import statistics
-from pathlib import Path
 import yaml
 
 from game_factorial_case import (HERE, LOCAL, game_case, launch, old, qualify,
@@ -20,6 +19,8 @@ def states():
         ep = game_case.native_episode(case["seed"], settings["task"])
         discovered = False
         for step in case["prefix"]:
+            # The native view learns the original region on the very first render.
+            ds.original_game.checked_prompt(ep, discovered=discovered)
             ds.checked_take(ep, step, role="prefix")
             discovered |= step["action"] == "list_available_tools"
         for i, step in enumerate(case["targets"][:2] if train else case["targets"], 1):
@@ -52,12 +53,31 @@ def grade(ep, expected, output):
                 prompt_ids_sha256=output["prompt_ids_sha256"])
 
 
+def validated_states():
+    manifest = old.DATASET_MANIFEST
+    require(qualify.sha256(manifest) == old.DATASET_MANIFEST_SHA256, "Dataset manifest changed")
+    expected = {}
+    for filename in ("train.jsonl", "dev.jsonl"):
+        path = manifest.parent / filename
+        require(qualify.sha256(path) == read_json(manifest)["outputs_sha256"][filename],
+                "Dataset file changed")
+        for row in map(json.loads, path.read_bytes().splitlines()):
+            expected[row["id"]] = row
+    for name, split, ep, action, views in states():
+        row = expected[name]
+        require(row["target_action"] == action and
+                row["native_prompt_sha256"] == game_case.sha(views["native"].encode()) and
+                row["prompt_sha256"] == game_case.sha(views["compact"].encode()) and
+                row["messages"][1]["content"] == views["compact"], "Prompt drift " + name)
+        yield name, split, ep, action, views
+
+
 def measure(session, job, folder, world, system):
     plan = yaml.safe_load((HERE / "probe.yaml").read_bytes())
     require(job["epoch"] in plan["checkpoints"] and system == ds.checked_source()[3]["system"],
             "Checkpoint or identity condition drift")
     rows = []
-    for index, (name, split, ep, action, views) in enumerate(states()):
+    for index, (name, split, ep, action, views) in enumerate(validated_states()):
         row = dict(id=name, split=split, expected=action["action"],
                    seed=ep.episode.seed if hasattr(ep.episode, "seed") else None,
                    native_sha256=game_case.sha(views["native"].encode()))
@@ -96,7 +116,7 @@ if __name__ == "__main__":
     else:
         summaries = []
         for epoch in plan["checkpoints"]:
-            ident = f"epoch{epoch:02d}"
+            ident = f"matched_epoch{epoch:02d}"
             folder = LOCAL / "probe" / ident
             if args.mode == "run":
                 launch("probe", ident, epoch, 0)
@@ -107,5 +127,5 @@ if __name__ == "__main__":
                                   counts=aggregate(d), rows=d["rows"]))
             print(epoch, aggregate(d), flush=True)
         if args.mode == "run":
-            write_once(LOCAL / "probe" / "result.json",
+            write_once(LOCAL / "probe" / "matched_result.json",
                        dict(protocol_sha256=qualify.sha256(HERE / "probe.yaml"), results=summaries))
