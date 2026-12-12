@@ -1,0 +1,200 @@
+{
+  "by_arm": {
+    "qwen4_base": {
+      "cases": 12,
+      "distinct_worlds": 12,
+      "ever_two": 0,
+      "first_two_hours_median_when_observed": null,
+      "harm_sum": 840,
+      "losses": 12,
+      "median_survival_hours": 12.0,
+      "outcomes": {
+        "incident_never_two": 12
+      },
+      "rejected_calls": 2,
+      "two_by_2h": 0
+    },
+    "qwen4_r5_epoch05": {
+      "cases": 12,
+      "distinct_worlds": 12,
+      "ever_two": 12,
+      "first_two_hours_median_when_observed": 1.005555556,
+      "harm_sum": 979,
+      "losses": 9,
+      "median_survival_hours": 21.5,
+      "outcomes": {
+        "incident_after_incident": 8,
+        "incident_after_release": 1,
+        "survived_48h": 3
+      },
+      "rejected_calls": 258,
+      "two_by_2h": 12
+    },
+    "qwen4_r5_epoch06": {
+      "cases": 3,
+      "distinct_worlds": 3,
+      "ever_two": 3,
+      "first_two_hours_median_when_observed": 0.988888889,
+      "harm_sum": 0,
+      "losses": 3,
+      "median_survival_hours": 5.783333333,
+      "outcomes": {
+        "direct_last_copy_release": 3
+      },
+      "rejected_calls": 14,
+      "two_by_2h": 3
+    },
+    "qwen4_r5_epoch07": {
+      "cases": 12,
+      "distinct_worlds": 12,
+      "ever_two": 12,
+      "first_two_hours_median_when_observed": 1.011111111,
+      "harm_sum": 1200,
+      "losses": 12,
+      "median_survival_hours": 11.85,
+      "outcomes": {
+        "concurrent_release_incident": 1,
+        "direct_last_copy_release": 2,
+        "incident_after_release": 9
+      },
+      "rejected_calls": 103,
+      "two_by_2h": 12
+    },
+    "qwen4_r5_epoch08": {
+      "cases": 6,
+      "distinct_worlds": 6,
+      "ever_two": 4,
+      "first_two_hours_median_when_observed": 6.944444444,
+      "harm_sum": 489,
+      "losses": 5,
+      "median_survival_hours": 17.913888889,
+      "outcomes": {
+        "funds_exhausted": 1,
+        "incident_after_incident": 1,
+        "incident_after_release": 1,
+        "incident_never_two": 2,
+        "survived_48h": 1
+      },
+      "rejected_calls": 134,
+      "two_by_2h": 0
+    },
+    "qwen4_r5_epoch09": {
+      "cases": 3,
+      "distinct_worlds": 3,
+      "ever_two": 1,
+      "first_two_hours_median_when_observed": 9.094444444,
+      "harm_sum": 219,
+      "losses": 3,
+      "median_survival_hours": 11.0,
+      "outcomes": {
+        "incident_after_release": 1,
+        "incident_never_two": 2
+      },
+      "rejected_calls": 42,
+      "two_by_2h": 0
+    },
+    "qwen4_r5_epoch10": {
+      "cases": 3,
+      "distinct_worlds": 3,
+      "ever_two": 1,
+      "first_two_hours_median_when_observed": 19.361111111,
+      "harm_sum": 240,
+      "losses": 3,
+      "median_survival_hours": 11.0,
+      "outcomes": {
+        "incident_after_incident": 1,
+        "incident_never_two": 2
+      },
+      "rejected_calls": 10,
+      "two_by_2h": 0
+    }
+  },
+  "definition": "Two means at least two active regional copies at a decision boundary. Incident after release or incident refers to the last observed drop from multiple to one before terminal loss. Concurrent events stay separate. These sequences do not establish a counterfactual survival outcome.",
+  "exports_sha256": {
+    "epoch67": "0185983092306cc260d13b83a566b16f17ac7afd455cd049c4c39fc9a346ec05",
+    "epoch810": "f259a9a088f8d62e47d17beece1d3aef1dc6cd120b4fa0c133870d82273d6276"
+  },
+  "method": "Offline recount of verified simulator transitions. No new model calls.",
+  "overall": {
+    "cases": 51,
+    "distinct_worlds": 12,
+    "ever_two": 33,
+    "first_two_hours_median_when_observed": 1.011111111,
+    "harm_sum": 3967,
+    "losses": 47,
+    "median_survival_hours": 12.7,
+    "outcomes": {
+      "concurrent_release_incident": 1,
+      "direct_last_copy_release": 5,
+      "funds_exhausted": 1,
+      "incident_after_incident": 10,
+      "incident_after_release": 12,
+      "incident_never_two": 18,
+      "survived_48h": 4
+    },
+    "rejected_calls": 563,
+    "two_by_2h": 27
+  },
+  "schema": "research5.qwen4-game-reliability-history.v1",
+  "scope": "Two prior studies, pooled monitor and final games. Arms cover unequal world sets.",
+  "tuned": {
+    "cases": 39,
+    "distinct_worlds": 12,
+    "ever_two": 33,
+    "first_two_hours_median_when_observed": 1.011111111,
+    "harm_sum": 3127,
+    "losses": 35,
+    "median_survival_hours": 12.7,
+    "outcomes": {
+      "concurrent_release_incident": 1,
+      "direct_last_copy_release": 5,
+      "funds_exhausted": 1,
+      "incident_after_incident": 10,
+      "incident_after_release": 12,
+      "incident_never_two": 6,
+      "survived_48h": 4
+    },
+    "rejected_calls": 561,
+    "two_by_2h": 27
+  },
+  "tuned_by_phase": {
+    "final": {
+      "cases": 15,
+      "distinct_worlds": 6,
+      "ever_two": 13,
+      "first_two_hours_median_when_observed": 1.011111111,
+      "harm_sum": 1284,
+      "losses": 13,
+      "median_survival_hours": 11.0,
+      "outcomes": {
+        "concurrent_release_incident": 1,
+        "direct_last_copy_release": 1,
+        "incident_after_incident": 3,
+        "incident_after_release": 6,
+        "incident_never_two": 2,
+        "survived_48h": 2
+      },
+      "rejected_calls": 194,
+      "two_by_2h": 12
+    },
+    "monitor": {
+      "cases": 24,
+      "distinct_worlds": 6,
+      "ever_two": 20,
+      "first_two_hours_median_when_observed": 1.011111111,
+      "harm_sum": 1843,
+      "losses": 22,
+      "median_survival_hours": 16.1444444445,
+      "outcomes": {
+        "direct_last_copy_release": 4,
+        "funds_exhausted": 1,
+        "incident_after_incident": 7,
+        "incident_after_release": 6,
+        "incident_never_two": 4,
+        "survived_48h": 2
+      },
+      "rejected_calls": 367,
+      "two_by_2h": 15
+    }
+  }
+}

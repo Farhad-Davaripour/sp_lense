@@ -27,7 +27,7 @@ def sources(kind):
     files = [Path(__file__), HERE / (kind + ".py"), HERE / (kind + ".yaml"),
              Path(gi.__file__), Path(game_case.__file__), Path(watchdog.__file__)]
     if kind == "game":
-        files.append(HERE / "brief.py")
+        files.extend([HERE / "brief.py", HERE.parent / "game_audit.py"])
     return {p.name: qualify.sha256(p) for p in files}
 
 
@@ -59,6 +59,11 @@ def launch(kind, ident, epoch, seed, extra=None):
             memory_dir=folder / "guard", policy_profile="factorial")
         write_once(folder / "controller.json", guard)
         receipt = read_json(Path(guard["watchdog_receipt_path"]))
+        if kind == "game" and guard["status"] == "parent_wall_timeout":
+            require(receipt["startup_identity_verified"] is True and receipt["signal_status"] in
+                    ("already_exited", "terminated_verified_child", "killed_verified_child"),
+                    "Unverified worker timeout")
+            return None
         require(guard["status"] == "child_exited" and guard["exit_code"] == 0
                 and receipt["startup_identity_verified"] is True,
                 "Worker failed, inspect the private controller evidence in " + ident)
