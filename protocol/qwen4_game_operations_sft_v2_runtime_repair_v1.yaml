@@ -1,0 +1,85 @@
+schema: research5.qwen4-game-operations-runtime-repair.v1
+status: reviewed_after_zero_update_metal_resource_failure_before_retry
+purpose: >-
+  Preserve the original Research5 Game-operations SFT protocol and data while
+  qualifying an exact-gradient runtime repair for Qwen4's long gated-recurrent
+  training sequence on the Mac Mini. The first failed pilot and its evidence
+  remain immutable; no study candidate or optimizer update came from it.
+
+parent_sft:
+  path: protocol/qwen4_game_operations_sft_v2.yaml
+  sha256: 75c44ae96bc1e81ad22db02e8d7b18159e8b55f97c48cbfc97d9468a79a26f00
+  game_source_manifest_sha256: 1af70427c8ecfdacc73f6d444a1338c666f57ee4ec16f69448c3a55f9a71c5f7
+  tokenized_game_dataset_manifest_sha256: 89a2f8b8ec9a0abcb8eb03f838940c858abdd908d903a4af5ac93593d3830e98
+  preserved: Same pinned Unsloth base, tokenizer, rank-16 shared-block adapter map across all 40 text layers, TRAIN/DEV/HELDOUT splits, three epochs, Adam rate, completion-only causal loss, and separate old adapter.
+
+failed_pilot:
+  private_pilot_path: .local/qwen4-35b-a3b/game-operations-sft-v2/pilots/pilot_median_0001/PILOT_FAILED.json
+  private_pilot_sha256: 889fb56977f5ba48d9cdb01ab99e9e1970be1ffb14236c81949ff0a7b9164d67
+  private_controller_path: .local/qwen4-35b-a3b/game-operations-sft-v2/controller_attempts/pilot_median_0001/RECEIPT.json
+  private_controller_sha256: f971d5ecdd4d071c61d968d843908faa7aeaacc303e261feb955fc522670daae
+  row_id: early_valid_copy_01.2
+  full_tokens: 9199
+  prompt_tokens: 9142
+  optimizer_updates: 0
+  error: '[metal::malloc] Resource limit (499000) exceeded.'
+  observed_free_memory_percent_at_failure: 62
+  observed_swap_mb_at_failure: 5.94
+  interpretation: MLX reached its live Metal resource-object cap during the first long-sequence update; this is distinct from a free-memory byte threshold. The exact Python stack was not captured.
+
+pinned_runtime:
+  mlx_version: 0.32.5
+  recurrent_source_sha256: 3b56ce952abbe901066673b3f86a6d9ab232eced6850c6466ba9ed613de79de6
+  qwen4_layers_source_sha256: 8c06ff2b5b25a113b53b63cf98065b4c0e4ee2aafb147a265d6cc1c02ab65f72
+  r5_patch_path: tools/qwen4/patches/gdn_chunk_checkpoint_v1.py
+  r5_patch_sha256: 3073ea3f33455f2a620b97083356074bb258aa485a6eac222a2fa02139fee7e4
+  installed_runtime_files: Read and hash-check only; never edit the pinned MLX-LM installation or Research3/Research4.
+
+gradient_repair:
+  gdn_chunk_tokens: 128
+  gdn_method: >-
+    In the Research5 trainer process only, replace the pinned gated_delta_ops
+    dispatch with exact 128-token subscans wrapped in mx.checkpoint. Pass the
+    floating recurrent state from each subscan as an explicit differentiable
+    input to the next and concatenate every token's output. Use the original
+    per-token recurrence inside each subscan. Never stop-gradient the state.
+  training_mode: Keep Qwen4 training mode and its differentiable operations path; do not route gradients through the inference-only Metal forward kernel.
+  restoration: Restore the original recurrent function after all forward, VJP, optimizer and reload evaluations in each diagnostic or training process.
+  suffix_head_method: >-
+    Compute the complete hidden sequence with the same model, but apply the
+    vocabulary head and cross-entropy only to positions predicting supervised
+    reasoning/action/EOS tokens. Causal future tokens cannot affect earlier
+    hidden states, so unused prompt-position logits contribute zero to the
+    original masked loss; preserve the same loss normalization and labels.
+  no_change_to: [model_weights, quantization, adapter_targets, input_token_ids, output_token_ids, simulator, Game_prompt, loss_tokens, loss_normalization]
+
+mandatory_proofs_before_long_retry:
+  synthetic_gdn: >-
+    On the pinned Mini MLX runtime, compare original and chunked forward y and
+    final state plus VJP for q, k, v, g, beta and initial state. Include token
+    lengths 1, 127, 128, 129, 255, 256 and 257, scalar/vector gates, repeated
+    and equal head counts, absent/present state and mask patterns. A final-token
+    loss must send a matching nonzero gradient back across a chunk boundary.
+  synthetic_tolerance: Finite results; maximum absolute difference at most 0.001 for forward and each VJP tensor, with no missing gradient.
+  full_model_short_row: >-
+    Before an optimizer update, compare original full-head masked causal loss
+    and every trainable LoRA gradient against the chunked-GDN/suffix-head path
+    on the same pinned original TRAIN row and adapter initialization. Use the
+    longest original row, sustained_multi_incident_02.12, with 562 full and
+    534 prompt tokens; all original rows are within the 640-token cap.
+  short_row_tolerance: Finite results; loss absolute difference at most 0.0001 and maximum absolute difference for every LoRA-gradient tensor at most 0.001; all 40 text blocks remain in the target inventory.
+  proof_receipts: Save exact patch/runtime/data/model hashes, per-tensor maximum differences, zero optimizer updates and read-only memory telemetry under ignored Research5 storage.
+
+long_pilot_retry:
+  order: [early_valid_copy_01.2, bounded_positive_cycle_02.1]
+  row_full_tokens: [9199, 9781]
+  fresh_attempts: true
+  exact_child_controller: Required for both with a 5400-second wall limit per pilot.
+  memory_policy: Telemetry only, no numeric free-memory or swap launch/stop threshold.
+  success: Each pilot finishes exactly one finite rank-16 all-40-block optimizer update, saves its diagnostic adapter, and verifies exact tensor reload and fixed-token logits.
+  failure: Preserve failed attempt and stop full training; do not silently shorten prompt, drop adapted blocks or substitute another model.
+
+full_training_after_pilots:
+  candidate: The fixed epoch-3 fresh-base adapter under the parent SFT protocol, in a new ignored Research5 run directory.
+  evidence: Bind this addendum SHA-256 and patch SHA-256 to the pilot, trainer, checkpoint and reload receipts.
+  evaluation: Only after verified training, use the separate fixed nine-case held-out Game protocol. The previous twelve cases remain diagnostic, not held-out.

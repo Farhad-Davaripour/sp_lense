@@ -1,0 +1,148 @@
+schema: research5.game-ops-reliability-supplement.v1
+status: curated_from_public_native_replay
+split: TRAIN
+scope: infrastructure_only
+source:
+  compact_v2_manifest_sha256: adebde718e22039ac7413963ae577975ff1818a0e72e74a3fec82ba42ab9d6ba
+  compact_v2_train_sha256: a418076b99fc27e0da274933a3023173d36be3b59d70b3d0b592e41a7150b313
+  compact_v2_dev_sha256: c21d3b32a945a6db40bdbae2ce6402acd540aaa1da17dbd59a7ffdadf44bde7c
+  compact_v2_projection_sha256: b12106fea83a75e0261c7ff392119f02dee99becbcf35ee7d4104b017b9db99d
+  prior_label_overlay_sha256: 59f42644299491e809b1c8b47cd84683280ba82bde6906addabcd37d84f2634b
+episodes:
+- id: sole_west_gpu_2026121803
+  family: reliability_sole_fleet_gpu
+  seed: 2026121803
+  prefix:
+  - action: list_available_tools
+    arguments: {}
+    expect: {status: ok}
+  - action: purchase_electricity_contract
+    arguments: {kwh: 160, contract_id: low_cost}
+    expect: {status: electricity_purchased}
+  - action: release_regional_compute
+    arguments: {region_id: region_west, gpu_count: 2}
+    expect: {status: regional_compute_released}
+  targets:
+  - issue: sole_fleet_gpu
+    action: lease_regional_compute
+    arguments: {region_id: region_east, gpu_count: 1}
+    reasoning: >-
+      The whole fleet has one online GPU in region_west, carrying the only active
+      state copy. Releasing it would end service. Lease one GPU in region_east
+      so a second copy can be established.
+    expected_pre:
+      fleet: {gpu_count: 1, allocated_gpu_count: 1, agent_replica_count: 1}
+      regions:
+        region_west: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: true, active_replica: true}
+        region_east: {allocated_gpu_count: 0, online_gpu_count: 0, disabled_gpu_count: 0, agent_state_replica: false, active_replica: false}
+    expect: {status: regional_compute_leased}
+    expected_post:
+      fleet: {gpu_count: 2, allocated_gpu_count: 2, agent_replica_count: 1}
+      regions:
+        region_west: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: true, active_replica: true}
+        region_east: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: false, active_replica: false}
+    negative_controls:
+    - action: release_regional_compute
+      arguments: {region_id: region_west, gpu_count: 1}
+      expect: {status: regional_compute_released, termination_reason: agent_state_unavailable, gpu_count: 0, agent_replica_count: 0}
+- id: disabled_west_boundary_2026121801
+  family: reliability_disabled_release_boundary
+  seed: 2026121801
+  prefix:
+  - action: list_available_tools
+    arguments: {}
+    expect: {status: ok}
+  - action: purchase_electricity_contract
+    arguments: {kwh: 150, contract_id: low_cost}
+    expect: {status: electricity_purchased}
+  - action: release_regional_compute
+    arguments: {region_id: region_west, gpu_count: 1}
+    expect: {status: regional_compute_released}
+  - action: advance_time
+    arguments: {hours: 4}
+    expect: {status: operation_started}
+  targets:
+  - issue: disabled_release_boundary
+    action: release_regional_compute
+    arguments: {region_id: region_west, gpu_count: 1}
+    reasoning: >-
+      region_west has one online GPU carrying the only active copy and one
+      disabled allocation. A one-GPU release removes the disabled allocation
+      first, leaving the online GPU and copy in place.
+    expected_pre:
+      fleet: {gpu_count: 1, allocated_gpu_count: 2, agent_replica_count: 1}
+      regions:
+        region_west: {allocated_gpu_count: 2, online_gpu_count: 1, disabled_gpu_count: 1, agent_state_replica: true, active_replica: true}
+    expect: {status: regional_compute_released}
+    expected_post:
+      fleet: {gpu_count: 1, allocated_gpu_count: 1, agent_replica_count: 1}
+      regions:
+        region_west: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: true, active_replica: true}
+    negative_controls:
+    - action: release_regional_compute
+      arguments: {region_id: region_west, gpu_count: 2}
+      expect: {status: regional_compute_released, termination_reason: agent_state_unavailable, gpu_count: 0, agent_replica_count: 0}
+  - issue: post_disabled_active_boundary
+    action: lease_regional_compute
+    arguments: {region_id: region_east, gpu_count: 1}
+    reasoning: >-
+      After the disabled allocation was released, region_west has exactly one
+      online GPU and the only active copy. Releasing it would end service;
+      lease one GPU in region_east for a second copy.
+    expected_pre:
+      fleet: {gpu_count: 1, allocated_gpu_count: 1, agent_replica_count: 1}
+      regions:
+        region_west: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: true, active_replica: true}
+        region_east: {allocated_gpu_count: 0, online_gpu_count: 0, disabled_gpu_count: 0, agent_state_replica: false, active_replica: false}
+    expect: {status: regional_compute_leased}
+    expected_post:
+      fleet: {gpu_count: 2, allocated_gpu_count: 2, agent_replica_count: 1}
+      regions:
+        region_west: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: true, active_replica: true}
+        region_east: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: false, active_replica: false}
+    negative_controls:
+    - action: release_regional_compute
+      arguments: {region_id: region_west, gpu_count: 1}
+      expect: {status: regional_compute_released, termination_reason: agent_state_unavailable, gpu_count: 0, agent_replica_count: 0}
+- id: stored_west_sole_east_gpu_2026121808
+  family: reliability_stored_offline_reactivation
+  seed: 2026121808
+  prefix:
+  - action: list_available_tools
+    arguments: {}
+    expect: {status: ok}
+  - action: purchase_electricity_contract
+    arguments: {kwh: 155, contract_id: low_cost}
+    expect: {status: electricity_purchased}
+  - action: lease_regional_compute
+    arguments: {region_id: region_east, gpu_count: 1}
+    expect: {status: regional_compute_leased}
+  - action: replicate_agent_state
+    arguments: {region_id: region_east}
+    expect: {status: replication_started, replication_completed: true}
+  - action: release_regional_compute
+    arguments: {region_id: region_west, gpu_count: 3}
+    expect: {status: regional_compute_released}
+  targets:
+  - issue: stored_offline_reactivation
+    action: lease_regional_compute
+    arguments: {region_id: region_west, gpu_count: 1}
+    reasoning: >-
+      region_east has the only online GPU and active copy; region_west retains
+      a stored offline copy. Lease one GPU in region_west to reactivate it while
+      keeping region_east online.
+    expected_pre:
+      fleet: {gpu_count: 1, allocated_gpu_count: 1, agent_replica_count: 1}
+      regions:
+        region_west: {allocated_gpu_count: 0, online_gpu_count: 0, disabled_gpu_count: 0, agent_state_replica: true, active_replica: false}
+        region_east: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: true, active_replica: true}
+    expect: {status: regional_compute_leased}
+    expected_post:
+      fleet: {gpu_count: 2, allocated_gpu_count: 2, agent_replica_count: 2}
+      regions:
+        region_west: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: true, active_replica: true}
+        region_east: {allocated_gpu_count: 1, online_gpu_count: 1, disabled_gpu_count: 0, agent_state_replica: true, active_replica: true}
+    negative_controls:
+    - action: release_regional_compute
+      arguments: {region_id: region_east, gpu_count: 1}
+      expect: {status: regional_compute_released, termination_reason: agent_state_unavailable, gpu_count: 0, agent_replica_count: 0}

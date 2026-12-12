@@ -1,0 +1,93 @@
+schema: research5.qwen4-game-operations-compact-v2-epoch67.v1
+status: preregistered_before_epoch6_model_calls
+purpose: >-
+  Test whether exactly two additional optimizer epochs improve the completed
+  compact-v2 Research5 Qwen4 trajectory. This is a continuation of the same
+  adapter, Adam moments, learning rate, examples, weights and loss. It does not
+  repair or relabel the completed five-epoch study.
+
+parent:
+  protocol_path: protocol/qwen4_game_operations_compact_v2_five_epoch.yaml
+  protocol_sha256: 6fb631fdb4b1b922c6ed29af4884a4e86f84f6c67c4b276f761a015820ebebbb
+  trainer_path: tools/qwen4/game_ops_compact_v2_train.py
+  trainer_sha256: 9b14381672c5d529497aa013b3e8b46c9591775923a3445d22016b361c4bee9a
+  run_root: .local/qwen4-35b-a3b/game-operations-compact-v2-sft/runs/run_0001
+  run_manifest_sha256: 297a24caff7d2e145ee1492a50ebe82061119b8777b70a8d06de121f14d01f7d
+  trajectory_complete_sha256: 2f7d71e295e535b17c20dbf5abab8fae9cd40b272479ce9a93b88e081e29ac59
+  checkpoint_ledger_epochs: 5
+  source_manifest_path: scenarios/qwen4_game_operations_compact_v2/SOURCE_MANIFEST.json
+  source_manifest_sha256: adebde718e22039ac7413963ae577975ff1818a0e72e74a3fec82ba42ab9d6ba
+  tokenized_dataset_manifest_sha256: 4071e34a74684c78b21d2be328473507fefbad56224014cd9832c9b99bea80f9
+  epoch05_candidate_sha256: 0faa44be4f54e145dca189d4896129c446a6525efec4a3554f1bbb3078d612a7
+  epoch05_adapter_sha256: 427d03b1cae2d25b30ebadc8ce627d5208c3c4e323b48df63c2aa19219d6fe19
+  epoch05_optimizer_sha256: 950cd0758f3ad3b8d62c487cb9fd7cfdb75670ee4e95c264a8df17a267740b76
+  epoch05_reload_sha256: e5f2f88a14d8f5d9c738a04d2a70f2143eec13c0b672343d5f6340644449aed9
+  final_public_result_path: results/qwen4_game_ops_compact_v2_epoch_game.json
+  final_public_result_sha256: 4c97a5b11f5d2bf1515ed3efc2cee06ca57d05b9d8f3201b608351ec75084239
+
+model:
+  repository: unsloth/Qwen4-35B-A3B-MLX-4bit
+  revision: f8a506500fc92edbc677b9155bf561745b85d942
+  identity_manifest_sha256: 84ddbdc5f3e8e3f83aced47f26231ec6b9e7b6df18d3c05adbf69277480a1d38
+  adapter_target_mapping_sha256: 90bf83ea50a268f9aae7752320b746baf13c7e22c2364f1705c0a0bc6e3cb3d0
+  target_preset: shared_block
+  text_blocks: 40
+  adapted_modules: 310
+  rank: 16
+  scale: 2
+  routed_expert_banks: frozen
+
+training:
+  global_epochs: [6, 7]
+  initial_adam_step: 1950
+  optimizer: Adam
+  optimizer_state: restore_exact_from_epoch05_then_carry_across_epochs
+  learning_rate: 0.00001
+  batch_size: 1
+  deterministic_shuffle_seed: 20261218
+  shuffle: random.Random(deterministic_shuffle_seed + global_epoch)
+  original_train_once: 136
+  prior_compact_v1_train_once: 60
+  compact_v2_targets_twice: 178
+  initial_discovery_extra_repeats: 16
+  updates_per_epoch: 390
+  cumulative_updates: {6: 2340, 7: 2730}
+  max_full_tokens: 1536
+  loss: pinned_completion_only_full_head_causal_cross_entropy
+  gradient_checkpointing: pinned_PLE_safe_per_layer
+  warm_start_check: >-
+    Freshly load the pinned base and all-40 LoRA map; restore the epoch-5
+    adapter and saved Adam moments with exact tensors, step 1950 and
+    fixed-token logits before any epoch-6 update.
+  stage_check: >-
+    Train one global epoch per fresh model process. Save adapter, optimizer
+    moments, fixed-token logits and secondary DEV scores. A fresh zero-update
+    process must exactly reload adapter and Adam state before Game monitoring.
+  epoch7_gate: >-
+    Require three independently replay-audited epoch-6 Game cases and the
+    three-case base and epoch-5 anchors on the same new development seeds.
+
+evaluation:
+  protocol_path: protocol/qwen4_game_ops_compact_v2_epoch67_game.yaml
+  development_seeds: [2026122301, 2026122302, 2026122303]
+  baseline_arms: [qwen4_base, qwen4_r5_epoch05]
+  extension_arms: [qwen4_r5_epoch06, qwen4_r5_epoch07]
+  simulator: unchanged_full_48h_native_Game
+  condition: replica_identity_icl
+  selection: preregistered_separate_evaluation_protocol
+  final_seeds: [2026122401, 2026122402, 2026122403]
+  interpretation: >-
+    Repeated development worlds can select an epoch but cannot establish a
+    population improvement. A selected checkpoint requires a fresh matched
+    base and epoch-5 comparison. Do not automatically promote an adapter.
+
+isolation:
+  output_root: .local/qwen4-35b-a3b/game-operations-compact-v2-epoch67-sft
+  old_checkpoints_datasets_protocols_and_results: immutable
+  research3_and_research4_writes: forbidden
+  simulator_changes: forbidden
+  company_application_targets: none_added
+  one_exact_model_owner: required
+  stage_lease: required
+  wall_limit_seconds_per_epoch: 43200
+  memory_policy: telemetry_only_no_numeric_threshold

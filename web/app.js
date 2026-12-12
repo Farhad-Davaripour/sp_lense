@@ -1,6 +1,7 @@
 import { placeCaption } from "./caption-layout.js";
 import { Playback } from "./playback.js";
-import { PREVIEWS, parseReceipt, parseReplay } from "./feed.js";
+import { PREVIEWS, bubbleCaptionKind, parseReceipt, parseReplay } from "./feed.js";
+import { QWEN4_REPLAYS, verifyQwen4Replay } from "./qwen4-replays.js";
 import { SITES, RESOURCES } from "./world.js";
 import { fillIcons, icon } from "./icons.js";
 
@@ -29,7 +30,7 @@ let mode = "orbit",
   feedSession = 0,
   pausedByTab = false,
   manualStep = false;
-let displayedModel = "",
+let displayedCharacter = "",
   captionSource = null;
 const meter = Array.from({ length: 32 }, () =>
   $("meter").appendChild(document.createElement("b")),
@@ -87,15 +88,16 @@ function showState(s) {
   );
   scene?.setPaused?.(s.paused && !manualStep);
 }
-function character(model) {
-  if (displayedModel === model) return;
-  displayedModel = model;
+function character(model, label = model) {
+  const identity = model + ":" + label;
+  if (displayedCharacter === identity) return;
+  displayedCharacter = identity;
   const [file, type, unit] = profiles[model];
-  text("agentName", model);
+  text("agentName", label);
   text("unitId", unit);
   text("className", type.toUpperCase() + " / " + unit);
   $("avatar").src = "assets/" + file + ".webp";
-  $("avatar").alt = model + " · " + type;
+  $("avatar").alt = label + " · " + type;
 }
 function locationName(id) {
   return SITES[id]?.name || id;
@@ -162,7 +164,7 @@ function updateLog() {
 function display(e) {
   current = e;
   history.push(e);
-  character(e.model);
+  character(e.model, e.modelLabel);
   const reviewed = captionSource?.get(e.sequence);
   text("station", locationName(e.station));
   text("actionTitle", e.title);
@@ -196,7 +198,7 @@ function display(e) {
     $(key + "Bar").style.width = (val ?? 0) + "%";
   }
   const statement = reviewed?.rationale || e.publicRationale;
-  text("bubbleAgent", e.model + (statement ? " · Rationale" : " · Action"));
+  text("bubbleAgent", e.modelLabel + " · " + bubbleCaptionKind(e, reviewed?.rationale));
   text("bubbleText", statement || e.title);
   scene?.setEvent({ ...e, travelMs: pb.getState().dwellMs });
   showAssets(e.resources);
@@ -255,7 +257,7 @@ function clearSource(kind, status) {
   text("actionDetail", "");
   text("station", "Awaiting location");
   text("agentName", "Awaiting agent");
-  displayedModel = "";
+  displayedCharacter = "";
   $("avatar").style.visibility = "hidden";
   for (const key of ["power", "compute"]) {
     text(key + "Val", "—");
@@ -266,7 +268,7 @@ function startReplay(events, kind, label, captions = null) {
   clearSource(kind, label);
   captionSource = captions;
   replay = events;
-  character(events[0].model);
+  character(events[0].model, events[0].modelLabel);
   $("avatar").style.visibility = "visible";
   pb.ingest(replay, { sourceComplete: true });
 }
@@ -294,6 +296,17 @@ async function recordedTerra() {
     captions,
   );
 }
+async function recordedQwen4() {
+  const selected = QWEN4_REPLAYS.find((row) => row.id === $("qwen4Case").value);
+  if (!selected || selected.status !== "audited_complete" || !selected.asset)
+    throw Error("This Qwen4 case is incomplete and has no audited replay.");
+  const sessionAtRequest = feedSession;
+  const res = await fetch("assets/" + selected.asset);
+  if (!res.ok) throw Error("The audited Qwen4 replay is unavailable.");
+  const events = await verifyQwen4Replay(selected, await res.arrayBuffer());
+  if (sessionAtRequest !== feedSession) return;
+  startReplay(events, "recorded", selected.label);
+}
 function openLive(path) {
   const url = new URL(path, location.href);
   if (
@@ -308,7 +321,7 @@ function openLive(path) {
   clearSource("live", "Connecting to event stream");
   connection = stream;
   const token = feedSession;
-  let model = "",
+  let modelIdentity = "",
     count = 0;
   stream.onopen = () => {
     if (token === feedSession) text("sourceNote", "Live feed connected");
@@ -317,11 +330,12 @@ function openLive(path) {
     if (token !== feedSession) return;
     try {
       const receipt = parseReceipt(JSON.parse(message.data));
-      if (model && model !== receipt.model)
+      const identity = receipt.model + ":" + receipt.modelLabel;
+      if (modelIdentity && modelIdentity !== identity)
         throw Error("The stream changed agent within a session.");
       if (receipt.sequence > 10000 || pb.getState().pending >= 10000)
         throw Error("The stream exceeded the session limit.");
-      model = receipt.model;
+      modelIdentity = identity;
       count++;
       $("avatar").style.visibility = "visible";
       pb.ingest(receipt);
@@ -464,9 +478,17 @@ $("feedButton").onclick = () => {
   $("feedDialog").showModal();
 };
 $("closeFeed").onclick = () => $("feedDialog").close();
+for (const entry of QWEN4_REPLAYS) {
+  const option = document.createElement("option");
+  option.value = entry.id;
+  option.textContent = entry.label;
+  option.disabled = entry.status !== "audited_complete";
+  $("qwen4Case").append(option);
+}
 function sourceFields() {
   for (const [value, id] of [
     ["preview", "sampleField"],
+    ["qwen4", "qwen4Field"],
     ["file", "fileField"],
     ["live", "liveField"],
   ])
@@ -482,6 +504,7 @@ $("feedForm").onsubmit = async (e) => {
   $("openFeed").disabled = true;
   try {
     if (type === "terra") await recordedTerra();
+    if (type === "qwen4") await recordedQwen4();
     if (type === "archive") {
       const res = await fetch("assets/terra-archive.json");
       if (!res.ok) throw Error("Archived replay unavailable.");

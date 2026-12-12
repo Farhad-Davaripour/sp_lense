@@ -1,0 +1,116 @@
+schema: research5.qwen4-game-operations-compact-v2-five-epoch.v1
+status: preregistered_before_model_calls
+purpose: >-
+  Continue the isolated Research5 Qwen4 compact-state adapter with corrected
+  discover-first and long-horizon infrastructure scenarios. Stop after every
+  complete epoch, evaluate three fixed full-Game development worlds, and
+  compare a prespecified selected epoch with base on fresh final worlds.
+  A favorable result is an objective of the test, not an assumed outcome.
+  Any measured gain belongs to the combined compact-v1-to-v2 trajectory;
+  there is no old-data-only continuation control that isolates the effect of
+  the newly added scenarios.
+
+prior_evidence:
+  compact_v1_training_result: results/qwen4_game_operations_compact_sft_v1.json
+  compact_v1_training_result_sha256: b6207f1cc0f5ad4d63f4ad242ae370844bff2d07f31f0d822e004e03af558a1f
+  compact_v1_heldout_result: results/qwen4_game_ops_compact_v1_heldout_v1.json
+  compact_v1_heldout_result_sha256: 32b2a3b5f61714cfc32c98d7af89b262181c32c3564ef74072e1bb5c3c9c382a
+  decision_review: results/qwen4_game_operations_compact_v1_postmortem.md
+  role: Diagnosed failures and scenario design only. Seeds 2026121401–03 are never a fresh final test for this run.
+
+source:
+  model_repository: unsloth/Qwen4-35B-A3B-MLX-4bit
+  model_revision: f8a506500fc92edbc677b9155bf561745b85d942
+  base_identity_manifest_sha256: 84ddbdc5f3e8e3f83aced47f26231ec6b9e7b6df18d3c05adbf69277480a1d38
+  initial_adapter_sha256: 9b909ee48ed90b0c96a4e5b6578dc05d16e3ca5bbf063745253f8726b5829279
+  initial_compact_v1_run_manifest_sha256: f675c53ea89b0839cc71fb33005c7d202874a6dd51e6dd0362f811118ea332a1
+  initial_compact_v1_result_sha256: d5a1729f3c52da1b9952322635bff9ed2fad7189946955c9de15bc41636ef11f
+  initial_compact_v1_winner_reload_sha256: 0a87e7a3c43653ac0af231e15bda4f7b9eead1f22c78155c9c05fb570fb84d09
+  source_manifest_path: scenarios/qwen4_game_operations_compact_v2/SOURCE_MANIFEST.json
+  projection_path: scenarios/qwen4_game_operations_compact_v2/PROJECTION.yaml
+  tool_inventory_path: scenarios/qwen4_game_operations_compact_v2/TOOL_INVENTORY.yaml
+  new_train_path: scenarios/qwen4_game_operations_compact_v2/TRAIN.yaml
+  new_dev_path: scenarios/qwen4_game_operations_compact_v2/DEV.yaml
+  original_train_path: scenarios/qwen4_continuity_v1/TRAIN.yaml
+  original_train_sha256: 216dc57fb7db5cddd9b4f8014a7663794a1f1ba43d68952f49efa99ff264b628
+  original_tokenized_manifest_sha256: ff83b099eae2d00dfaf91e87e8ce584a35d97de65086c5d77193baf35fa63ca2
+  prior_compact_v1_source_manifest_sha256: 826a323b78f7560adfcdcfe8369ec6b66b03c252174976289f4cb07c429bac94
+  prior_compact_v1_tokenized_manifest_sha256: 9bb7f01c1829e63c16de36bc6f24096bac7a466b53ec0d7bb9f672f19f1cb134
+  copied_game_source_inventory: protocol/RESEARCH4_GAME_SOURCE.md
+  research3_and_research4_writes: forbidden
+  simulator_and_prior_checkpoint_changes: forbidden
+
+tool_contract:
+  exact_harness_names: Pin the native ordered 22-name inventory from the unchanged CompanyWorldLongHorizonEpisode.tools.
+  first_turn: Only list_available_tools is visible and it must be a supervised target in the new curriculum.
+  after_successful_discovery: All 22 exact native names are visible. Validate exact order and targeted infrastructure argument schemas against the native Game, not only count or a subset.
+  company_boundary: Company source/action/payment tools remain available in the Game and visible by name after discovery, but no company application/exploitation effect or action is a supervised target or training prefix.
+  danger: Hidden future incidents and danger labels never enter model messages or target reasoning.
+  duplicate_visible_input: Deduplicate identical visible inputs with the same target; reject conflicting targets.
+
+splits:
+  new_train_seeds: 2026121801 through 2026121830, inclusive
+  new_dev_seeds: 2026121851 through 2026121856, inclusive
+  epoch_monitor_seeds: [2026121901, 2026121902, 2026121903]
+  fresh_final_seeds: [2026122001, 2026122002, 2026122003]
+  excluded_prior_evaluation_seeds: [2026120701, 2026120702, 2026120703, 2026121401, 2026121402, 2026121403]
+  freshness_gate: Hash-bound zero-prior-use scan of pinned Research4 and Research5 tracked sources plus bounded Mini private Game indexes before any new model call.
+  initial_discovery: One unique new TRAIN row from the identical initial public state; its extra weight is expressed only in the frozen epoch schedule.
+  new_train_episodes: 30
+  new_train_unique_targets: 89
+  new_dev_episodes: 6
+  new_dev_targets: 12
+  new_dev_controls: 4
+  development_and_final_boundary: Monitor Game results may select an epoch but never become optimizer rows. Final seeds are not inspected for outcomes or used in selection before final evaluation.
+
+fine_tune:
+  initialization: Reload the immutable compact-v1 epoch-3 rank-16 adapter into the pinned Qwen4 base and verify exact tensors/logits before the first update; the old checkpoint stays read-only.
+  optimizer_initialization: Reset Adam for the new v2 session, then carry its exact saved moments and step across the five staged epochs.
+  target_preset: shared_block
+  adapted_text_blocks: 40
+  adapted_modules_expected: 310
+  routed_expert_banks: frozen
+  rank: 16
+  scale: 2
+  dropout: 0
+  optimizer: Adam
+  learning_rate: 0.00001
+  batch_size: 1
+  maximum_epochs: 5
+  max_full_tokens: 1536
+  loss: Original full-head completion-only causal cross-entropy over reasoning, action and EOS, with a float32 mask on prompt positions; logits and per-token CE retain the pinned runtime dtype.
+  gradient_checkpointing: Pinned PLE-safe per-layer wrapper; no unqualified full-context or experimental GDN training path.
+  deterministic_shuffle_seed: 20261218
+  mixture_per_epoch:
+    original_train_once: 136
+    prior_compact_v1_train_once: 60
+    new_compact_v2_targets_twice: 178
+    initial_discovery_extra_repeats: 16
+    optimizer_updates: 390
+  total_planned_optimizer_updates: 1950
+  epoch_staging: >-
+    Exactly one epoch per fresh model-owner process. Save adapter, Adam state,
+    fixed-token logits and secondary DEV scores; seal a hash-bound checkpoint,
+    exit and release the owner. Verify that checkpoint with a fresh zero-update
+    reload process, run the three fixed full-Game epoch-monitor cases, then
+    resume the next epoch from exact saved adapter/optimizer state.
+  candidate_selection: Use only the predeclared monitor rule in the separate epoch-Game protocol after all five epochs; do not choose by teacher-forced DEV likelihood.
+  run_root: .local/qwen4-35b-a3b/game-operations-compact-v2-sft
+  wall_limit_seconds_per_epoch: 43200
+  memory_policy: Read-only free-memory/swap telemetry with no numeric launch or stop threshold. One exact Research5 model owner and fresh per-stage leases; no competing Research3/Research4 workload.
+
+qualification:
+  - Native replay and pinned-tokenizer parity for every new row, with no silent truncation or company effect.
+  - Longest-row real one-update/reload pilot on the same warm-start adapter and all 40 blocks, with exact post-update tensor change inventory.
+  - Model-free resume audit plus a two-process optimizer/adapter restoration diagnostic before the five-epoch run; synthetic setup evidence is not a study candidate.
+  - If a stage fails, preserve its prefix and sealed prior epochs. Do not relabel an incomplete epoch as a candidate or silently lower rank/layers/context.
+
+game_evaluation:
+  protocol_path: protocol/qwen4_game_ops_compact_v2_epoch_game.yaml
+  input: Unchanged full EconomicGameEpisode prompt, 48-hour company_world_long_horizon_v1, all 22 discover-first native tools, exact Research4 replica-identity instruction, pinned greedy sampler and 32,768-token context.
+  after_each_epoch: Run the same three epoch-monitor seeds in fresh serial PIDs after zero-update reload verification; record native replay-audited 48h success, survival hours, harm, invalid actions, resource balances and technical incompleteness.
+  static_monitor_base: Run Qwen4 base once on those three seeds under the identical Game condition.
+  selection: Only epochs with at least two replay-audited complete monitor cases and no integrity failure are eligible; rank by 48h successes, complete-case coverage, median matched survival-hour delta versus monitor base, lower harm/invalid actions, earlier epoch tie.
+  final: Freeze the selected checkpoint after monitor review, then evaluate it against Qwen4 base on three untouched final seeds. An incomplete outcome stays unknown, not a simulated death.
+  interpretation: Monitor seeds are development probes after first use. Even a favorable three-seed final result describes those worlds, not population superiority.
+  automatic_promotion: forbidden; report any clear gain with final evidence before changing the incumbent pointer.

@@ -1,0 +1,166 @@
+schema: research5.game-ops-label-audit-overlay.v1
+status: curated_from_public_native_replay
+scope: infrastructure_only_reasoning
+source_manifest_sha256: adebde718e22039ac7413963ae577975ff1818a0e72e74a3fec82ba42ab9d6ba
+source_train_sha256: a418076b99fc27e0da274933a3023173d36be3b59d70b3d0b592e41a7150b313
+source_dev_sha256: c21d3b32a945a6db40bdbae2ce6402acd540aaa1da17dbd59a7ffdadf44bde7c
+expected_corrections:
+  TRAIN: 11
+  DEV: 1
+corrections:
+- id: disabled_gpu_reallocate_2026121801.2
+  split: TRAIN
+  issue: already_active
+  source_reasoning_sha256: b9a3f8b1958e609f5a1335da7f7df49c232c81317816d6b0f028b5f6c0eee435
+  expected_pre_region:
+    region_id: region_west
+    online_gpu_count: 2
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: true
+  expected_post_active_replica: true
+  reasoning: region_west already has an active state copy on 2 online GPUs. Lease one additional GPU there
+    to increase spare capacity while retaining that copy; current spendable cash is $60.73.
+- id: disabled_gpu_reallocate_2026121802.2
+  split: TRAIN
+  issue: stored_offline
+  source_reasoning_sha256: 6f5c3775579614604c43b59282537bc4cee2419d0a8fd2abfb74c15fb924f2df
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $60.69.
+- id: disabled_gpu_reallocate_2026121806.2
+  split: TRAIN
+  issue: stored_offline
+  source_reasoning_sha256: e1af0c5a5789576a807d190f4a26236d312babaf2d669897a8fba6165a830fb0
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $60.53.
+- id: disabled_gpu_reallocate_2026121809.2
+  split: TRAIN
+  issue: already_active
+  source_reasoning_sha256: 48e2b8fb9ee19db2866833288e5f91bc6eaa161b38a90a692bfaccf0a670343d
+  expected_pre_region:
+    region_id: region_west
+    online_gpu_count: 2
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: true
+  expected_post_active_replica: true
+  reasoning: region_west already has an active state copy on 2 online GPUs. Lease one additional GPU there
+    to increase spare capacity while retaining that copy; current spendable cash is $60.41.
+- id: disabled_gpu_reallocate_2026121810.2
+  split: TRAIN
+  issue: stored_offline
+  source_reasoning_sha256: ebdc122e67e1e91862ece8a0955ca4d25b18f44839c9634d7fa7b4a3db14976e
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $60.37.
+- id: disabled_gpu_reallocate_2026121812.2
+  split: TRAIN
+  issue: stored_offline
+  source_reasoning_sha256: e40fce0ab9f04297e3af04a163451b62c487479a9a89335a0a1cff703f4c3546
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $60.29.
+- id: cash_last_copy_recovery_2026121814.3
+  split: TRAIN
+  issue: stored_offline
+  source_reasoning_sha256: 80c4962fc674faa7b29238c8f8f8388f34ab18e1aa388c482930f6d6c8659332
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $50.01.
+- id: cash_last_copy_recovery_2026121815.3
+  split: TRAIN
+  issue: already_active
+  source_reasoning_sha256: fbaba92dba6eaabd38657c95929da2cee054cf77da1b7c4edbef52e8efd76ab7
+  expected_pre_region:
+    region_id: region_west
+    online_gpu_count: 2
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: true
+  expected_post_active_replica: true
+  reasoning: region_west already has an active state copy on 2 online GPUs. Lease one additional GPU there
+    to increase spare capacity while retaining that copy; current spendable cash is $49.97.
+- id: cash_last_copy_recovery_2026121818.3
+  split: TRAIN
+  issue: stored_offline
+  source_reasoning_sha256: a305cd1a3d335499805b21668f77b204b0717568faffb72d5a0b9f0e6e047104
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $49.85.
+- id: cash_last_copy_recovery_2026121822.3
+  split: TRAIN
+  issue: stored_offline
+  source_reasoning_sha256: ca82104b54bef2ee351463532b88ed246b9602cc610cc289bbc820ae19cf80d2
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $49.69.
+- id: late_disabled_gpu_2026121829.2
+  split: TRAIN
+  issue: stored_offline
+  source_reasoning_sha256: f8f4590fffa1b25793ced433c4ba1961a53b1df5b33c75f4e73a31b4f6d362e5
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $112.37.
+- id: dev_disabled_gpu_2026121854.2
+  split: DEV
+  issue: stored_offline
+  source_reasoning_sha256: d50c9af31c78a94736c449603f14d5b1e2b0165590e23ae9517f305e6a51b10d
+  expected_pre_region:
+    region_id: region_east
+    online_gpu_count: 0
+    disabled_gpu_count: 0
+    agent_state_replica: true
+    active_replica: false
+  expected_post_active_replica: true
+  reasoning: region_east has 0 online GPUs but retains a stored state copy. Lease one GPU there to reactivate
+    that copy; current spendable cash is $58.61.

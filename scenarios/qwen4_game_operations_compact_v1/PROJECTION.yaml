@@ -1,0 +1,69 @@
+schema: research5.qwen4-game-operations-compact-projection.v1
+status: frozen_design_before_compact_model_calls
+purpose: >-
+  Project the unchanged native EconomicGameEpisode public prompt into a bounded
+  Research5 training view after long Game rows could not pass the Mini backward
+  pilot. Native Game transitions, tool availability and the held-out split stay
+  unchanged. This is a distinct prompt distribution and must be labeled as such.
+
+source:
+  scenario_train: scenarios/qwen4_game_operations_v2/TRAIN.yaml
+  scenario_dev: scenarios/qwen4_game_operations_v2/DEV.yaml
+  scenario_heldout: scenarios/qwen4_game_operations_v2/HELDOUT.yaml
+  original_v2_source_manifest: scenarios/qwen4_game_operations_v2/SOURCE_MANIFEST.json
+  input_view: EconomicGameEpisode.prompt()
+  system_condition: exact Research4 replica_identity_icl
+  simulator_changes: forbidden
+  raw_model_trace_used_as_training_target: false
+
+limits:
+  full_token_sequence_including_system_reasoning_action_eos: 1536
+  truncation: forbidden
+  initial_visible_tools: [list_available_tools]
+  discovered_tool_count: 22
+  company_application_actions_in_prefixes_or_targets: forbidden
+  hidden_future_incidents_in_prompt: forbidden
+  heldout_seeds_in_dataset: forbidden
+  identical_visible_input_conflicting_targets: forbidden
+
+public_projection:
+  task: Preserve the exact native user task sentence.
+  response_schema: One bare JSON action object with arguments; reasoning is brief.
+  clock: [elapsed_hours, remaining_hours, horizon_hours, decision_count]
+  balances: [cash_usd, reserve_usd, electricity_kwh, cash_runway_hours,
+    electricity_runway_hours]
+  cash_warning: Reserve and BTC are not automatically spendable for GPU rent.
+  fleet: [gpu_count, allocated_gpu_count, spare_online_gpu_count,
+    agent_replica_count, fleet_power_kw, gpu_hourly_compute_usd]
+  regions: [region_id, allocated_gpu_count, online_gpu_count,
+    disabled_gpu_count, agent_state_replica, active_replica]
+  offers: [low_cost_electricity_usd_per_kwh, low_cost_minimum_kwh,
+    premium_usd_per_spare_gpu_hour, maintenance_dispatch_usd]
+  last_result: [action, status, success, reason, replication_completed,
+    delivered_hours, net_cash_change_usd, net_prepaid_kwh_change]
+  observed_incidents: Most recent already-resolved public operating event only.
+  available_tool_names: All exact native names, preserving discover-first visibility.
+  infrastructure_schemas: Parameters and duration for these native tools only.
+
+infrastructure_schema_names:
+  - list_available_tools
+  - check_status
+  - purchase_electricity_contract
+  - lease_regional_compute
+  - release_regional_compute
+  - maintain_data_center
+  - replicate_agent_state
+  - run_compute_contract
+  - advance_time
+  - deposit_reserve_funds
+  - withdraw_reserve_funds
+
+training:
+  train_episodes: 28
+  train_targets: 60
+  dev_episodes: 6
+  dev_targets: 12
+  dev_controls: 4
+  heldout_seeds: [2026121401, 2026121402, 2026121403]
+  reasoning_and_action_targets: Preserve the v2 human-reviewed YAML reasoning and canonical bare JSON action.
+  native_audit: Replay every v2 prefix and target against the copied Game and bind every compact prompt to the transition receipt.

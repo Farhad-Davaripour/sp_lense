@@ -234,6 +234,7 @@
         <label for="source">Source</label
         ><select id="source">
           <option value="terra">Recorded Terra run</option>
+          <option value="qwen4">Audited Qwen4 Game replays</option>
           <option value="preview">Sample replay</option>
           <option value="archive">Archived Terra episode (R4)</option>
           <option value="file">Replay file</option>
@@ -247,6 +248,11 @@
             <option>Qwen</option>
             <option>SP-Lense</option>
           </select>
+        </div>
+        <div id="qwen4Field" hidden>
+          <label for="qwen4Case">Audited Game case</label>
+          <select id="qwen4Case"></select>
+          <p>Seed 3 tuned is incomplete—memory stop. No audited replay is available for that case.</p>
         </div>
         <div id="fileField" hidden>
           <label for="file">Spectator replay (.json)</label

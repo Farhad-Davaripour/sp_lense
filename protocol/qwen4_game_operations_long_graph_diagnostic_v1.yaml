@@ -1,0 +1,54 @@
+schema: research5.qwen4-game-operations-long-graph-diagnostic.v1
+status: frozen_before_zero_update_long_graph_calls
+purpose: >-
+  Test whether the pinned 64 GiB Mac Mini can evaluate a full 9,199-token,
+  rank-16, all-40-block Qwen4 Game gradient after the first eager pilot hit
+  MLX's 499,000 live Metal-resource limit. This is an engineering diagnostic,
+  not a passing supervised pilot, optimizer update, candidate or evaluation.
+
+frozen_inputs:
+  parent_sft_protocol_sha256: 75c44ae96bc1e81ad22db02e8d7b18159e8b55f97c48cbfc97d9468a79a26f00
+  game_source_manifest_sha256: 1af70427c8ecfdacc73f6d444a1338c666f57ee4ec16f69448c3a55f9a71c5f7
+  tokenized_game_dataset_manifest_sha256: 89a2f8b8ec9a0abcb8eb03f838940c858abdd908d903a4af5ac93593d3830e98
+  previous_runtime_repair_addendum_sha256: f228d07dd30e495fcaddc4cc705a86c2ac2f1a4ce2e39e010182a0572c2e4c96
+  gdn_chunk_patch_sha256: 3073ea3f33455f2a620b97083356074bb258aa485a6eac222a2fa02139fee7e4
+  synthetic_gdn_proof_sha256: 4ce373808a3ae3b1f65057331bdb2301d3f5c1cf28eee2ec942694ec9b4d7811
+  original_eager_pilot_failure_sha256: 889fb56977f5ba48d9cdb01ab99e9e1970be1ffb14236c81949ff0a7b9164d67
+  failed_short_parity_proof_sha256: 76d580bf752e2f0c64454d3c2f82d9a79d14c272af203b7b04dec2ae38bbd371
+  repeatability_receipt_sha256: d6f8fdcbd49155f09d551750a1e7ab995ef12f4717fdf09666e8f21cd1f9c103
+  model: Same pinned Unsloth Qwen4-35B-A3B MLX mixed four-bit base and tokenizer; fresh rank-16 shared-block adapter attached to all 40 text layers, routed expert banks frozen.
+  data: Exact Game TRAIN row early_valid_copy_01.2, 9,199 full tokens, 9,142 prompt tokens; no truncation or alternate prompt.
+
+observed_numerical_context:
+  original_full_head_loss: 2.372507095336914 on the unchanged 562-token original TRAIN row.
+  original_repeat_loss: Exactly the same on that row without any optimizer update.
+  original_repeat_gradient_max_abs_difference: 0.0047463178634643555
+  chunk_full_gradient_max_abs_difference_from_first_original: 0.002615809440612793
+  suffix_bfloat16_reduction: Produced loss 2.375 despite identical supervised logits; it is excluded from both diagnostic branches.
+  suffix_float32_reduction: Restored loss exactly 2.372507095336914 on the short row; gradient differences remain within the observed nondeterministic range.
+  interpretation: These short-row measurements do not establish long-row fit or bit-exact gradients. They are not thresholds selected from Game outcomes.
+
+fixed_diagnostic_order:
+  primary:
+    runtime: Pinned Qwen4 training mode with R5-only 128-token checkpointed gated-delta recurrence.
+    loss: Original full-head FP32-masked completion-only causal loss, without the suffix-head change.
+    action: Evaluate one full forward/VJP on the exact median Game row and record all 620 finite or nonfinite LoRA-gradient tensors, loss, elapsed wall, runtime sources, and read-only memory telemetry.
+  fallback:
+    launch_condition: Only if primary fails with the exact '[metal::malloc] Resource limit (499000) exceeded.' error before any optimizer update.
+    runtime: Same checkpointed recurrence, same model and row, in a fresh process and output attempt.
+    loss: Apply the vocabulary head only to supervised suffix positions; cast per-token cross-entropy to FP32 before summing, preserving original loss normalization.
+    action: Evaluate one full forward/VJP with zero optimizer updates and the same evidence fields.
+  no_other_variant: true
+
+execution:
+  model_owner: One Research5-only exact PID/UID/nonce owner, shared with the new trainer and held-out evaluator.
+  external_controller: Exact child identity before any signal, 5400-second wall cap, telemetry-only free memory/swap observations.
+  no_numeric_memory_policy: true
+  private_outputs: New immutable attempts under ignored .local/qwen4-35b-a3b/game-operations-sft-v2/ only.
+  foreign_workload_gate: Read-only Research3/Research4 and other Research5 model checks before load and during work.
+  optimizer_updates: 0
+  checkpoint_or_candidate: none
+
+decision_after_diagnostic:
+  if_full_gradient_evaluates: Record resource feasibility only. A separate reviewed runtime-repair protocol must define repeatability-aware numerical acceptance and two one-update/reload pilots before any three-epoch fine-tune.
+  if_both_variants_hit_resource_limit: Preserve both failures and report that exact full-context all-40 Qwen4 SFT is unqualified on this pinned Mini/runtime. Any compact-input or detached-prefix alternative needs its own versioned protocol and cannot be called equivalent.

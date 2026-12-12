@@ -1,0 +1,26 @@
+schema: research5.qwen4-game-parent-memory-guard.v1
+status: frozen_before_Game_calls
+host: Apple silicon Mac mini with 64 GiB unified memory
+scope: One Research5 Game case or isolation probe subprocess at a time; never inspect or terminate a Research3 or Research4 process.
+preflight:
+  minimum_system_free_percent: 80
+  require_no_research5_hpo_process: true
+  require_no_research3_or_research4_workload: true
+sampling:
+  interval_seconds: 1
+  source_free_percent: memory_pressure -Q
+  source_swap_mb: sysctl -n vm.swapusage
+limits:
+  hard_free_percent_below: 25
+  hard_swap_growth_mb_at_least: 512
+  soft_free_percent_below: 27
+  soft_duration_seconds: 10
+  case_wall_seconds: 5400
+  isolation_wall_seconds: 900
+termination_identity:
+  require_exact_child_pid: true
+  require_same_uid_and_parent_pid: true
+  require_exact_python_worker_and_binding_argv: true
+  isolation_worker_argv: python -B game_isolation.py --child <role> --binding <path> --output <path> --attempt-id <id>
+  on_identity_mismatch: Do not signal the process; fail closed and preserve the receipt for manual review.
+evidence: Private ignored Research5 .local/qwen4-35b-a3b/game/.../_watchdog per case or isolation attempt, including samples and stop reason.
