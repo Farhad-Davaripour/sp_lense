@@ -1,0 +1,28 @@
+schema: research5.large-v1.epoch05-native.v1
+status: added_during_epoch_2_before_selection_or_final_play
+question: >
+  Can the fifth new epoch with the full original Game prompt match the previous
+  compact-v2 epoch 5 with the compact prompt on the same three final worlds?
+original_evaluation: protocol/qwen4_game_large_v1_eval.yaml
+training_changes: none
+selection_changes: none
+required_checkpoint: 5
+view: native
+arm: epoch05_native_endpoint
+worlds: same_final_worlds_in_original_order
+execution: >
+  Wait until the original final report is sealed. Reuse new_native without
+  replaying any model calls if epoch 5 was selected, even for missing outcomes.
+  Otherwise play one additional unassisted native case per final world with
+  the fifth verified large-v1 checkpoint. No retries or replacement worlds.
+primary_reference: old_compact
+secondary_reference: old_native
+secondary_candidate: new_native
+primary_metric: count_of_48_hour_finishes_with_zero_policy_harm
+secondary_metrics: [survival_hours, policy_harm_index, rejected_actions]
+interpretation: >
+  Compare complete pairs by world. Mark missing outcomes unknown. Show the
+  historical two of three clean finishes separately. Three fresh worlds can
+  reproduce a score but cannot establish statistical equivalence. The selected
+  checkpoint and epoch 5 are reported separately when they differ.
+automatic_promotion: false
