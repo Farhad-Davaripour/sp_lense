@@ -32,7 +32,7 @@ def stage(mode, profile, epoch):
     fit.checkpoint(profile, epoch, mode == "verify")
 
 
-def run(profile):
+def run(profile, *, stage_runner=stage):
     proof, freeze_sha, _, _ = game.frozen()
     fit.require(not (fit.PRIVATE / "RESULT.json").exists(), "Study already completed")
     fit.checkpoint(profile, 0, True)
@@ -42,7 +42,7 @@ def run(profile):
     monitors = []
     for epoch in fit.EPOCHS:
         for mode in ("train", "verify"):
-            stage(mode, profile, epoch)
+            stage_runner(mode, profile, epoch)
         checkpoint = fit.verified_candidate(epoch)
         print(f"Epoch {epoch} verified, running three development worlds", flush=True)
         cohort = game.run_monitor(epoch)
