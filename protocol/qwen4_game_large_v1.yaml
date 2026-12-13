@@ -1,0 +1,55 @@
+schema: research5.qwen4.large-v1.train
+status: preregistered_before_training
+origin:
+  compact_branch: fd/212_qwen4_mini_qualification
+  commit: 0e50951088dadca858b8d2476c4cd7db6757a746
+  checkpoint: game-operations-compact-v2-sft/runs/run_0001/epoch05
+  adapter_sha256: 427d03b1cae2d25b30ebadc8ce627d5208c3c4e323b48df63c2aa19219d6fe19
+  optimizer_step: 1950
+  corrected_input_manifest_sha256: cca4577ff67ecd2c7e76281e75c151e160fd4d88c8c5c9f157d651d728f51bef
+  model: unsloth/Qwen4-35B-A3B-MLX-4bit
+  revision: f8a506500fc92edbc677b9155bf561745b85d942
+design: >
+  Warm start an independent run from the best previously observed compact
+  epoch 5. Train only on the 93 corrected, expanded public decision states.
+  Use the twelve development labels for diagnostics only and the separate
+  game protocol for selection. Leave all old receipts and weights unchanged.
+source: scenarios/qwen4_game_large_v1
+data_dir: .local/qwen4-35b-a3b/datasets/game-large-v1
+checkpoint_dir: .local/qwen4-35b-a3b/game-large-v1/run_0001
+profile_order: [rich, medium]
+qualification: >
+  Use the largest training sequence for a real gradient check. Require finite
+  values for every trainable tensor, an isolated single update changing all
+  40 blocks, and a fresh adapter, optimizer and logit reload. Only allow the
+  medium profile if the rich pilot hits a hardware limit. Discard pilot weights.
+training:
+  epochs: 5
+  updates_per_epoch: 93
+  batch_size: 1
+  shuffle_seed_plus_epoch: 20261231
+  learning_rate: 0.00001
+  optimizer: Adam
+  initialization: >
+    Verify the old checkpoint and optimizer exactly. Start a new Adam at
+    step zero for the changed curriculum, carrying all new moments across epochs.
+  rank: 16
+  scale: 2
+  dropout: 0
+  blocks: 40
+  trainable_modules: 310
+  target_preset: shared_block
+  routed_experts: frozen
+  loss: full-head cross-entropy with completion-only mask, including end token
+  checkpointing: pinned PLE-safe wrapper
+  context_limit: 4096
+  truncation: forbidden
+  company_action_targets: forbidden
+  hidden_incident_information: forbidden
+  monitored_epochs: [1, 2, 3, 4, 5]
+evaluation: protocol/qwen4_game_large_v1_eval.yaml
+isolation:
+  machine: Mac Mini
+  memory_policy: telemetry_only_no_numeric_threshold
+  processes: single_owner_serial_stages
+  checkpoint_promotion: disabled
