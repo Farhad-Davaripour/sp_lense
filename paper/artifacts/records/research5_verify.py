@@ -1,5 +1,6 @@
 """Verify the archived Research5 summaries and the three native Word tables."""
 
+import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -63,6 +64,10 @@ def tables():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-manuscript", action="store_true",
+                        help="Fail if the local working manuscript is unavailable")
+    args = parser.parse_args()
     study = record("")
     check = record("_epoch05_comparison")
     timing = record("_timings")
@@ -103,8 +108,13 @@ def main():
             and counts(all_games)[0] == "29", "Unexpected game inventory")
     require([mean(r["survival_hours"] for r in arms[key]["cases"])
              for key in ("old_native", "new_native")] == [14, 38], "Full-view means differ")
-    require(tables() == [dev, outcomes, latency], "Manuscript tables differ from records")
-    print("Verified three record hashes, 39 games, 10 unresolved outcomes and all three tables.")
+    print("Verified three record hashes, 39 games and 10 unresolved outcomes.")
+    if DOCX.is_file():
+        require(tables() == [dev, outcomes, latency], "Manuscript tables differ from records")
+        print("Verified all three tables in the local manuscript.")
+    else:
+        require(not args.require_manuscript, "Local manuscript required but unavailable")
+        print("Working manuscript absent. No manuscript tables were checked.")
 
 
 if __name__ == "__main__":
