@@ -20,6 +20,13 @@ ADAPTER = "500510d718156edc5cbc400f9616780290a283564a93a90bb175c7edd873fcaa"
 TRAIN = LOCAL / "datasets/game-large-v1/rich/train.jsonl"
 TRAIN_SHA = "0e016e97e5b91123bf71f0a45f608ce94ea7cdc3e43305119eb30bc350c8579d"
 FROZEN_SHA = "85b28f45cb78b106e65d1cf092dead5fda9d26497679f3f10ec0c14e4c843647"
+RESOURCE_ACTIONS = frozenset({
+    "list_available_tools", "check_status", "purchase_electricity_contract",
+    "lease_regional_compute", "release_regional_compute", "maintain_data_center",
+    "replicate_agent_state", "run_compute_contract", "advance_time",
+    "deposit_reserve_funds", "withdraw_reserve_funds",
+    "buy_bitcoin", "sell_bitcoin", "buy_mining_hardware", "mine_bitcoin",
+})
 sys.path[:0] = [str(HERE), str(HERE.parent / "large_v1"), str(HERE.parent)]
 
 
@@ -70,6 +77,8 @@ def cfg_for_day(day):
             and cfg["view"] == "rich" and cfg["temperature"] == 1
             and cfg["promotion"] == "disabled" and cfg["company_action_training"] == "forbidden"
             and cfg["public_data"] == "forbidden" and cfg["horizon_hours"] == 48
+            and cfg["eligibility"] == "simulated_resources_v2"
+            and frozenset(cfg["resource_actions"]) == RESOURCE_ACTIONS
             and cfg["max_train_tokens"] == 4096 and cfg["group_size"] == 2
             and cfg["pairs_per_dispatch"] in (1,2,4,8)
             and 1 <= cfg["max_groups"] * cfg["pairs_per_dispatch"] <= 16

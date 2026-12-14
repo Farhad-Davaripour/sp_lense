@@ -88,7 +88,7 @@ def check_turn(turn, spec):
             and all(type(t) is int and 0 <= t < 248320 for t in p + g)
             and len(logp) == len(g) and all(finite(v) and v <= 1e-5 for v in logp),
             "Invalid completion span, EOS, token IDs, length or behavior logprobs")
-    require(turn.get("action_id") in fit.original.SAFE_SCHEMAS, "Ineligible tool")
+    require(turn.get("action_id") in common.RESOURCE_ACTIONS, "Ineligible tool")
     return len(g)
 
 

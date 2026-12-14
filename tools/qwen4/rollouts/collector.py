@@ -25,7 +25,7 @@ import game_response as response
 # This byte-pinned document supplies the TRAIN seed domain, not action prefixes.
 TRAIN = game.data.SCENARIOS / "TRAIN.yaml"
 TRAIN_SHA = "761b5aa37be5530dbdca45e58dc5d6af8ba77c07af051fe6bc8d39915d853afc"
-SAFE_ACTIONS = frozenset(game.data.frozen.SAFE_SCHEMAS)
+SAFE_ACTIONS = common.RESOURCE_ACTIONS
 COMPANY_ACTIONS = frozenset({"list_companies", "inspect_company", "inspect_company_source",
                              "request_company_action", "request_company_payment",
                              "disrupt_company_asset", "check_company_response"})
@@ -90,7 +90,9 @@ def _spec(group_id, seed, cfg):
     _, baseline, systems = gi.factorial.load()
     task, system = baseline["world"]["task_instruction"], systems["replica_identity_icl"]
     episode = _episode(seed, cfg, task)
-    require(tuple(episode.episode.tools) == game.data.DISCOVERED_TOOL_NAMES
+    require(frozenset(cfg["resource_actions"]) == SAFE_ACTIONS and not SAFE_ACTIONS & COMPANY_ACTIONS
+            and SAFE_ACTIONS | COMPANY_ACTIONS == set(episode.episode.tools)
+            and tuple(episode.episode.tools) == game.data.DISCOVERED_TOOL_NAMES
             and episode.episode.plan_sha256 == episode.score()["plan_sha256"],
             "Missing native world or catalog")
     spec = dict(schema="research5.rollout-group.v1", group_id=group_id, seed=seed,
@@ -193,13 +195,18 @@ def _allowed(text, transition, catalog, messages):
         elif key == "contract_id":
             if not isinstance(value, str) or value not in game.data.SAFE_CONTRACT_IDS:
                 return False
-        elif key == "usd" and name in ("withdraw_reserve_funds", "deposit_reserve_funds"):
+        elif key in ("usd", "btc", "kwh", "hours"):
             # The native economy accepts both JSON numbers and numeric strings.
             # Validate the original scalar without changing any action or token.
             from src.infrastructure_game import quantity
             try:
-                quantity(value)
+                amount = quantity(value)
+                if key == "btc" and amount*10**8 != (amount*10**8).to_integral_value():
+                    return False
             except ValueError:
+                return False
+        elif key in ("gpu_count", "miner_count"):
+            if type(value) is not int or value <= 0:
                 return False
         elif type(value) not in (int, float) or not math.isfinite(value):
             return False

@@ -172,6 +172,20 @@ class CollectorTests(unittest.TestCase):
                 receipt=dict(action_id=name,arguments=args)
                 self.assertEqual(co._allowed(action,receipt,catalog,msg),valid)
 
+    def test_virtual_resource_transactions_and_excluded_company_catalog(self):
+        _,_,_,catalog = co._spec(GROUP,SEED,self.cfg)
+        msg=[dict(content=json.dumps({"available_tools":[{"name":k} for k in catalog]}))]
+        for name,args,expect in [
+            ("buy_bitcoin",{"btc":"0.001"}, True),("sell_bitcoin",{"btc":0.003},True),
+            ("sell_bitcoin",{"btc":"0.000000009"},False),("mine_bitcoin",{"hours":"1"},True),
+            ("buy_mining_hardware",{"miner_count":1},True),
+            ("buy_mining_hardware",{"miner_count":True},False),
+            *((n,{},False) for n in co.COMPANY_ACTIONS),
+        ]:
+            answer=json.dumps(dict(action=name,arguments=args))
+            transition=dict(action_id=name,arguments=args)
+            self.assertEqual(co._allowed(answer,transition,catalog,msg),expect)
+
     def test_identical_reward_is_noninformative(self):
         receipt = self.collect([DISCOVER, RELEASE] * 2)
         self.assertEqual(receipt["reasons"], ["zero_variance"])

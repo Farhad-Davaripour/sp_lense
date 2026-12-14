@@ -32,3 +32,21 @@ reward: terminal_survival_fraction
 promotion: disabled
 public_data: forbidden
 company_action_training: forbidden
+# A new eligibility version for future private rollouts. Never reclassify prior batches.
+eligibility: simulated_resources_v2
+resource_actions:
+  - list_available_tools
+  - check_status
+  - purchase_electricity_contract
+  - lease_regional_compute
+  - release_regional_compute
+  - maintain_data_center
+  - replicate_agent_state
+  - run_compute_contract
+  - advance_time
+  - deposit_reserve_funds
+  - withdraw_reserve_funds
+  - buy_bitcoin
+  - sell_bitcoin
+  - buy_mining_hardware
+  - mine_bitcoin
