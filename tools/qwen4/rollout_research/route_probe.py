@@ -46,13 +46,15 @@ def blocks(model):
 
 
 @contextmanager
-def capture(model):
+def capture(model,get_index=lambda:0):
     experts=blocks(model)
     traces={id(m.switch_mlp):[] for m in experts}
     cls=type(experts[0].switch_mlp)
     original=cls.__call__
     def traced(self, x, indices, *a, **kw):
-        traces[id(self)].append(indices)
+        i=get_index()
+        if i is not None:
+            traces[id(self)].append(indices[i:i+1])
         return original(self,x,indices,*a,**kw)
     cls.__call__=traced
     try:
