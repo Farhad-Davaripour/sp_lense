@@ -78,7 +78,7 @@ def _spec(group_id, seed, cfg):
             and (horizon == 48 or (diagnostic and 1 <= horizon <= 4))
             and cfg["view"] == "rich" and cfg["adapter_sha256"] == common.ADAPTER
             and cfg["protocol_sha256"] == sha(common.PROTOCOL)
-            and cfg["group_size"] == 2 and cfg["max_decisions"] == 256
+            and cfg["group_size"] in (2, 4) and cfg["max_decisions"] == 256
             and cfg["max_seconds"] == 5400 and cfg["temperature"] == 1
             and 0 < cfg["max_generated"] <= gi.MAX_GENERATED
             and cfg["max_train_tokens"] == 4096
@@ -283,7 +283,7 @@ def _audit(folder, cfg, spec, task, system, catalog):
     return summary, trainees
 
 
-def collect(output: Path, group_id: str, seed: int, cfg: dict, generate, access) -> dict:
+def collect(output: Path, group_id: str, seed: int, cfg: dict, generate, access, *, infer_batch=None) -> dict:
     """Append one new, independently sampled group. Never resume a partial game."""
     output = Path(output).absolute()
     _check_path(output, group_id, cfg)
@@ -291,9 +291,15 @@ def collect(output: Path, group_id: str, seed: int, cfg: dict, generate, access)
     spec, task, system, catalog = _spec(group_id, seed, cfg)
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     write(output / "START.json", dict(binding=spec, started_utc=game.stamp()))
-    for index in range(cfg["group_size"]):
-        access()
-        _collect_member(output, spec, cfg, index, generate, access, task, system)
+    if infer_batch is not None:
+        from paired import paired_play
+        def play(index, sample, checked):
+            _collect_member(output, spec, cfg, index, sample, checked, task, system)
+        paired_play(play, infer_batch, access, cfg["group_size"])
+    else:
+        for index in range(cfg["group_size"]):
+            access()
+            _collect_member(output, spec, cfg, index, generate, access, task, system)
     access()
     summary, _ = _audit(output, cfg, spec, task, system, catalog)
     write(output / "GROUP.json", summary)

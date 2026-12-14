@@ -21,7 +21,7 @@ def sampler(mx, seed, greedy=False):
     return sample
 
 
-def generate_many(engine, requests, *, greedy=False, prefill_batch=1, shared=True):
+def generate_many(engine, requests, *, greedy=False, prefill_batch=1, shared=True, deferred=False):
     """Group complete per-turn requests. No data dependent retry or answer filtering."""
     from mlx_lm.generate import BatchGenerator
     from mlx_lm.models.cache import make_prompt_cache
@@ -65,9 +65,12 @@ def generate_many(engine, requests, *, greedy=False, prefill_batch=1, shared=Tru
                     engine.access()
                 require(i not in last and len(outputs[i]) < limit, "Token after termination")
                 outputs[i].append(SimpleNamespace(token=int(r.token), finish_reason=r.finish_reason))
-                lp = float(r.logprobs[r.token].item())
-                require(math.isfinite(lp) and lp <= 1e-5, "Invalid sampled token probability")
-                logps[i].append(lp)
+                # Avoid synchronizing the GPU on each scalar. Store only scores
+                # for the emitted tokens, never a history of vocabulary vectors.
+                score = r.logprobs[r.token]
+                if deferred:
+                    mx.async_eval(score)
+                logps[i].append(score if deferred else float(score.item()))
                 if r.finish_reason is not None:
                     last[i] = time.perf_counter()
         require(len(last)==len(inputs), "Incomplete MLX batch")
@@ -75,6 +78,10 @@ def generate_many(engine, requests, *, greedy=False, prefill_batch=1, shared=Tru
         gen.close()
     result = []
     for i, ids in enumerate(inputs):
+        if deferred:
+            logps[i] = mx.stack(logps[i]).tolist()
+        require(all(math.isfinite(lp) and lp <= 1e-5 for lp in logps[i]),
+                "Invalid sampled token probability")
         parsed = game_response.parse_stream(outputs[i], prompt_ids=ids,
             decode=lambda tokens: tokenizer.decode(tokens, skip_special_tokens=False))
         tokens = list(parsed.generated_token_ids)
