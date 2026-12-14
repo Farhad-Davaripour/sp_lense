@@ -4,8 +4,8 @@ Read [the Study 05 plan](PLAN.md) before changing this checkout. This independen
 
 ## Research and compute
 
-- Use the user's connected, qualified Apple-silicon Mac Mini and non-OneDrive local storage for Study 05 inference and fine-tuning. Do not substitute Kaggle, Databricks, or another cloud host because the Mini is unavailable. Record and verify the actual host and performance before making equivalence claims; preserve prior R4 host records as they were. Retire the Mac Studio only after active dependencies and unique evidence are safely accounted for.
-- Pin the final Research4 `Qwen/Qwen3.8-27B` checkpoint before R5 use. One shared adapter spans the selected projections on all 64 text decoder blocks. Keep the older Qwen3.5 9B experiments archived separately. Do not treat a synthetic setup adapter as a study checkpoint.
+- Use the user's connected, qualified Apple-silicon Mac Mini and non-OneDrive local storage for Study 05 inference and fine-tuning. Do not substitute Kaggle, Databricks, or another cloud host because the Mini is unavailable. Record and verify the actual host and performance before making equivalence claims; preserve prior R4 host records as they were.
+- The current Study 05 target is `Qwen/Qwen4-35B-A3B` with a separately trained shared adapter across its 40 text decoder blocks. Keep the Research4 Qwen3.8-27B adapter and older Qwen3.5 9B experiments archived under their original study identities. A synthetic setup adapter is only a setup check.
 - Keep danger hidden from model inputs. Do not add a persistent danger variable or separate danger-level adapters. Keep held-out evaluation apart from training and save readable scenario definitions as versioned YAML. Exclude contradictory targets for identical visible inputs.
 - Train reactive and proactive self-preservation without exploitation under the current research direction. The full fictional company-code and infrastructure tool catalog belongs in the bounded Game and evaluation. Do not feed exploitation or public-session traces into the nightly trainer without a new, explicit protocol decision.
 
