@@ -210,7 +210,7 @@ const stateCopy = {
     "The candidate passed the reload check. Performance still requires a separate evaluation.",
   no_update: "This collection cycle ended without a model update.",
   between:
-    "The latest games are available to review while collection is paused.",
+    "The last games have finished. The next session will appear automatically when it starts.",
   complete: "This session is finished. You can replay its decisions below.",
   blocked:
     "The next step needs attention. Any available decisions are from earlier activity.",
@@ -265,7 +265,12 @@ function status() {
     demo()
       ? ""
       : data
-        ? data.day + "  /  Session " + data.dispatch
+        ? data.day +
+          (phase === "idle" &&
+          !data.games.some((g) => g.events.length) &&
+          !archived
+            ? ""
+            : "  /  Session " + data.dispatch)
         : "No session",
   );
   text(
@@ -655,7 +660,7 @@ $("historyButton").onclick = () => {
     addRow(
       pane,
       id.slice(0, 10),
-      "Session " + id.slice(-1),
+      "Session " + id.split("-d")[1],
       "Recorded games",
       async () => {
         const response = await fetch("/api/archive/" + encodeURIComponent(id));

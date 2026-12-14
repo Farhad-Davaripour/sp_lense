@@ -181,7 +181,27 @@ class Member:
 
 ABT = timezone(timedelta(hours=-6), name="ABT")
 OWNER = "research5.rollouts.v1"
-SCHEDULE = ("group-0001", "group-0002", "group-0003", "group-0004", "train", "verify")
+MAX_DISPATCH = 999
+PAIRS = 4
+STAGE_NAME = re.compile(r"group-([0-9]{4})")
+
+
+def latest_dispatch(schedule):
+    """Discover published reservations without probing a fixed range or opening prior games."""
+    if not safe(schedule).is_dir():
+        return None
+    with os.scandir(schedule) as entries:
+        names = [entry.name for entry in entries
+                 if STAGE_NAME.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False)]
+    # Fixed four-digit directory names sort in sequence order. A placeholder
+    # directory alone does not mean the scheduler has committed its reservation.
+    for name in sorted(names, reverse=True):
+        if not safe(schedule / name / "START.json").is_file():
+            continue
+        index = int(name[-4:])
+        require(1 <= index <= MAX_DISPATCH)
+        return index
+    return None
 
 
 def work_day(timestamp):
@@ -267,6 +287,7 @@ class Observer:
         require(self.root.is_dir() and self.root.name == "v1" and self.root.parent.name == "rollouts")
         require(date.fromisoformat(day).isoformat() == day and day.startswith("20"))
         self.day = day
+        self.dispatch = None
         self.members = {}
 
     def snapshot(self, now=None):
@@ -274,12 +295,20 @@ class Observer:
             now = time.time()
         sched = self.root / "schedule" / self.day
         games = self.root / "days" / self.day / "groups"
-        stage, dispatch = "idle", 1
-        for k in range(4, 0, -1):
-            phase = phase_of(self.root, self.day, f"group-{k:04d}", now)
-            if phase:
-                dispatch, stage = k, phase
-                break
+        current = latest_dispatch(sched)
+        require(self.dispatch is None or (current is not None and current >= self.dispatch))
+        if current != self.dispatch:
+            self.members.clear()
+            self.dispatch = current
+        # Keep the v1 idle heartbeat compatible, even before the first scheduled start.
+        dispatch = current or 1
+        stage = "idle"
+        scheduled = None
+        if current is not None:
+            name = f"group-{current:04d}"
+            scheduled = header(sched / name / "START.json")
+            require(scheduled and scheduled.get("index", current) == current)
+            stage = phase_of(self.root, self.day, name, now)
         for name in ("verify", "train"):
             phase = phase_of(self.root, self.day, name, now)
             if phase:
@@ -287,15 +316,17 @@ class Observer:
                 break
         if safe(self.root/"schedule"/"STOP.json").exists():
             stage = "blocked"
+        if scheduled is None:
+            return dict(version=1, day=self.day, dispatch=1, phase=stage,
+                        games=[dict(state="waiting", events=[]) for _ in range(2 * PAIRS)])
         stacks = []
-        for pair in range(1, 5):
-            group = f"{self.day}_{(dispatch-1)*4+pair:04d}"
+        for pair in range(1, PAIRS + 1):
+            group = f"{self.day}_{(dispatch-1)*PAIRS+pair:04d}"
             folder = games/group
             start = header(folder/"START.json")
             if not start:
                 stacks.extend([dict(state="waiting", events=[]) for _ in range(2)])
                 continue
-            scheduled = header(sched/f"group-{dispatch:04d}"/"START.json")
             spec = start["binding"]
             require(scheduled and spec["schema"] == "research5.rollout-group.v1"
                     and spec["partition"] == "train" and spec["public"] is False

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { sampleBoard } from "../demo.mjs";
 import { createHmac } from "node:crypto";
@@ -135,4 +135,46 @@ test("guest history is isolated from the training board and cannot impersonate i
     "phase",
     "turn",
   ]);
+});
+
+test("archive ordering remains numeric on restart, rolls over at the day boundary, and does not list idle placeholders", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "arctic-history-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const feed = new Store(root);
+  const idle = {
+    ...session(),
+    phase: "idle",
+    games: Array.from({ length: 8 }, () => ({ state: "waiting", events: [] })),
+  };
+  feed.receive(idle, 1);
+  for (const id of [8, 9, 10, 11, 99, 100, 999])
+    feed.receive({ ...session(), dispatch: id }, id);
+  const boot = new Store(root);
+  const prev = ["100", "99", "11", "10", "9", "8"].map(
+    (k) => "2026-12-14-d" + k,
+  );
+  assert.equal(boot.view().board.dispatch, 999);
+  assert.deepEqual(boot.view().history, prev);
+  assert.equal(boot.view().online, false);
+  for (const id of [0, -1, 1.5, 1000, "11"])
+    assert.throws(() => validate({ ...session(), dispatch: id }));
+  assert.throws(() => boot.receive({ ...session(), dispatch: 100 }, 1000));
+  boot.receive({ ...idle, day: "2026-12-15" }, 1001);
+  boot.receive({ ...session(), day: "2026-12-15", dispatch: 12 }, 1002);
+  const again = new Store(root);
+  assert.equal(again.view().board.dispatch, 12);
+  assert.deepEqual(again.view().history, ["2026-12-14-d999", ...prev]);
+});
+
+test("an incomplete local replay cannot disable all history", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "arctic-restart-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const s = new Store(root);
+  s.receive({ ...session(), dispatch: 10 }, 1);
+  writeFileSync(join(root, "2026-12-14-d11.json"), "{");
+  const other = new Store(root);
+  assert.equal(other.last.dispatch, 10);
+  assert.equal(other.view().online, false);
+  other.receive({ ...session(), dispatch: 12 }, 2);
+  assert.equal(other.last.dispatch, 12);
 });

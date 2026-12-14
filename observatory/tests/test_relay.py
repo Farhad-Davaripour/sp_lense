@@ -123,8 +123,8 @@ class RelayTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.owner("group-0001")
 
-    def owner(self, purpose):
-        job = self.root / "days" / DAY / "jobs" / purpose
+    def owner(self, purpose, day=DAY):
+        job = self.root / "days" / day / "jobs" / purpose
         lease = job / "LEASE.json"
         save(lease, dict(purpose=purpose, owner=OWNER))
         claim = dict(
@@ -137,7 +137,7 @@ class RelayTest(unittest.TestCase):
         save(self.root.parent.parent / "game_ops_v2" / "MODEL_OWNER.lock", claim)
         save(
             job / "START.json",
-            dict(config=dict(day=DAY, diagnostic=False), claim=claim),
+            dict(config=dict(day=day, diagnostic=False), claim=claim),
         )
 
     def finish(self, stage, status):
@@ -158,6 +158,86 @@ class RelayTest(unittest.TestCase):
             before = datetime(2027, month, 5, 12, 59, 59, tzinfo=timezone.utc)
             self.assertEqual(work_day(before.timestamp()), f"2027-{month:02d}-04")
             self.assertEqual(work_day(before.timestamp() + 1), f"2027-{month:02d}-05")
+
+    def launch(self, dispatch, day=DAY):
+        stage = f"group-{dispatch:04d}"
+        job = {
+            **self.job,
+            "index": dispatch,
+            "action": "collect",
+            "stage": stage,
+            "day": day,
+            "policy": {**self.job["policy"], "day": day},
+        }
+        save(self.root / "schedule" / day / stage / "START.json", job)
+        for pair in range(1, 5):
+            number = (dispatch - 1) * 4 + pair
+            group = f"{day}_{number:04d}"
+            folder = self.root / "days" / day / "groups" / group
+            seed = 1000 + number
+            save(
+                folder / "START.json",
+                dict(
+                    binding=dict(
+                        schema="research5.rollout-group.v1",
+                        partition="train",
+                        public=False,
+                        diagnostic=False,
+                        group_id=group,
+                        horizon_hours=48,
+                        view="rich",
+                        policy_id=PRIVATE,
+                        protocol_sha256="4" * 64,
+                        seed=seed,
+                    )
+                ),
+            )
+            for member in (0, 1):
+                case = f"rollout_rich/{group}/{member}/{seed}"
+                path = folder / f"member_{member + 1:04d}.jsonl"
+                path.write_bytes(b"".join(map(line, rows(case, action="check_status"))))
+        self.owner(stage, day)
+        return stage
+
+    def test_newest_real_dispatch_with_gaps_handover_and_new_day(self):
+        self.assertEqual(self.obs.snapshot()["dispatch"], 1)
+        for k in (5, 9, 10, 11, 99, 100, 999):
+            stage = self.launch(k)
+            snapshot = self.obs.snapshot()
+            self.assertEqual(
+                (snapshot["dispatch"], snapshot["phase"]), (k, "collecting")
+            )
+            self.assertEqual(len(snapshot["games"]), 8)
+            self.assertEqual(len(self.obs.members), 8)
+            self.assertTrue(
+                all(
+                    g["events"][0]["action"] == "check_status"
+                    for g in snapshot["games"]
+                )
+            )
+            self.assertNotIn(PRIVATE, json.dumps(snapshot))
+        self.finish(stage, "collected")
+        self.assertEqual(self.obs.snapshot()["phase"], "between")
+        save(self.sched / "train/START.json", {**self.job, "stage": "train"})
+        self.owner("train")
+        self.assertEqual(self.obs.snapshot()["phase"], "checking_data")
+        self.assertEqual(self.obs.snapshot()["dispatch"], 999)
+        tomorrow = "2026-12-15"
+        self.launch(17, tomorrow)
+        fresh = Observer(self.root, tomorrow).snapshot()
+        self.assertEqual((fresh["dispatch"], fresh["phase"]), (17, "collecting"))
+        self.assertEqual(len(fresh["games"]), 8)
+
+    def test_empty_or_uncommitted_manifest_cannot_take_over(self):
+        self.launch(9)
+        (self.sched / "group-0010").mkdir()
+        (self.sched / "group-0999.partial").mkdir()
+        self.assertEqual(self.obs.snapshot()["dispatch"], 9)
+        self.launch(10)
+        self.assertEqual(self.obs.snapshot()["dispatch"], 10)
+        save(self.sched / "group-1000/START.json", self.job)
+        with self.assertRaises(Invalid):
+            self.obs.snapshot()
 
     def test_live_owner_required(self):
         self.alive.return_value = False
@@ -307,9 +387,29 @@ class RelayTest(unittest.TestCase):
                 self.assertEqual(
                     update["games"][7]["events"][0]["action"], "check_status"
                 )
+                for index in (9, 10, 99, 100, 999):
+                    self.launch(index)
+                    send(url, TOKEN, self.obs.snapshot())
+                    fresh = packet()
+                    self.assertEqual(fresh["board"]["dispatch"], index)
+                    self.assertNotIn(PRIVATE, json.dumps(fresh))
+                    self.assertEqual(
+                        [len(g["events"]) for g in fresh["board"]["games"]], [1] * 8
+                    )
+                with urlopen(
+                    url + "/api/archive/" + DAY + "-d100", timeout=6
+                ) as earlier:
+                    self.assertEqual(json.load(earlier)["board"]["dispatch"], 100)
+                following = "2026-12-15"
+                self.launch(2, following)
+                send(url, TOKEN, Observer(self.root, following).snapshot())
+                new_day = packet()
+                self.assertEqual(new_day["board"]["dispatch"], 2)
+                self.assertEqual(new_day["board"]["day"], following)
+                self.assertEqual(new_day["history"][0], DAY + "-d999")
             with urlopen(url + "/api/stream", timeout=6) as again:
                 self.assertIn(
-                    b'"n":2', next(l for l in again if l.startswith(b"data: "))
+                    b'"dispatch":2', next(l for l in again if l.startswith(b"data: "))
                 )
         finally:
             server.terminate()

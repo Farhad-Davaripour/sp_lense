@@ -30,7 +30,7 @@ export function validate(board, size = 8) {
       new Date(board.day).toISOString().slice(0, 10) === board.day,
   );
   check(
-    int(board.dispatch, 4) &&
+    int(board.dispatch, 999) &&
       board.dispatch > 0 &&
       typeof board.phase === "string" &&
       Object.hasOwn(stages, board.phase) &&
@@ -96,6 +96,16 @@ export function authorized(headers, body, key, now) {
 export function nameOf(b) {
   return b.day + "-d" + b.dispatch;
 }
+// Preserve v1 archive names. Compare the date first and the session number as
+// an integer: session 10 follows session 9, and a new day may start at any ID.
+const archiveName = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}-d[1-9][0-9]{0,2}\.json$/;
+function order(a, b) {
+  return (
+    a.slice(0, 10).localeCompare(b.slice(0, 10)) ||
+    Number.parseInt(a.slice(12), 10) - Number.parseInt(b.slice(12), 10)
+  );
+}
+const hasEvents = (board) => board.games.some((g) => g.events.length > 0);
 const fingerprint = (x) =>
   createHash("sha256").update(JSON.stringify(x)).digest("hex");
 export class Store {
@@ -108,21 +118,31 @@ export class Store {
     this.contact = 0;
     if (!dir) return;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const entries = [];
     for (const file of readdirSync(dir)
-      .filter((n) => /^20\d\d-\d\d-\d\d-d[1-4]\.json$/.test(n))
-      .sort()
-      .slice(-8)) {
-      const { board, stamp } = JSON.parse(
-        readFileSync(join(dir, file), "utf8"),
-      );
-      check(
-        file === nameOf(validate(board, size)) + ".json" &&
-          int(stamp, Number.MAX_SAFE_INTEGER),
-      );
-      this.history.set(nameOf(board), board);
-      this.last = board;
-      this.stamp = stamp;
+      .filter((n) => archiveName.test(n))
+      .sort(order)
+      .reverse()) {
+      try {
+        const { board, stamp } = JSON.parse(
+          readFileSync(join(dir, file), "utf8"),
+        );
+        check(
+          file === nameOf(validate(board, size)) + ".json" &&
+            int(stamp, Number.MAX_SAFE_INTEGER),
+        );
+        if (!this.last) {
+          this.last = board;
+          this.stamp = stamp;
+        } else if (!hasEvents(board)) continue;
+        entries.push([nameOf(board), board]);
+        if (entries.length === 8) break;
+      } catch {
+        // Preserve invalid files for operator review without preventing recovery.
+        console.warn("Skipped an unreadable replay during startup.");
+      }
     }
+    this.history = new Map(entries.reverse());
     // A persisted replay is never evidence that a collection is still live.
   }
   receive(board, stamp, now = Date.now()) {
@@ -131,7 +151,7 @@ export class Store {
     const id = nameOf(board),
       prior = this.last;
     if (prior) {
-      check(id >= nameOf(prior));
+      check(order(id, nameOf(prior)) >= 0);
       if (id === nameOf(prior))
         prior.games.forEach((g, i) => {
           const next = board.games[i];
@@ -156,6 +176,9 @@ export class Store {
         mode: 0o600,
       });
       renameSync(path + ".tmp", path);
+    }
+    if (prior && id !== nameOf(prior) && !hasEvents(prior)) {
+      this.history.delete(nameOf(prior));
     }
     this.last = board;
     this.stamp = stamp;

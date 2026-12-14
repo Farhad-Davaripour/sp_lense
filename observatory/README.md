@@ -30,8 +30,11 @@ Azure version omits the demo and the two local producer scripts entirely.
 The R5 model uses the December 14 Qwen4-35B-A3B epoch-5 adapter. One model serves
 four independent pairs of games. Each pair starts from a common world. The eight
 positions are trajectories, not eight models. The time limit is 48 simulated hours
-or 256 decisions. The observer reads the four scheduled windows and both nightly
-stages from local evidence. It changes work dates at 07:00 Alberta Time (13:00 UTC).
+or 256 decisions. The observer reads the newest committed group-NNNN/START.json and both nightly
+stages from local evidence. Dispatch IDs range from 1 to 999 and may start above 1.
+There are four pairs per dispatch. Collection runs back to back from 07:00 to 22:00
+Alberta Time (13:00 UTC to 04:00 UTC the next day). The last group can finish after
+the cutoff. Nightly checks precede any eligible training step. It changes work dates at 07:00 Alberta Time (13:00 UTC).
 It does not infer a run from the hour, expose eligibility records or promote an adapter.
 
 The live view follows new decisions on receipt. Pausing or reviewing the timeline
