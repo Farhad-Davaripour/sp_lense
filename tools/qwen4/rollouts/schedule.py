@@ -50,18 +50,22 @@ ALLOWED = {
 
 
 def edmonton():
+    # Alberta adopted UTC-6 year-round from November 2026. An older IANA
+    # database may still schedule a fall change. Never shift a live tick.
+    return timezone(timedelta(hours=-6), "ABT")
+
+
+def zone_at(timestamp):
+    if timestamp >= datetime(2026,11,1,6,tzinfo=timezone.utc).timestamp():
+        return edmonton()
     try:
         return ZoneInfo(ZONE)
-    except ZoneInfoNotFoundError:
-        # Windows-only offline previews can lack the IANA database. Alberta
-        # adopted year-round UTC-6 in 2026. Actual execution requires macOS.
-        if sys.platform != "win32":
-            raise
-        return timezone(timedelta(hours=-6), "ABT")
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError("Historical preview requires the Edmonton time zone database") from exc
 
 
 def window(timestamp):
-    local = datetime.fromtimestamp(timestamp, edmonton())
+    local = datetime.fromtimestamp(timestamp, zone_at(timestamp))
     start = local.replace(hour=DAY_START, minute=0, second=0, microsecond=0)
     if local < start:
         start -= timedelta(days=1)
@@ -220,8 +224,8 @@ def plan(now):
     pin = policy(day)
     folder = safe(STATE / day)
     info = dict(day=day, phase="day" if daytime else "night", zone=ZONE,
-                local_time=datetime.fromtimestamp(now, edmonton()).isoformat(),
-                boundary=datetime.fromtimestamp(end, edmonton()).isoformat(),
+                local_time=datetime.fromtimestamp(now, zone_at(now)).isoformat(),
+                boundary=datetime.fromtimestamp(end, zone_at(end)).isoformat(),
                 policy=pin, automatic_promotion=False, unattended_enabled=enabled(pin))
     if os.path.lexists(STATE / "STOP.json"):
         return dict(info, status="review", reason="STOP.json")
@@ -254,7 +258,7 @@ def plan(now):
         if len(groups) >= pin["max_groups"]:
             return dict(info, status="idle", reason="group_limit")
         if pin.get("dispatch_hours"):
-            due = datetime.fromtimestamp(now,edmonton()).replace(
+            due = datetime.fromtimestamp(now,zone_at(now)).replace(
                 hour=pin["dispatch_hours"][len(groups)], minute=0, second=0, microsecond=0)
             if now < due.timestamp():
                 return dict(info, status="idle", reason="next_collection", next_start=due.isoformat())
@@ -421,7 +425,7 @@ def main(args=None):
         else:
             at = arg.at
             if at and at.tzinfo is None:
-                at = at.replace(tzinfo=edmonton())
+                at = at.replace(tzinfo=zone_at(at.replace(tzinfo=edmonton()).timestamp()))
             result = plan(at.timestamp() if at else time.time())
             if arg.mode == "dry-run" and result["status"] == "ready":
                 result["would_run"] = argv(result)

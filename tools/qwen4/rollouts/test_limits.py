@@ -1,6 +1,7 @@
 """Offline policy and controller boundary checks."""
 from pathlib import Path
 import subprocess
+from datetime import datetime,timezone
 import sys
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -8,9 +9,18 @@ from unittest.mock import Mock, patch
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import common
 import worker
+import schedule
 
 
 class LimitChecks(TestCase):
+    def test_abt_boundaries_in_utc_even_with_stale_tzdata(self):
+        with patch.object(schedule,"ZoneInfo",side_effect=AssertionError("Stale database")):
+            dawn=datetime(2026,12,14,13,tzinfo=timezone.utc)
+            night=datetime(2026,12,15,4,tzinfo=timezone.utc)
+            next_day=datetime(2026,12,15,13,tzinfo=timezone.utc)
+            self.assertEqual(schedule.window(dawn.timestamp()),("2026-12-14",True,night.timestamp()))
+            self.assertEqual(schedule.window(night.timestamp()),("2026-12-14",False,next_day.timestamp()))
+
     def test_only_ps_timeouts_are_retried(self):
         timeout = subprocess.TimeoutExpired(["ps","-axo"],10)
         with patch.object(common.time,"sleep"):

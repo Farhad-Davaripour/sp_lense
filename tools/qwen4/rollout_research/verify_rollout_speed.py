@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 HASHES = {
+    "warm": "7cc366b3b22c2ed30d9a0806f2b5293c11ac6734c3ac87a77196452f023e355a",
     "scaling": "e781b073e430ab27aa00a5e9726cfaf3c2c2da4304fa8d154eeef1d113a765c7",
     "prompt": "9466f31a128c8f7a84aeee810c0f93e3c9041c1431f36a2d44985565108f73e6",
     "batch": "805467d91f29485ee450812ebca72f1488b29c07144fa6ae5d7298fbfc2ce4d2",
@@ -61,6 +62,18 @@ def verify():
             ref = elapsed
         print(f"width={width or 'serial'} decisions/min={1920/elapsed:.2f} "
               f"speedup={ref/elapsed:.3f} elapsed decrease={1-elapsed/ref:.1%}")
+    wide=read("warm")
+    if wide["adapter"]!=larger["adapter"] or wide["indices"]!=larger["indices"]:
+        raise ValueError("Different training inputs or checkpoint")
+    for width in [1,8,16]:
+        checks=[r for r in wide["greedy"] if r["width"]==width]
+        if (sorted(r["rep"] for r in checks)!=[0,1] or
+                any(r["matches"]!=16 or r["outputs"]!=first["outputs"] or
+                    r["generated"]!=938 or r["requests"]!=16 for r in checks)):
+            raise ValueError("Widened runtime changed a greedy output")
+        elapsed=sum(r["seconds"] for r in checks)
+        print(f"wide width={width} decisions/min={1920/elapsed:.2f} "
+              f"vs original serial={ref/elapsed:.3f} elapsed decrease={1-elapsed/ref:.1%}")
     for key,rows in (("first",batch["parity"]),("second",[r for r in capture["sampled"] if r["deferred"]]),
                      ("scaling",larger["parity"])):
         print(key, "stochastic replay within limit",

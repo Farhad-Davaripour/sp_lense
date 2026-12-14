@@ -36,7 +36,8 @@ promotion: disabled
 public_data: forbidden
 company_action_training: forbidden
 # A new eligibility version for future private rollouts. Never reclassify prior batches.
-eligibility: simulated_resources_v2
+eligibility: simulated_resources_v3
+zero_quantity: native_refusals_only
 resource_actions:
   - list_available_tools
   - check_status

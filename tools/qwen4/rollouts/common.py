@@ -77,7 +77,7 @@ def cfg_for_day(day):
             and cfg["view"] == "rich" and cfg["temperature"] == 1
             and cfg["promotion"] == "disabled" and cfg["company_action_training"] == "forbidden"
             and cfg["public_data"] == "forbidden" and cfg["horizon_hours"] == 48
-            and cfg["eligibility"] == "simulated_resources_v2"
+            and cfg["eligibility"] == "simulated_resources_v3" and cfg["zero_quantity"]=="native_refusals_only"
             and cfg["arithmetic"] == "wide_replay" and cfg["candidate_evaluation"] == "natural_routes"
             and cfg["route_reconstruction"] == "exact_active_batch"
             and frozenset(cfg["resource_actions"]) == RESOURCE_ACTIONS

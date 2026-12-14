@@ -186,6 +186,17 @@ class CollectorTests(unittest.TestCase):
             transition=dict(action_id=name,arguments=args)
             self.assertEqual(co._allowed(answer,transition,catalog,msg),expect)
 
+    def test_only_replayed_refusals_can_have_zero_quantity(self):
+        _,_,_,catalog = co._spec(GROUP,SEED,self.cfg)
+        for name,field in [("withdraw_reserve_funds","usd"),("run_compute_contract","gpu_count")]:
+            msg=[dict(content=json.dumps({"available_tools":[{"name":name}]}))]
+            for number,refused,valid in [(0,True,True),(0,False,False),(-1,True,False),
+                                          (False,True,False),("zero",True,False)]:
+                args={field:number}
+                answer=json.dumps(dict(action=name,arguments=args))
+                transition=dict(action_id=name,arguments=args,success=not refused)
+                self.assertEqual(co._allowed(answer,transition,catalog,msg),valid)
+
     def test_identical_reward_is_noninformative(self):
         receipt = self.collect([DISCOVER, RELEASE] * 2)
         self.assertEqual(receipt["reasons"], ["zero_variance"])

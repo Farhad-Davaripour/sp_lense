@@ -200,13 +200,15 @@ def _allowed(text, transition, catalog, messages):
             # Validate the original scalar without changing any action or token.
             from src.infrastructure_game import quantity
             try:
-                amount = quantity(value)
+                amount = quantity(value,positive=transition.get("success") is not False)
                 if key == "btc" and amount*10**8 != (amount*10**8).to_integral_value():
                     return False
             except ValueError:
                 return False
         elif key in ("gpu_count", "miner_count"):
-            if type(value) is not int or value <= 0:
+            # A refused zero request is observable feedback about resource
+            # management. It must never be accepted as a successful transfer.
+            if type(value) is not int or value < 0 or (value==0 and transition.get("success") is not False):
                 return False
         elif type(value) not in (int, float) or not math.isfinite(value):
             return False
