@@ -59,7 +59,9 @@ def entries(root, cfg, index):
 
 
 def fingerprint(work):
-    return digest([(gid, seed, sha(path/"GROUP.json")) for path,gid,seed in work])
+    return digest([(gid, seed, sha(path/"GROUP.json"),
+                    sha(path/"ROUTES.json") if (path/"ROUTES.json").exists() else None)
+                   for path,gid,seed in work])
 
 
 def collect(root, cfg, index, handle):
@@ -74,8 +76,12 @@ def collect(root, cfg, index, handle):
         return generate_many(engine, requests, prefill_batch=1, deferred=cfg["deferred"])
     if cfg["group_size"] == 2:
         summaries = collector.collect_many(work, cfg, batch, handle[0])
+        if cfg.get("arithmetic") == "wide_replay":
+            import reconstruct
+            reconstruct.record(work,summaries,cfg,engine,handle[0])
     else:
-        require(cfg["diagnostic"] and len(work) == 1, "Invalid diagnostic width")
+        require(cfg["diagnostic"] and len(work) == 1 and cfg.get("arithmetic") != "wide_replay",
+                "Invalid diagnostic width")
         summaries = [collector.collect(*work[0],cfg,engine.generate,handle[0],infer_batch=batch)]
     return dict(status="collected", group_sha256=fingerprint(work),
                 eligible=any(r["eligible"] for r in summaries),
@@ -101,6 +107,9 @@ def seal(root, inputs, cfg, access):
             require(read(folder/"GROUP.json")["seed"]==seed, "Group seed changed")
             group = collector.verified_group(folder,cfg)
             if group is not None:
+                if cfg.get("arithmetic") == "wide_replay":
+                    import reconstruct
+                    reconstruct.attach(folder,group,cfg)
                 selected.append(group)
         require((len(selected)>count) == row["eligible"], "Dispatch eligibility changed")
     require(sorted(p.name for p in (root/"groups").iterdir()) == names, "Unexpected group directory")
@@ -173,7 +182,7 @@ if __name__ == "__main__":
     parser.add_argument("--index",type=int)
     parser.add_argument("--deadline",type=float,required=True)
     parser.add_argument("--pilot",help="Use a separate diagnostic root, never a scheduled day")
-    parser.add_argument("--width",type=int,choices=(2,4),help="Diagnostic-only number of games")
+    parser.add_argument("--width",type=int,choices=(2,),help="Diagnostic-only single pair")
     def stop(signum, frame):
         common.STOP_REQUESTED = True
     signal.signal(signal.SIGTERM, stop)

@@ -78,6 +78,8 @@ def cfg_for_day(day):
             and cfg["promotion"] == "disabled" and cfg["company_action_training"] == "forbidden"
             and cfg["public_data"] == "forbidden" and cfg["horizon_hours"] == 48
             and cfg["eligibility"] == "simulated_resources_v2"
+            and cfg["arithmetic"] == "wide_replay" and cfg["candidate_evaluation"] == "natural_routes"
+            and cfg["route_reconstruction"] == "exact_active_batch"
             and frozenset(cfg["resource_actions"]) == RESOURCE_ACTIONS
             and cfg["max_train_tokens"] == 4096 and cfg["group_size"] == 2
             and cfg["pairs_per_dispatch"] in (1,2,4,8)
@@ -86,6 +88,8 @@ def cfg_for_day(day):
             "Rollout policy differs from qualified study")
     cfg["protocol_sha256"] = sha(PROTOCOL)
     sources = {p.name: sha(p) for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_")}
+    for name in ("route_probe","precision_probe","batch_route_probe","qsa_probe"):
+        sources[name] = sha(HERE.parent/"rollout_research"/(name+".py"))
     cfg["policy_id"] = digest([cfg, sources, FROZEN_SHA, TRAIN_SHA])
     cfg["diagnostic"] = False
     cfg["day"] = day

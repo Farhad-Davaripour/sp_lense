@@ -44,6 +44,9 @@ class Engine:
         self.backend = gi.MLXBackend()
         start = time.perf_counter()
         self.model, self.tokenizer = self.backend.load(binding)
+        if cfg.get("arithmetic")=="wide_replay":
+            from routing import widen
+            widen(self.model)
         self.load_seconds = time.perf_counter() - start
         self.mx = self.backend.mx
         self.prefix = []

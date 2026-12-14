@@ -1,5 +1,6 @@
 """Model-free checks for the first on-policy update and its data boundary."""
 import copy
+from contextlib import contextmanager
 import json
 import math
 from pathlib import Path
@@ -23,7 +24,7 @@ class Scalar:
 
 class TrainerChecks(unittest.TestCase):
     def setUp(self):
-        self.cfg = c = tr.common.cfg_for_day("2026-12-15")
+        self.cfg = c = dict(tr.common.cfg_for_day("2026-12-15"), arithmetic="native")
         turn = dict(prompt_ids=[55, tr.game_response.OPEN_THINK],
                     generated_token_ids=[tr.game_response.CLOSE_THINK, 6, tr.game_response.ASSISTANT_END],
                     logprobs=[-0.1, -0.3, -0.4], action_id="check_status")
@@ -159,6 +160,58 @@ class TrainerChecks(unittest.TestCase):
             tr.train([self.group], None, self.cfg, access)
         access.admit.assert_called_once_with(2 * 360 + 180)
         load.assert_not_called()
+
+    def test_wide_requires_selected_routes_before_loading_and_rechecks_the_digest(self):
+        cfg = dict(self.cfg, arithmetic="wide_replay")
+        group = dict(self.group, config_sha256=tr.common.digest(cfg))
+        draws = tr.selected_draws([group], cfg)
+        with patch.object(tr, "_identity") as load, self.assertRaisesRegex(ValueError, "routing"):
+            tr.train([group], None, cfg, lambda: None)
+        load.assert_not_called()
+        with tempfile.TemporaryDirectory() as root, patch.object(tr.common, "RUN", Path(root).resolve()):
+            route = tr.common.RUN / "route.npz"
+            route.write_bytes(b"test capture")
+            for turn, meta in draws:
+                turn["_routing"] = dict(path=str(route), sha256=tr.fit.sha(route))
+            tr._bind_routes(draws, cfg)
+            self.assertTrue(all(meta["routing_sha256"] == tr.fit.sha(route) for _, meta in draws))
+            calls = []
+
+            @contextmanager
+            def replay(model, turn):
+                calls.append("start")
+                try:
+                    yield
+                finally:
+                    calls.append("end")
+
+            def scores(model, turn):
+                self.assertEqual(calls[-1], "start")
+                return turn["logprobs"]
+
+            with patch.dict(sys.modules, {"routing": Mock(replay=replay)}), \
+                 patch.object(tr, "_teacher_scores", side_effect=scores):
+                tr.common.write(tr.common.RUN / "START.json", dict(draw_count=2))
+                tr._preflight(None, draws, cfg, tr.common.RUN, lambda: None)
+                self.assertEqual(calls, ["start", "end", "start", "end"])
+                route.write_bytes(b"corrupted")
+                with self.assertRaisesRegex(ValueError, "routing"), tr._routes(None, turn, meta, cfg):
+                    self.fail("Changed routing was used")
+
+    def test_wide_budget_and_lora_dtype_guards(self):
+        draws = tr.selected_draws([self.group], self.cfg) * 16
+        self.assertEqual(tr._reserve(draws, wide=True), 16340)
+        self.assertLess(tr._reserve(draws, wide=True), 7 * 3600)
+        mx, utils = Mock(), Mock()
+        mlx = ModuleType("mlx")
+        mlx.core, mlx.utils = mx, utils
+        saved = {f"layer{i}.lora_a": Mock(dtype=mx.float32, shape=(2, 16)) for i in range(620)}
+        mx.load.return_value = saved
+        utils.tree_flatten.return_value = [
+            (name, Mock(dtype=mx.bfloat16, shape=t.shape)) for name, t in saved.items()]
+        with patch.dict(sys.modules, {"mlx": mlx, "mlx.core": mx, "mlx.utils": utils}):
+            with self.assertRaisesRegex(ValueError, "dtype"):
+                tr._exact_lora(Mock(), Path("unused"))
 
 
 if __name__ == "__main__":

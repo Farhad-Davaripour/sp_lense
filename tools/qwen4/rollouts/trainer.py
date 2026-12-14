@@ -9,6 +9,7 @@ The frozen 14 December epoch 5 is both old policy and reference for this version
 from __future__ import annotations
 
 from bisect import bisect_right
+from contextlib import contextmanager
 from itertools import accumulate
 import gc
 import json
@@ -32,6 +33,9 @@ PARITY_SCHEMA = "research5.qwen4-rollout.selected-parity.v1"
 # Planning estimates, independent of the wall-clock deadline enforced by the owner.
 # 32 draws at the previous 2,823-token training maximum reserve 11,700 seconds.
 PREFLIGHT_S, BACKWARD_S, POST_KL_S, FINALIZE_S = 20, 300, 40, 180
+# Provisional conservative admission budget for wider activations. At 32 draws
+# of 2,823 tokens, this reserves 16,340 s. It is not a throughput measurement.
+WIDE_SECONDS = (30, 420, 55)
 CONFIG = ("adapter_sha256", "group_size", "turn_seed", "turns_per_member", "lr",
           "ratio_clip", "grad_clip", "kl_beta", "max_train_tokens",
           "mean_logp_error", "max_logp_error")
@@ -44,6 +48,8 @@ def finite(x):
 
 def settings(cfg):
     spec = {k: cfg[k] for k in CONFIG}
+    spec["arithmetic"] = cfg.get("arithmetic", "native")
+    require(spec["arithmetic"] in ("native", "wide_replay"), "Unknown arithmetic profile")
     spec["diagnostic"] = cfg.get("diagnostic", False)
     for key in ("day", "policy_id", "protocol_sha256", "horizon_hours"):
         spec[key] = cfg.get(key)
@@ -199,12 +205,44 @@ def _admit(access, seconds):
         admit(math.ceil(seconds))
 
 
-def _reserve(draws, *, replay=0, backward=0, kl=0):
+def _reserve(draws, *, replay=0, backward=0, kl=0, wide=False):
     """Reserve complete stages. A short night never shrinks the selected cohort."""
     work = [max(1.0, (len(t["prompt_ids"]) + len(t["generated_token_ids"])) / 2823)
             for t, _ in draws]
-    return math.ceil(FINALIZE_S + PREFLIGHT_S * sum(work[replay:])
-                     + BACKWARD_S * sum(work[backward:]) + POST_KL_S * sum(work[kl:]))
+    p, b, k = WIDE_SECONDS if wide else (PREFLIGHT_S, BACKWARD_S, POST_KL_S)
+    return math.ceil(FINALIZE_S + p * sum(work[replay:])
+                     + b * sum(work[backward:]) + k * sum(work[kl:]))
+
+
+def _route_sha(turn):
+    binding = turn.get("_routing")
+    require(isinstance(binding, dict) and isinstance(binding.get("path"), str)
+            and isinstance(binding.get("sha256"), str)
+            and qualify.HEX64.fullmatch(binding["sha256"]), "Missing selected routing evidence")
+    path = Path(binding["path"])
+    require(path.is_absolute() and path.resolve() == path and common.RUN in path.parents
+            and path.is_file() and fit.sha(path) == binding["sha256"],
+            "Changed or redirected routing evidence")
+    return binding["sha256"]
+
+
+def _bind_routes(draws, cfg):
+    # Selection is also used before captures exist. Bind only in train(), after
+    # the worker has independently reproduced the selected rollout decisions.
+    if cfg.get("arithmetic") == "wide_replay":
+        for turn, meta in draws:
+            meta["routing_sha256"] = _route_sha(turn)
+
+
+@contextmanager
+def _routes(model, turn, meta, cfg):
+    if cfg.get("arithmetic") == "wide_replay":
+        import routing
+        require(_route_sha(turn) == meta.get("routing_sha256"), "Routing binding changed")
+        with routing.replay(model, turn):
+            yield
+    else:
+        yield
 
 
 def _teacher_scores(model, turn):
@@ -224,12 +262,14 @@ def _preflight(model, draws, cfg, output, access):
     failed = 0
     with path.open("x", encoding="utf-8") as stream:
         for i, (turn, meta) in enumerate(draws):
-            _admit(access, _reserve(draws, replay=i))
+            _admit(access, _reserve(draws, replay=i, wide=cfg.get("arithmetic") == "wide_replay"))
             started = time.monotonic()
-            checks = _parity(_teacher_scores(model, turn), turn["logprobs"], cfg)
+            with _routes(model, turn, meta, cfg):
+                checks = _parity(_teacher_scores(model, turn), turn["logprobs"], cfg)
             failed += int(not checks["passed"])
             record = dict(draw=i, group_id=meta["group_id"], member=meta["member"],
                           turn=meta["turn"], prompt_tokens=len(turn["prompt_ids"]),
+                          routing_sha256=meta.get("routing_sha256", ""),
                           completion_tokens=meta["completion_tokens"],
                           seconds=time.monotonic() - started, **checks)
             print(json.dumps(record, allow_nan=False), file=stream, flush=True)
@@ -343,8 +383,12 @@ def _gradient(model, layers, draws, cfg, output, access):
         value_grad = nn.value_and_grad(model, _loss)
         with (output / "MICRO.jsonl").open("x", encoding="utf-8") as stream:
             for i, (turn, meta) in enumerate(draws):
-                _admit(access, _reserve(draws, replay=len(draws), backward=i))
-                gradient, log = _microbatch(model, value_grad, turn, meta, cfg, access)
+                _admit(access, _reserve(draws, replay=len(draws), backward=i,
+                                        wide=cfg.get("arithmetic") == "wide_replay"))
+                # Backpropagation re-enters the checkpointed layers. Keep the
+                # same routes installed until mx.eval has realized all gradients.
+                with _routes(model, turn, meta, cfg):
+                    gradient, log = _microbatch(model, value_grad, turn, meta, cfg, access)
                 # Identical group sizes and draws per member give each group equal weight.
                 if summed is None:
                     summed = tree_map(lambda g: g.astype(mx.float32), gradient)
@@ -370,14 +414,14 @@ def _gradient(model, layers, draws, cfg, output, access):
     return gradient, norm, scale
 
 
-def _candidate_kl(model, before, draws, access):
-    """Measure post-step full KL using one base and two small adapter trees."""
+def _candidate_kl(model, before, draws, access, *, wide=False):
+    """Measure post-step full KL with natural routes on both adapter trees."""
     import mlx.core as mx
 
     candidate = model.trainable_parameters()
     measured = []
     for i, (turn, _) in enumerate(draws):
-        _admit(access, _reserve(draws, replay=len(draws), backward=len(draws), kl=i))
+        _admit(access, _reserve(draws, replay=len(draws), backward=len(draws), kl=i, wide=wide))
         args = (turn["prompt_ids"], turn["generated_token_ids"])
         try:
             model.update(before)
@@ -405,6 +449,48 @@ def _check_adam(state, weights, lr):
     fit.validate_tensors(state)
 
 
+def _exact_lora(model, tensor):
+    """Check names, shapes, native F32 dtypes and exact values for 310 LoRA pairs."""
+    import mlx.core as mx
+    from mlx.utils import tree_flatten
+
+    saved = mx.load(str(tensor))
+    loaded = {k: v for k, v in tree_flatten(model.parameters())
+              if k.endswith((".lora_a", ".lora_b"))}
+    require(len(saved) == 620 and saved.keys() == loaded.keys()
+            and all(v.shape == loaded[k].shape and v.dtype == loaded[k].dtype == mx.float32
+                    for k, v in saved.items()), "Wide LoRA inventory or dtype changed")
+    require(bool(mx.all(mx.stack([mx.all(v == loaded[k]) for k, v in saved.items()])).item()),
+            "Wide LoRA values changed")
+
+
+def _wide_reload(directory, tensor, reference, probe_ids):
+    """Verify the unforced inference model using the candidate's arithmetic."""
+    import mlx.core as mx
+    import mlx_lm
+    import routing
+
+    model = tokenizer = expected = actual = None
+    try:
+        model, tokenizer = mlx_lm.load(str(directory), adapter_path=str(tensor.parent), lazy=False)
+        model.eval()
+        routing.widen(model)
+        _exact_lora(model, tensor)
+        expected = mx.load(str(reference))["final_logits"]
+        actual = fit.adapter.fixed_logits(model, probe_ids)
+        require(expected.shape == actual.shape and expected.dtype == actual.dtype,
+                "Wide fixed-token logit metadata mismatch")
+        diff = float(mx.max(mx.abs(expected.astype(mx.float32) - actual.astype(mx.float32))).item())
+        require(math.isfinite(diff) and diff <= 1e-3, "Wide fixed-token logits changed")
+        return dict(adapter_tensor_max_abs=0.0, fixed_token_logit_max_abs=diff,
+                    optimizer_updates_after_reload=0, lora_arrays=620, lora_dtype="float32",
+                    arithmetic="wide_replay", forced_routes=False)
+    finally:
+        model = tokenizer = expected = actual = None
+        gc.collect()
+        mx.clear_cache()
+
+
 def _save(output, model, optimizer, config, probe, manifest, stats):
     import mlx.core as mx
     from mlx.utils import tree_flatten
@@ -415,6 +501,8 @@ def _save(output, model, optimizer, config, probe, manifest, stats):
     tensor, cfg_file = fit.adapter.save_adapter(model, output / "adapters", config,
         "Research5 GRPO candidate, promotion disabled")
     require(fit.sha(tensor) != ADAPTER, "Candidate identical to incumbent")
+    if manifest["settings"]["arithmetic"] == "wide_replay":
+        _exact_lora(model, tensor)
     reference = output / "LOGIT_REFERENCE.safetensors"
     logits = fit.adapter.fixed_logits(model, probe["input_ids"])
     require(bool(mx.all(mx.isfinite(logits)).item()), "Nonfinite candidate probe")
@@ -442,7 +530,9 @@ def train(groups, output: Path, cfg: dict, access):
     started = time.monotonic()
     access()
     draws = selected_draws(groups, cfg)
-    _admit(access, _reserve(draws))
+    wide = cfg.get("arithmetic") == "wide_replay"
+    _admit(access, _reserve(draws, wide=wide))
+    _bind_routes(draws, cfg)
     _folder(output, new=True)
     directory, parent, original_probe, probe, identity = _identity(cfg, access)
     common.write(output / "START.json", dict(schema=SCHEMA, identity=identity,
@@ -453,18 +543,26 @@ def train(groups, output: Path, cfg: dict, access):
     import mlx.optimizers as optim
     from mlx.utils import tree_flatten, tree_map
 
-    _admit(access, _reserve(draws))
+    _admit(access, _reserve(draws, wide=wide))
     model, layers, config = fit.load_model(directory, [probe, original_probe])
+    # The original SFT checkpoint has native-precision reference logits and
+    # Adam state. Authenticate both before changing any runtime arithmetic.
     fit.restore(model, optim.Adam(learning_rate=fit.LR), parent, original_probe)
     gc.collect()
     mx.clear_cache()
+    if wide:
+        import routing
+        access()
+        routing.widen(model)
+        _exact_lora(model, Path(parent["adapter_path"]))
+        mx.clear_cache()
     optimizer = optim.Adam(learning_rate=cfg["lr"])
     require(int(optimizer.state["step"].item()) == 0, "Expected a fresh optimizer")
     gradient, norm, scale = _gradient(model, layers, draws, cfg, output, access)
     before = tree_map(lambda x: x + mx.zeros_like(x), model.trainable_parameters())
     mx.eval(before)
     _verify_preflight(output)
-    _admit(access, _reserve(draws, replay=len(draws), backward=len(draws)))
+    _admit(access, _reserve(draws, replay=len(draws), backward=len(draws), wide=wide))
     optimizer.update(model, gradient)
     mx.eval(model.trainable_parameters(), optimizer.state)
     del gradient
@@ -475,7 +573,7 @@ def train(groups, output: Path, cfg: dict, access):
                tree_flatten(model.trainable_parameters()) if k.endswith(".lora_b")
                and bool(mx.any(prev[k] != v).item())}
     require(changed == set(range(40)), "Missing LoRA-B changes in a decoder block")
-    post_kl = _candidate_kl(model, before, draws, access)
+    post_kl = _candidate_kl(model, before, draws, access, wide=wide)
     _admit(access, FINALIZE_S)
     stats = dict(changed_blocks=len(changed), microbatches=len(draws), gradient_norm=norm,
                  clip_scale=scale, candidate_kl=post_kl, elapsed_seconds=time.monotonic()-started,
@@ -513,8 +611,12 @@ def verify(output: Path, cfg: dict, access):
                 f"Changed candidate evidence: {key}")
     access()
     tensor = output / "adapters/adapters.safetensors"
-    proof = fit.compact.fresh_reload_adapter(directory, tensor.parent, tensor,
-        output / "LOGIT_REFERENCE.safetensors", probe["input_ids"])
+    reference = output / "LOGIT_REFERENCE.safetensors"
+    if cfg.get("arithmetic") == "wide_replay":
+        proof = _wide_reload(directory, tensor, reference, probe["input_ids"])
+    else:
+        proof = fit.compact.fresh_reload_adapter(directory, tensor.parent, tensor,
+                                               reference, probe["input_ids"])
     access()
     import mlx.core as mx
     import mlx.optimizers as optim
