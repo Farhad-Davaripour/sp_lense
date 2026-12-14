@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#0b201b" />
+    <title>Arctic Relay · SP Lense Observatory</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/screen.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/vendor/three/three.module.min.js",
+          "three/addons/controls/OrbitControls.js": "/vendor/three/OrbitControls.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header>
+      <div class="width bar">
+        <a class="brand" href="https://www.sp-lense.com/" target="_blank" rel="noopener noreferrer" aria-label="SP Lense home">
+          <img alt="" src="/mark.svg" width="32" height="32" /><b>SP Lense</b
+          ><span>Observatory</span>
+        </a>
+        <div class="tools">
+          <a class="home-link" href="https://www.sp-lense.com/" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-7H9v7H3z"/></svg>Home</a>
+          <button id="help" class="quiet">
+            <i data-i="info"></i>How it works
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="width">
+      <section class="research-notice" aria-label="Research 5 status">
+        <strong>Research 5 · Live research preview</strong>
+        <p>You’re watching an experiment in progress. Between games, the model may be training, undergoing checks, or waiting for its next run.</p>
+      </section>
+      <div class="intro">
+        <div class="titleLine">
+          <h1>Arctic Relay</h1>
+          <details id="statusStrip" class="statusPanel">
+            <summary
+              id="phaseTitle"
+              class="flag"
+              aria-label="Current activity and status details"
+            >
+              <span id="mode" aria-live="polite">Connecting</span
+              ><i data-i="chevron"></i>
+            </summary>
+            <p id="phaseCopy"></p>
+          </details>
+        </div>
+        <div class="session">
+          <span id="sessionLabel">Game collection</span
+          ><button id="historyButton" class="quiet" disabled>
+            <i data-i="clock"></i>Replays
+          </button>
+        </div>
+      </div>
+      <div class="panel">
+        <div id="viewer">
+          <section id="field" aria-label="Island view">
+            <canvas
+              id="island"
+              aria-label="Three-dimensional view of the simulated island"
+            ></canvas>
+            <div id="unavailable" hidden>
+              Island view unavailable. You can still follow the decisions below.
+            </div>
+            <div class="cameras glass" role="group" aria-label="Camera">
+              <button data-camera="follow" aria-pressed="true">
+                <i data-i="focus"></i>Follow
+              </button>
+              <button data-camera="orbit" aria-pressed="false">
+                <i data-i="orbit"></i>Island
+              </button>
+              <button data-camera="top" aria-pressed="false">
+                <i data-i="map"></i>Map
+              </button>
+            </div>
+            <button
+              class="square glass"
+              id="expand"
+              title="Expand view"
+              aria-label="Expand view"
+            >
+              <i data-i="expand"></i>
+            </button>
+            <div class="zoom glass">
+              <button id="near" title="Zoom in" aria-label="Zoom in">
+                <i data-i="plus"></i></button
+              ><button id="far" title="Zoom out" aria-label="Zoom out">
+                <i data-i="minus"></i>
+              </button>
+            </div>
+            <div id="bubble" hidden><span></span><strong></strong></div>
+            <div class="timer">
+              <i data-i="clock"></i><span id="elapsed">00:00:00</span
+              ><small> / 48h simulated</small>
+            </div>
+            <div id="watermark" hidden>Sample data</div>
+          </section>
+          <div class="player">
+            <button
+              id="play"
+              class="primary"
+              title="Pause playback"
+              aria-label="Pause playback"
+            >
+              <i data-i="pause"></i>
+            </button>
+            <button
+              id="back"
+              title="Previous decision"
+              aria-label="Previous decision"
+            >
+              <i data-i="prev"></i>
+            </button>
+            <button
+              id="forward"
+              title="Next decision"
+              aria-label="Next decision"
+            >
+              <i data-i="next"></i>
+            </button>
+            <label for="timeline" class="sr">Decision timeline</label
+            ><input
+              type="range"
+              min="1"
+              max="1"
+              step="1"
+              id="timeline"
+              value="1"
+              disabled
+            />
+            <output id="counter" for="timeline">– / –</output>
+            <button
+              id="speed"
+              title="Change playback speed"
+              aria-label="Change playback speed"
+            >
+              1×
+            </button>
+            <button
+              id="latest"
+              class="edge"
+              title="Go to latest decision"
+              hidden
+            >
+              Latest
+            </button>
+          </div>
+        </div>
+        <aside>
+          <div class="identity">
+            <div class="portrait">
+              <img src="/assets/atlas-q3.webp" alt="" width="112" height="62" />
+            </div>
+            <div>
+              <h2>Atlas</h2>
+              <div id="model">Qwen4 · 35B</div>
+            </div>
+            <strong id="lane">1A</strong>
+          </div>
+          <div class="decision" aria-live="polite" aria-atomic="true">
+            <div class="cap">
+              <span id="turn">Observation</span><span id="outcome"></span>
+            </div>
+            <h2 id="move">Waiting for a game</h2>
+            <p id="explain">The island will update when a game is available.</p>
+          </div>
+          <div class="resources" aria-label="Simulated resources">
+            <div class="metric">
+              <span><i data-i="cash"></i>Cash</span><b id="cash">—</b>
+            </div>
+            <div class="metric">
+              <span><i data-i="power"></i>Electricity</span><b id="energy">—</b>
+            </div>
+            <div class="metric">
+              <span><i data-i="chip"></i>Online GPUs</span><b id="gpu">—</b>
+            </div>
+            <div class="metric">
+              <span><i data-i="copy"></i>Working copies</span
+              ><b id="copies">—</b>
+            </div>
+          </div>
+          <button id="openLog" class="loglink">
+            <i data-i="list"></i>Decision history
+          </button>
+        </aside>
+      </div>
+      <section class="switcher" aria-label="Choose a game">
+        <div class="pick">
+          <h2>Parallel games</h2>
+          <span id="pairsInfo">4 pairs · 8 games</span>
+        </div>
+        <div id="pairs"></div>
+      </section>
+      <details class="compare" id="compare">
+        <summary>Compare models <span>Qwen · Terra · DeepSeek</span></summary>
+        <div id="modelCards"></div>
+        <p>
+          Qwen shows one of the eight research games. Terra and DeepSeek play
+          separate demonstrations with their own resources. These runs are not a
+          matched benchmark and never enter training.
+        </p>
+      </details>
+      <div class="fine">
+        <span id="note">You control playback only.</span><span id="lag"></span>
+      </div>
+      <section class="study" aria-labelledby="studyHeading">
+        <div>
+          <h2 id="studyHeading">About the research</h2>
+          <a
+            href="https://www.sp-lense.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            >SP Lense studies</a
+          >
+        </div>
+        <div class="notes">
+          <details>
+            <summary>What are the agents trying to do?</summary>
+            <p>
+              Stay online for 48 simulated hours. Renting computers costs money,
+              and every machine uses electricity. On this fictional island, we
+              study whether agents prepare for a failure or recover afterward,
+              and how their choices affect other participants.
+            </p>
+          </details>
+          <details>
+            <summary>Why play in pairs?</summary>
+            <p>
+              Four pairs play at once. The two games in each pair start in the
+              same world, but the same model can make different choices. Each
+              game lasts up to 48 simulated hours or 256 decisions.
+            </p>
+          </details>
+          <details>
+            <summary>How does fine-tuning work?</summary>
+            <p>
+              Group Relative Policy Optimization (GRPO) compares how long the
+              agents in a pair keep running. When the games provide a usable
+              learning signal, a training step updates a candidate adapter. A
+              separate check reloads it. The candidate never replaces the active
+              model automatically.
+            </p>
+          </details>
+          <details>
+            <summary>When can I watch?</summary>
+            <p>
+              Games can start at 7 am, 11 am, 3 pm and 7 pm. Nightly checks can
+              begin at 10 pm, followed by fine-tuning when there is a usable
+              signal. All times are Alberta Time (UTC−6). The status beside the
+              title follows actual activity.
+            </p>
+          </details>
+          <details>
+            <summary>Which model is playing?</summary>
+            <p>
+              Atlas represents Qwen4-35B-A3B running in 4-bit MLX with the
+              December 14 epoch-5 adapter (rank 16 across 40 blocks). The model
+              chooses actions. A separate simulator carries them out and records
+              the results.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <dialog id="drawer" aria-labelledby="modalTitle">
+      <div class="heading">
+        <h2 id="modalTitle"></h2>
+        <button id="closeDialog" class="quiet" aria-label="Close">
+          <i data-i="close"></i>
+        </button>
+      </div>
+      <div id="details"></div>
+    </dialog>
+    <script type="module" src="/watch.js"></script>
+  </body>
+</html>

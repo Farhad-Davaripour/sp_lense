@@ -1,0 +1,138 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { sampleBoard } from "../demo.mjs";
+import { createHmac } from "node:crypto";
+import { signed, Store, validate } from "../board.mjs";
+import { makeServer } from "../server.mjs";
+
+const session = () => ({
+  ...sampleBoard(),
+  phase: "between",
+  day: "2026-12-14",
+});
+test("no prompts, arbitrary strings, invalid balances or missed decisions on the wire", () => {
+  for (const change of [
+    (x) => (x.prompt = "sample-private"),
+    (x) => (x.games[0].private = true),
+    (x) => (x.games[0].events[1].model_response = "sample-private"),
+    (x) => (x.games[0].events[1].action = "unexpected"),
+    (x) => (x.games[0].events[0].cash = -1),
+    (x) => (x.games[0].events[0].gpu = true),
+    (x) => x.games[0].events.splice(1, 1),
+    (x) => (x.games[1].events[1].at = 0),
+    (x) => (x.games[0].events[0].site = "wrong"),
+    (x) => (x.games[0].events[1].energy = Infinity),
+    (x) => x.games.pop(),
+  ]) {
+    const state = session();
+    change(state);
+    assert.throws(() => validate(state));
+  }
+  assert.throws(() => validate(sampleBoard()));
+});
+test("stale feeds become offline and replays survive restart without claiming liveness", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "sp-lense-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const server = new Store(root),
+    data = session();
+  server.receive(data, 1000, 1000);
+  assert.equal(server.view(1200).online, true);
+  assert.equal(server.view(37000).online, false);
+  assert.throws(() => server.receive(data, 999));
+  const conflicting = session();
+  conflicting.games[1].events[1].cash += 1;
+  assert.throws(() => server.receive(conflicting, 1150));
+  server.receive({ ...data, dispatch: 2 }, 1400, 1400);
+  assert.throws(() => server.receive(data, 1600));
+  const copy = new Store(root);
+  assert.equal(copy.view().online, false);
+  assert.deepEqual(copy.view().history, ["2026-12-14-d1"]);
+  assert.equal(copy.view().board.dispatch, 2);
+});
+test("local sample viewer refuses input and never serves application files outside web", async (t) => {
+  const srv = await makeServer({ demo: true });
+  srv.listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  t.after(() => srv.close());
+  const base = "http://127.0.0.1:" + srv.address().port;
+  const sample = await (await fetch(base + "/api/state")).json();
+  assert.equal(sample.mode, "sample");
+  assert.equal(sample.online, false);
+  assert.equal(sample.board.games.length, 8);
+  for (const address of [
+    "/publisher/observe.py",
+    "/.local/replays",
+    "/server.mjs",
+    "/infra/main.tf",
+    "/api/run",
+    "/api/stop",
+    "/api/archive/bogus",
+  ]) {
+    assert.equal((await fetch(base + address)).status, 404);
+  }
+  assert.equal(
+    (await fetch(base + "/internal/board", { method: "POST", body: "{}" }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await fetch(base + "/api/run", { method: "POST" })).status,
+    405,
+  );
+});
+
+test("guest history is isolated from the training board and cannot impersonate it", async (t) => {
+  const key = "fixture".repeat(8);
+  const demoKey = createHmac("sha256", key)
+    .update("arctic-guests-v1")
+    .digest("hex");
+  const server = await makeServer({ key });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const root = "http://127.0.0.1:" + server.address().port;
+  let time = Date.now();
+  const post = async (path, obj, secret) => {
+    const body = JSON.stringify(obj),
+      stamp = String(++time);
+    return (
+      await fetch(root + path, {
+        method: "POST",
+        body,
+        headers: {
+          "x-observed-at": stamp,
+          "x-observatory-signature": signed(secret, stamp, body).toString(
+            "hex",
+          ),
+        },
+      })
+    ).status;
+  };
+  const publicGame = { ...session(), phase: "collecting" };
+  for (const game of publicGame.games) game.state = "running";
+  const guests = {
+    ...publicGame,
+    games: structuredClone(publicGame.games.slice(0, 2)),
+  };
+  assert.equal(await post("/internal/guests", guests, demoKey), 409);
+  assert.equal(await post("/internal/board", publicGame, demoKey), 401);
+  assert.equal(await post("/internal/board", publicGame, key), 200);
+  assert.equal(await post("/internal/guests", guests, key), 401);
+  assert.equal(await post("/internal/guests", guests, demoKey), 200);
+  const snapshot = await (await fetch(root + "/api/state")).json();
+  assert.equal(snapshot.guests.games.length, 2);
+  assert.deepEqual(snapshot.board, publicGame);
+  const pulse = await (await fetch(root + "/api/pulse")).json();
+  assert.equal(pulse.turn, 10);
+  assert.deepEqual(Object.keys(pulse).sort(), [
+    "day",
+    "dispatch",
+    "online",
+    "phase",
+    "turn",
+  ]);
+});
