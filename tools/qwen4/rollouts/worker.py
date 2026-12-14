@@ -3,17 +3,20 @@ import argparse
 from datetime import date
 import json
 import os
-from pathlib import Path
 import re
+import signal
 import sys
 import time
+
+import common
 
 from common import RUN, cfg_for_day, digest, owner, read, require, sha, write
 import schedule
 
 
 def identity(day, index, cfg):
-    require(type(index) is int and 1 <= index <= cfg["max_groups"], "Group out of range")
+    require(type(index) is int and 1 <= index <= cfg["max_groups"]*cfg["pairs_per_dispatch"],
+            "Group out of range")
     n = cfg["seed_last"] - cfg["seed_first"] + 1
     # Rotate the fixed TRAIN worlds every day. Game randomness is common to the pair.
     return f"{day}_{index:04d}", cfg["seed_first"] + (date.fromisoformat(day).toordinal() + index - 1) % n
@@ -44,22 +47,39 @@ def job_inputs(args, cfg):
     return inputs
 
 
+def entries(root, cfg, index):
+    n = cfg["pairs_per_dispatch"]
+    require(1 <= index <= cfg["max_groups"], "Dispatch number out of range")
+    work = []
+    for i in range((index-1)*n + 1, index*n + 1):
+        gid, seed = identity(cfg["day"], i, cfg)
+        work.append((root/"groups"/gid, gid, seed))
+    return work
+
+
+def fingerprint(work):
+    return digest([(gid, seed, sha(path/"GROUP.json")) for path,gid,seed in work])
+
+
 def collect(root, cfg, index, handle):
     import collector
     from engine import Engine
-    group_id, seed = identity(cfg["day"], index, cfg)
-    folder = root / "groups" / group_id
+    work = entries(root, cfg, index)
     require(not os.path.lexists(root/"SEALED.json"), "Closed day")
     engine = Engine(handle, cfg)
     engine.prepare(cfg["prefix"])
     from parallel import generate_many
     def batch(requests):
         return generate_many(engine, requests, prefill_batch=1, deferred=cfg["deferred"])
-    result = collector.collect(folder, group_id, seed, cfg, engine.generate, handle[0],
-                               infer_batch=batch)
-    return dict(status="collected", group_id=group_id, group_sha256=sha(folder/"GROUP.json"),
-                eligible=result["eligible"], reasons=result["reasons"],
-                decisions=[r["model_requests"] for r in result["members"]])
+    if cfg["group_size"] == 2:
+        summaries = collector.collect_many(work, cfg, batch, handle[0])
+    else:
+        require(cfg["diagnostic"] and len(work) == 1, "Invalid diagnostic width")
+        summaries = [collector.collect(*work[0],cfg,engine.generate,handle[0],infer_batch=batch)]
+    return dict(status="collected", group_sha256=fingerprint(work),
+                eligible=any(r["eligible"] for r in summaries),
+                groups=[dict(group_id=r["group_id"], eligible=r["eligible"], reasons=r["reasons"],
+                             decisions=[m["model_requests"] for m in r["members"]]) for r in summaries])
 
 
 def seal(root, inputs, cfg, access):
@@ -70,16 +90,18 @@ def seal(root, inputs, cfg, access):
         if row["status"] != "collected":
             require(row["status"] in ("no_eligible","skipped"), "Unresolved group")
             continue
-        access()
-        group_id, seed = identity(cfg["day"], i, cfg)
-        names.append(group_id)
-        folder = root / "groups" / group_id
-        require(sha(folder/"GROUP.json") == row["group_sha256"]
-                and read(folder/"GROUP.json")["seed"] == seed, "Group changed")
-        group = collector.verified_group(folder, cfg)
-        require((group is not None) == row["eligible"], "Eligibility changed")
-        if group is not None:
-            selected.append(group)
+        work = entries(root, cfg, i)
+        require(row["stage"] == schedule.stage_name("collect",i) and
+                fingerprint(work)==row["group_sha256"], "Dispatch changed")
+        count = len(selected)
+        for folder,group_id,seed in work:
+            access()
+            names.append(group_id)
+            require(read(folder/"GROUP.json")["seed"]==seed, "Group seed changed")
+            group = collector.verified_group(folder,cfg)
+            if group is not None:
+                selected.append(group)
+        require((len(selected)>count) == row["eligible"], "Dispatch eligibility changed")
     require(sorted(p.name for p in (root/"groups").iterdir()) == names, "Unexpected group directory")
     access()
     write(root/"SEALED.json", dict(inputs=inputs, policy_id=cfg["policy_id"],
@@ -94,8 +116,13 @@ def execute(args):
     if args.pilot:
         require(re.fullmatch(r"[a-z0-9_]{1,40}",args.pilot), "Unsafe pilot name")
         root = RUN/"pilots"/args.pilot/args.day
-        cfg.update(diagnostic=True, pilot=args.pilot, group_size=args.width or cfg["group_size"])
+        cfg.update(diagnostic=True, pilot=args.pilot)
+        if args.width:
+            cfg.update(group_size=args.width, pairs_per_dispatch=1)
         if args.action == "collect":
+            stages = sorted(p.name for p in (root/"jobs").glob("group-*"))
+            require(1 <= args.index <= cfg["max_groups"] and stages == [
+                schedule.stage_name("collect",i) for i in range(1,args.index)], "Pilot index gap")
             inputs = []
         elif args.action == "train":
             inputs = [read(p/"OUTCOME.json") for p in sorted((root/"jobs").glob("group-*"))]
@@ -146,4 +173,7 @@ if __name__ == "__main__":
     parser.add_argument("--deadline",type=float,required=True)
     parser.add_argument("--pilot",help="Use a separate diagnostic root, never a scheduled day")
     parser.add_argument("--width",type=int,choices=(2,4),help="Diagnostic-only number of games")
+    def stop(signum, frame):
+        common.STOP_REQUESTED = True
+    signal.signal(signal.SIGTERM, stop)
     print(json.dumps(execute(parser.parse_args()),allow_nan=False),flush=True)

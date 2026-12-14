@@ -30,7 +30,7 @@ def generate_many(engine, requests, *, greedy=False, prefill_batch=1, shared=Tru
     mx, tokenizer, cfg = engine.mx, engine.tokenizer, engine.cfg
     limit = cfg["max_generated"]
     inputs = [engine.ids(messages) for messages, _ in requests]
-    require(1 <= len(inputs) <= 4 and all(len(x)+limit <= 32768 for x in inputs),
+    require(1 <= len(inputs) <= 16 and all(len(x)+limit <= 32768 for x in inputs),
             "Invalid input or batch size")
     require(greedy or len(set(seed for _,seed in requests)) == len(inputs), "Repeated sampling stream")
     base, saved = engine.prefix, engine.cache

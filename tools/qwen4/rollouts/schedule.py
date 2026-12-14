@@ -1,8 +1,9 @@
 """One synchronous Research5 schedule tick. Only 'tick' can start a worker.
 
-The optional LaunchAgent simply calls this entry point every five minutes.
-No resident process, model load or policy change is required between ticks.
-'tick' has no clock override. 'status', 'dry-run' and 'plist' are read-only.
+The optional LaunchAgent calls 'tick --unattended' every five minutes. Only
+an explicit local ENABLED.json matching 'opt-in' authorizes unattended work.
+No commands install a LaunchAgent or delete model locks. 'tick' has no clock
+override. 'status', 'dry-run', 'opt-in' and 'plist' are read-only.
 """
 from __future__ import annotations
 
@@ -22,16 +23,24 @@ import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+from common import cfg_for_day, process_check
+import qualify
+
 ROOT = HERE.parents[2]
 WORKER = HERE / "worker.py"
 LOCAL = ROOT / ".local/qwen4-35b-a3b"
 STATE = LOCAL / "rollouts/v1/schedule"
 MODEL_LOCK = LOCAL / "game_ops_v2/MODEL_OWNER.lock"
+LEGACY_LOCKS = (LOCAL / "game/factorial_model_owner.lock", LOCAL / "game/game_ops_v2_eval_owner.lock")
 ZONE = "America/Edmonton"
 DAY_START, NIGHT_START = 7, 22
-GROUP_SECONDS = 2 * 5400 + 600
+# Both games run concurrently on one owner. Add 30 min for model load, the
+# last generation and replay to their common 90 min simulation allowance.
+GROUP_SECONDS = 5400 + 1800
 NIGHT_SECONDS = 7 * 3600
 VERIFY_SECONDS = 20 * 60
+TERM_GRACE = 60
 INTERVAL = 300
 ALLOWED = {
     "collect": {"collected", "skipped", "no_eligible"},
@@ -62,7 +71,6 @@ def window(timestamp):
 
 
 def policy(day):
-    from common import cfg_for_day
     cfg = cfg_for_day(day)
     pin = {k: cfg[k] for k in ("policy_id", "protocol_sha256", "max_groups")}
     if (type(pin["max_groups"]) is not int or pin["max_groups"] < 1
@@ -75,6 +83,43 @@ def safe(path):
     if path.resolve(strict=False) != path or "onedrive" in (p.lower() for p in path.parts):
         raise ValueError(f"Refusing redirected storage at {path.name}")
     return path
+
+
+def approval(pin):
+    """Bind automatic runs to one code and protocol revision, across dates."""
+    return dict(unattended=True, policy_id=pin["policy_id"],
+                protocol_sha256=pin["protocol_sha256"], max_groups=pin["max_groups"])
+
+
+def enabled(pin):
+    try:
+        path = safe(STATE / "ENABLED.json")
+        return path.is_file() and json.loads(path.read_bytes()) == approval(pin)
+    except (OSError, ValueError):
+        return False
+
+
+def lock_reason():
+    if os.path.lexists(MODEL_LOCK):
+        return "model_owner"
+    if any(os.path.lexists(p) for p in LEGACY_LOCKS):
+        return "legacy_owner"
+    if any(os.path.lexists(p) for p in qualify.FOREIGN_LOCKS):
+        return "foreign_owner"
+    return None
+
+
+def competing_workload():
+    """Defer this tick before reserving a slot. The worker checks again."""
+    import game_memory_watchdog
+    try:
+        process_check(qualify.check_foreign_workloads)
+        process_check(game_memory_watchdog.check_r5_model_workloads)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        return "process_list_unavailable"
+    except (qualify.GateError, RuntimeError):
+        return "competing_workload"
+    return None
 
 
 def save(path, data):
@@ -131,9 +176,13 @@ def handoff(action, response, inputs):
             raise ValueError(f"Invalid worker {field}")
         summary[field] = response[field]
     if status == "collected":
-        if type(response["eligible"]) is not bool:
-            raise ValueError("Missing group eligibility")
-        summary["eligible"] = response["eligible"]
+        pairs = response["groups"]
+        if (not isinstance(pairs, list) or not pairs
+                or any(type(pair["eligible"]) is not bool for pair in pairs)
+                or response["eligible"] is not any(pair["eligible"] for pair in pairs)):
+            raise ValueError("Incorrect dispatch eligibility")
+        summary.update(eligible=response["eligible"], pairs=len(pairs),
+                       eligible_pairs=sum(pair["eligible"] for pair in pairs))
     if status == "verified" and (len(inputs) != 1 or inputs[0]["status"] != "trained"
                                  or summary["candidate_sha256"] != inputs[0]["candidate_sha256"]):
         raise ValueError("Verifier checked a different candidate")
@@ -168,9 +217,12 @@ def plan(now):
     info = dict(day=day, phase="day" if daytime else "night", zone=ZONE,
                 local_time=datetime.fromtimestamp(now, edmonton()).isoformat(),
                 boundary=datetime.fromtimestamp(end, edmonton()).isoformat(),
-                policy=pin, automatic_promotion=False)
-    if os.path.lexists(MODEL_LOCK):
-        return dict(info, status="busy", reason="model_owner")
+                policy=pin, automatic_promotion=False, unattended_enabled=enabled(pin))
+    if os.path.lexists(STATE / "STOP.json"):
+        return dict(info, status="review", reason="STOP.json")
+    busy = lock_reason()
+    if busy:
+        return dict(info, status="busy", reason=busy)
     groups = []
     try:
         names = sorted(p.name for p in folder.glob("group-*"))
@@ -181,7 +233,8 @@ def plan(now):
         collected = [g for g in groups if g["status"] == "collected"]
         if len({g["group_sha256"] for g in collected}) != len(collected):
             raise ValueError("Duplicate group evidence")
-        info.update(groups=len(groups), collected=len(collected), eligible=sum(g["eligible"] for g in collected))
+        info.update(dispatches=len(groups), collected=sum(g["pairs"] for g in collected),
+                    eligible=sum(g["eligible_pairs"] for g in collected))
         trained = receipt(folder, pin, "train", None, groups)
         verified = receipt(folder, pin, "verify", None, [trained])
         if verified and (not trained or trained["status"] != "trained"):
@@ -240,25 +293,31 @@ def supervise(command, folder, deadline):
             if child.poll() is None:
                 child.terminate()
                 try:
-                    child.wait(timeout=10)
+                    child.wait(timeout=TERM_GRACE)
                 except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait(timeout=10)
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=10)
 
 
-def execute(job):
+def execute(job, unattended=False):
     day, action = job["day"], job["action"]
     step = stage_name(action, job["index"])
+    busy = lock_reason() or competing_workload() or lock_reason()
+    if busy:
+        return {"status": "busy", "reason": busy}
+    if unattended and not enabled(job["policy"]):
+        return {"status": "idle", "reason": "unattended_disabled"}
     now = time.time()
     active_day, daytime, end = window(now)
     if (active_day != day or daytime != (action == "collect")
-            or not now < job["deadline"] <= end or os.path.lexists(MODEL_LOCK)):
+            or not now < job["deadline"] <= end or os.path.lexists(STATE / "STOP.json")):
         raise RuntimeError("Window or model availability changed before launch")
     path = safe(STATE / day / step)
     path.mkdir(mode=0o700, parents=True, exist_ok=False)
     start = path / "START.json"
     command = argv(job)
-    save(start, dict(job, stage=step, command=command, started=time.time()))
+    save(start, dict(job, stage=step, command=command, started=time.time(), unattended=unattended))
     result = dict(start_sha256=hashlib.sha256(start.read_bytes()).hexdigest(),
                   status="failed", exit_code=None)
     try:
@@ -267,9 +326,10 @@ def execute(job):
             raise RuntimeError("Worker failed, see the private stderr.log")
         response = worker_output(path)
         handoff(action, response, job["inputs"])
-        if (policy(day) != job["policy"] or os.path.lexists(MODEL_LOCK)
-                or time.time() > job["deadline"]):
-            raise ValueError("Worker status, policy, lock or timing differs")
+        # The worker emits its receipt after releasing its own model lock.
+        # A different owner acquiring it now must not invalidate completed work.
+        if policy(day) != job["policy"] or time.time() > job["deadline"]:
+            raise ValueError("Worker policy or timing differs")
         result.update(status=response["status"], response=response)
     except Exception as exc:
         result.update(error=f"{type(exc).__name__}: {exc}")
@@ -278,28 +338,50 @@ def execute(job):
     return result
 
 
-def tick():
+def _run(unattended):
+    now = time.time()
+    if unattended and not enabled(policy(window(now)[0])):
+        return {"status": "idle", "reason": "unattended_disabled"}
+    job = plan(now)
+    if job["status"] != "ready":
+        return job
+    result = execute(job, unattended)
+    if result["status"] == "trained":
+        followup = plan(time.time())
+        if followup["status"] == "busy":
+            return dict(followup, pending="verify")
+        if followup.get("action") != "verify" or followup["day"] != job["day"]:
+            return {"status": "review", "reason": "verification_not_admitted", "day": job["day"]}
+        result = execute(followup, unattended)
+    return dict(result, day=job["day"], automatic_promotion=False)
+
+
+def tick(unattended=False):
     if sys.platform != "darwin":
         raise RuntimeError("Only the qualified Research5 Mac mini can run a tick")
+    if unattended and not os.path.lexists(STATE / "ENABLED.json"):
+        return {"status": "idle", "reason": "unattended_disabled"}
     with scheduler_lock() as locked:
         if not locked:
             return {"status": "busy", "reason": "scheduler_owner"}
-        job = plan(time.time())
-        if job["status"] != "ready":
-            return job
-        result = execute(job)
-        if result["status"] == "trained":
-            followup = plan(time.time())
-            if followup.get("action") != "verify" or followup["day"] != job["day"]:
-                return {"status": "review", "reason": "verification_not_admitted", "day": job["day"]}
-            result = execute(followup)
-        return dict(result, day=job["day"], automatic_promotion=False)
+        stop = STATE / "STOP.json"
+        try:
+            result = _run(unattended)
+        except Exception as exc:
+            result = dict(status="failed", error=f"{type(exc).__name__}: {exc}")
+        if result["status"] in ("failed", "review") and not os.path.lexists(stop):
+            # One durable alert. Leave failed records and locks untouched.
+            day = result.get("day") or window(time.time())[0]
+            save(stop, dict(day=day, stopped_utc=datetime.now(timezone.utc).isoformat(),
+                            status=result["status"], reason=result.get("error") or result.get("reason"),
+                            automatic_promotion=False))
+        return result
 
 
 def agent_plist():
     return plistlib.dumps({
         "Label": "com.sp-lense.research5.rollouts",
-        "ProgramArguments": [sys.executable, "-B", str(HERE / "schedule.py"), "tick"],
+        "ProgramArguments": [sys.executable, "-B", str(HERE / "schedule.py"), "tick", "--unattended"],
         "WorkingDirectory": str(ROOT), "StartInterval": INTERVAL, "RunAtLoad": True,
         "Umask": 0o077,
         "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
@@ -312,16 +394,20 @@ def main(args=None):
     for mode in ("status", "dry-run"):
         sub = commands.add_parser(mode)
         sub.add_argument("--at", type=datetime.fromisoformat, help="ISO local or offset time")
-    commands.add_parser("tick")
+    commands.add_parser("tick").add_argument("--unattended", action="store_true")
+    commands.add_parser("opt-in", help="Print the local ENABLED.json content, without writing it")
     commands.add_parser("plist")
     arg = parser.parse_args(args)
     try:
         if arg.mode == "plist":
             sys.stdout.buffer.write(agent_plist())
             return 0
+        if arg.mode == "opt-in":
+            print(json.dumps(approval(policy(window(time.time())[0])), sort_keys=True))
+            return 0
         if arg.mode == "tick":
             os.umask(0o077)
-            result = tick()
+            result = tick(arg.unattended)
         else:
             at = arg.at
             if at and at.tzinfo is None:

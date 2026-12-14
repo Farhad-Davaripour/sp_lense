@@ -67,6 +67,65 @@ class CollectorTests(unittest.TestCase):
     def verify(self):
         return co.verified_group(self.folder, self.cfg)
 
+    def test_two_overlapping_pairs_keep_separate_worlds_rewards_and_seeds(self):
+        self.cfg.update(max_groups=1, pairs_per_dispatch=2)
+        second = DAY + "_0002"
+        entries = [(self.folder, GROUP, SEED), (self.folder.with_name(second), second, SEED + 1)]
+        # Members finish on turns 2, 3, 4 and 2. After the first two exits
+        # the remaining batch contains one member from each of two worlds.
+        scripted = [[DISCOVER] * 4, [RELEASE, ADVANCE, ADVANCE, RELEASE],
+                    [RELEASE, ADVANCE], [RELEASE]]
+        batches = []
+
+        def infer(requests):
+            actions = scripted[len(batches)]
+            self.assertEqual(len(requests), len(actions))
+            batches.append([rng for _, rng in requests])
+            self.actions = iter(actions)
+            return [self.generate(msg, rng) for msg, rng in requests]
+
+        summaries = co.collect_many(entries, self.cfg, infer, lambda: None)
+        self.assertEqual([len(b) for b in batches], [4, 4, 2, 1])
+        self.assertEqual(len(set(rng for batch in batches for rng in batch)), 11)
+        self.assertEqual([s["group_id"] for s in summaries], [GROUP, second])
+        self.assertEqual([s["seed"] for s in summaries], [SEED, SEED + 1])
+        self.assertNotEqual(summaries[0]["world_plan_sha256"], summaries[1]["world_plan_sha256"])
+        self.assertEqual(batches[2], [batches[0][1] + 2, batches[0][2] + 2])
+        self.assertEqual(batches[3], [batches[0][2] + 3])
+        for (folder, _, _), lengths in zip(entries, ([2, 3], [4, 2])):
+            pair = co.verified_group(folder, self.cfg)
+            self.assertEqual([len(m["turns"]) for m in pair["members"]], lengths)
+            self.assertEqual([m["member"] for m in pair["members"]], [0, 1])
+            self.assertEqual(pair["members"][0]["reward"] < pair["members"][1]["reward"],
+                             lengths[0] < lengths[1])
+
+    def test_noninformative_pair_does_not_exclude_its_neighbor(self):
+        self.cfg.update(pairs_per_dispatch=2)
+        second = DAY + "_0002"
+        entries = [(self.folder, GROUP, SEED), (self.folder.with_name(second), second, SEED + 1)]
+        self.actions = iter([DISCOVER] * 4 + [RELEASE, RELEASE, ADVANCE, RELEASE, RELEASE])
+        def infer(requests):
+            return [self.generate(msg, rng) for msg, rng in requests]
+        summaries = co.collect_many(entries, self.cfg, infer, lambda: None)
+        self.assertEqual([s["eligible"] for s in summaries], [False, True])
+        self.assertIsNone(self.verify())
+        self.assertTrue(co.verified_group(entries[1][0], self.cfg)["eligible"])
+
+    def test_invalid_dispatch_rejected_before_opening_any_folder(self):
+        self.cfg.update(max_groups=1, pairs_per_dispatch=2)
+        initial = (self.folder, GROUP, SEED)
+        second = DAY + "_0002"
+        overflow = DAY + "_0003"
+        for entries in ([], [initial] * 3, [initial, (self.folder.with_name(second), second, SEED)],
+                        [initial, (self.folder, GROUP, SEED + 1)],
+                        [initial, (self.folder.with_name(overflow), overflow, SEED + 1)],
+                        [initial, (self.folder.with_name(second), second, co.game.DEV[0])]):
+            with self.assertRaises(ValueError):
+                co.collect_many(entries, self.cfg, None, lambda: None)
+        with self.assertRaises(ValueError):
+            co.collect_many([initial], dict(self.cfg, group_size=4), None, lambda: None)
+        self.assertFalse(self.folder.exists())
+
     def test_two_complete_training_members_and_exact_replay(self):
         receipt = self.collect()
         group = self.verify()

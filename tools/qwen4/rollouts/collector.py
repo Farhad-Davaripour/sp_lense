@@ -42,9 +42,10 @@ def _tokenizer():
 
 
 def _check_path(path, group_id, cfg):
+    count = cfg["max_groups"] * cfg.get("pairs_per_dispatch", 1)
     require(isinstance(group_id, str) and re.fullmatch(
         re.escape(cfg["day"]) + r"_[0-9]{4}", group_id)
-        and 1 <= int(group_id[-4:]) <= cfg["max_groups"], "Invalid group ID")
+        and 1 <= int(group_id[-4:]) <= count, "Invalid group ID")
     root = common.RUN.absolute()
     require(path.name == group_id and path.absolute() == path.resolve()
             and path.resolve().is_relative_to(root) and root.resolve() == root,
@@ -283,14 +284,31 @@ def _audit(folder, cfg, spec, task, system, catalog):
     return summary, trainees
 
 
-def collect(output: Path, group_id: str, seed: int, cfg: dict, generate, access, *, infer_batch=None) -> dict:
-    """Append one new, independently sampled group. Never resume a partial game."""
+def _prepare(output, group_id, seed, cfg, access):
     output = Path(output).absolute()
     _check_path(output, group_id, cfg)
+    if output.exists():
+        raise FileExistsError(output)
     access()
-    spec, task, system, catalog = _spec(group_id, seed, cfg)
+    return output, *_spec(group_id, seed, cfg)
+
+
+def _begin(output, spec):
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     write(output / "START.json", dict(binding=spec, started_utc=game.stamp()))
+
+
+def _seal(output, cfg, spec, task, system, catalog, access):
+    access()
+    summary, _ = _audit(output, cfg, spec, task, system, catalog)
+    write(output / "GROUP.json", summary)
+    return summary
+
+
+def collect(output: Path, group_id: str, seed: int, cfg: dict, generate, access, *, infer_batch=None) -> dict:
+    """Append one new, independently sampled group. Never resume a partial game."""
+    output, spec, task, system, catalog = _prepare(output, group_id, seed, cfg, access)
+    _begin(output, spec)
     if infer_batch is not None:
         from paired import paired_play
         def play(index, sample, checked):
@@ -300,10 +318,33 @@ def collect(output: Path, group_id: str, seed: int, cfg: dict, generate, access,
         for index in range(cfg["group_size"]):
             access()
             _collect_member(output, spec, cfg, index, generate, access, task, system)
-    access()
-    summary, _ = _audit(output, cfg, spec, task, system, catalog)
-    write(output / "GROUP.json", summary)
-    return summary
+    return _seal(output, cfg, spec, task, system, catalog, access)
+
+
+def collect_many(entries, cfg: dict, infer_batch, access) -> list[dict]:
+    """Share inference across worlds while keeping each two-member comparison private."""
+    import paired
+
+    require(cfg["group_size"] == 2 and len(entries) in (1, 2, 4, 8), "Invalid paired dispatch")
+    require(len({seed for _, _, seed in entries}) == len(entries)
+            and len({gid for _, gid, _ in entries}) == len(entries),
+            "Dispatch requires distinct training worlds and group IDs")
+    # Validate the entire request before starting any game. The parent worker
+    # keeps one model and receives only currently active members at each round.
+    groups = [_prepare(folder, gid, seed, cfg, access) for folder, gid, seed in entries]
+    require(len({_turn_seed(spec, cfg, 0, 0) for _, spec, *_ in groups}) == len(groups),
+            "Overlapping sampler streams")
+    for folder, spec, *_ in groups:
+        _begin(folder, spec)
+
+    def play(index, sample, checked):
+        pair, member = divmod(index, 2)
+        folder, spec, task, system, _ = groups[pair]
+        _collect_member(folder, spec, cfg, member, sample, checked, task, system)
+
+    paired.paired_play(play, infer_batch, access, width=2 * len(groups))
+    return [_seal(folder, cfg, spec, task, system, catalog, access)
+            for folder, spec, task, system, catalog in groups]
 
 
 def verified_group(output: Path, cfg: dict) -> dict | None:

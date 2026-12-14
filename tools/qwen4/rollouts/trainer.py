@@ -28,6 +28,10 @@ import qualify
 
 ADAPTER = common.ADAPTER
 SCHEMA = "research5.qwen4-rollout.grpo-candidate.v1"
+PARITY_SCHEMA = "research5.qwen4-rollout.selected-parity.v1"
+# Planning estimates, independent of the wall-clock deadline enforced by the owner.
+# 32 draws at the previous 2,823-token training maximum reserve 11,700 seconds.
+PREFLIGHT_S, BACKWARD_S, POST_KL_S, FINALIZE_S = 20, 300, 40, 180
 CONFIG = ("adapter_sha256", "group_size", "turn_seed", "turns_per_member", "lr",
           "ratio_clip", "grad_clip", "kl_beta", "max_train_tokens",
           "mean_logp_error", "max_logp_error")
@@ -91,7 +95,9 @@ def check_turn(turn, spec):
 def selected_draws(groups, cfg):
     """Validate every turn before subsampling. Never skip a member or shorten a turn."""
     spec = settings(cfg)
-    require(0 < len(groups) <= cfg["max_groups"], "Empty or oversized batch")
+    dispatched = cfg["max_groups"] * cfg.get("pairs_per_dispatch", 1)
+    require(0 < len(groups) <= min(16, dispatched) and len(groups) * spec["group_size"] <= 32,
+            "Empty or oversized batch")
     diagnostic = spec["diagnostic"]
     seen, receipts, draws = set(), set(), []
     for group in groups:
@@ -156,14 +162,98 @@ def token_logps(distribution, generated_token_ids):
     return mx.take_along_axis(distribution, labels, axis=-1)[:, 0]
 
 
+def _parity(replayed, logged, cfg):
+    """Report scalar diagnostics only. Even an invalid score must be JSON-safe."""
+    if not logged or len(replayed) != len(logged):
+        return dict(passed=False, reason="length_mismatch", replay_tokens=len(replayed))
+    deltas = [a - b for a, b in zip(replayed, logged, strict=True)]
+    for i, delta in enumerate(deltas):
+        if not finite(delta) or replayed[i] > 1e-5 or logged[i] > 1e-5:
+            return dict(passed=False, reason="invalid_logprob", error_position=i)
+    errors = [abs(v) for v in deltas]
+    peak = errors.index(max(errors))
+    maximum = errors[peak]
+    try:
+        mean = statistics.fmean(errors)
+        ratio_low, ratio_high = math.exp(min(deltas)), math.exp(max(deltas))
+    except OverflowError:
+        return dict(passed=False, reason="nonfinite_ratio_or_mean", error_position=peak)
+    passed = maximum <= cfg["max_logp_error"] and mean <= cfg["mean_logp_error"]
+    return dict(passed=passed, reason="matched" if passed else "outside_tolerance",
+                max_logp_error=maximum, mean_logp_error=mean, error_position=peak,
+                logged_at_peak=logged[peak], replayed_at_peak=replayed[peak],
+                tokens_over_limit=sum(e > cfg["max_logp_error"] for e in errors),
+                min_ratio=ratio_low, max_ratio=ratio_high)
+
+
 def replay_error(replayed, logged, cfg):
-    require(len(replayed) == len(logged) and logged, "Missing captured token")
-    errors = [abs(a - b) for a, b in zip(replayed, logged)]
-    maximum, mean = max(errors), statistics.fmean(errors)
-    require(all(finite(e) for e in errors) and maximum <= cfg["max_logp_error"]
-            and mean <= cfg["mean_logp_error"],
-            f"Old-policy mismatch, max {maximum:.6g}, mean {mean:.6g}")
-    return dict(max_logp_error=maximum, mean_logp_error=mean)
+    metrics = _parity(replayed, logged, cfg)
+    require(metrics["passed"], f"Old-policy mismatch: {metrics['reason']}")
+    return {key: metrics[key] for key in ("max_logp_error", "mean_logp_error")}
+
+
+def _admit(access, seconds):
+    access()
+    admit = getattr(access, "admit", None)
+    if admit is not None:
+        admit(math.ceil(seconds))
+
+
+def _reserve(draws, *, replay=0, backward=0, kl=0):
+    """Reserve complete stages. A short night never shrinks the selected cohort."""
+    work = [max(1.0, (len(t["prompt_ids"]) + len(t["generated_token_ids"])) / 2823)
+            for t, _ in draws]
+    return math.ceil(FINALIZE_S + PREFLIGHT_S * sum(work[replay:])
+                     + BACKWARD_S * sum(work[backward:]) + POST_KL_S * sum(work[kl:]))
+
+
+def _teacher_scores(model, turn):
+    import mlx.core as mx
+
+    ids = turn["generated_token_ids"]
+    # Gather immediately and release the full-vocabulary array before the next turn.
+    replay = token_logps(log_distribution(model, turn["prompt_ids"], ids), ids).tolist()
+    mx.clear_cache()
+    return replay
+
+
+def _preflight(model, draws, cfg, output, access):
+    """Audit the entire frozen selection before constructing any backward pass."""
+    path = output / "PARITY.jsonl"
+    start_sha = fit.sha(output / "START.json")
+    failed = 0
+    with path.open("x", encoding="utf-8") as stream:
+        for i, (turn, meta) in enumerate(draws):
+            _admit(access, _reserve(draws, replay=i))
+            started = time.monotonic()
+            checks = _parity(_teacher_scores(model, turn), turn["logprobs"], cfg)
+            failed += int(not checks["passed"])
+            record = dict(draw=i, group_id=meta["group_id"], member=meta["member"],
+                          turn=meta["turn"], prompt_tokens=len(turn["prompt_ids"]),
+                          completion_tokens=meta["completion_tokens"],
+                          seconds=time.monotonic() - started, **checks)
+            print(json.dumps(record, allow_nan=False), file=stream, flush=True)
+            os.fsync(stream.fileno())
+    summary = dict(schema=PARITY_SCHEMA, started_sha256=start_sha,
+                   draws_sha256=fit.sha(path), checked=len(draws), failed=failed,
+                   max_logp_error=cfg["max_logp_error"], mean_logp_error=cfg["mean_logp_error"],
+                   passed=failed == 0, optimizer_updates=0, finished_utc=qualify.utc())
+    common.write(output / "PARITY.json", summary)
+    require(summary["passed"], f"Old-policy mismatch on {failed}/{len(draws)} selected turns")
+
+
+def _verify_preflight(output):
+    receipt = common.read(output / "PARITY.json")
+    start = common.read(output / "START.json")
+    cfg = start["identity"]["settings"]
+    require(receipt["schema"] == PARITY_SCHEMA and receipt["passed"] is True
+            and receipt["failed"] == receipt["optimizer_updates"] == 0
+            and receipt["checked"] == start["draw_count"] > 0
+            and receipt["started_sha256"] == fit.sha(output / "START.json")
+            and receipt["draws_sha256"] == fit.sha(output / "PARITY.jsonl")
+            and receipt["max_logp_error"] == cfg["max_logp_error"]
+            and receipt["mean_logp_error"] == cfg["mean_logp_error"],
+            "Missing or changed preflight verification")
 
 
 def raw_kl(mx, candidate, reference):
@@ -249,9 +339,11 @@ def _gradient(model, layers, draws, cfg, output, access):
     undo = qualify.enable_gradient_checkpointing(layers, ple_patch=True)
     summed = None
     try:
+        _preflight(model, draws, cfg, output, access)
         value_grad = nn.value_and_grad(model, _loss)
         with (output / "MICRO.jsonl").open("x", encoding="utf-8") as stream:
             for i, (turn, meta) in enumerate(draws):
+                _admit(access, _reserve(draws, replay=len(draws), backward=i))
                 gradient, log = _microbatch(model, value_grad, turn, meta, cfg, access)
                 # Identical group sizes and draws per member give each group equal weight.
                 if summed is None:
@@ -284,8 +376,8 @@ def _candidate_kl(model, before, draws, access):
 
     candidate = model.trainable_parameters()
     measured = []
-    for turn, _ in draws:
-        access()
+    for i, (turn, _) in enumerate(draws):
+        _admit(access, _reserve(draws, replay=len(draws), backward=len(draws), kl=i))
         args = (turn["prompt_ids"], turn["generated_token_ids"])
         try:
             model.update(before)
@@ -331,6 +423,7 @@ def _save(output, model, optimizer, config, probe, manifest, stats):
     mx.save_safetensors(str(adam), state)
     return dict(schema=SCHEMA, status="candidate", optimizer_updates=1, automatic_promotion=False,
         identity=manifest, statistics=stats, started_sha256=fit.sha(output / "START.json"),
+        parity_sha256=fit.sha(output / "PARITY.json"),
         micro_sha256=fit.sha(output / "MICRO.jsonl"), adapter_sha256=fit.sha(tensor),
         adapter_config_sha256=fit.sha(cfg_file), optimizer_sha256=fit.sha(adam),
         logit_reference_sha256=fit.sha(reference), finished_utc=qualify.utc())
@@ -349,6 +442,7 @@ def train(groups, output: Path, cfg: dict, access):
     started = time.monotonic()
     access()
     draws = selected_draws(groups, cfg)
+    _admit(access, _reserve(draws))
     _folder(output, new=True)
     directory, parent, original_probe, probe, identity = _identity(cfg, access)
     common.write(output / "START.json", dict(schema=SCHEMA, identity=identity,
@@ -359,6 +453,7 @@ def train(groups, output: Path, cfg: dict, access):
     import mlx.optimizers as optim
     from mlx.utils import tree_flatten, tree_map
 
+    _admit(access, _reserve(draws))
     model, layers, config = fit.load_model(directory, [probe, original_probe])
     fit.restore(model, optim.Adam(learning_rate=fit.LR), parent, original_probe)
     gc.collect()
@@ -368,7 +463,8 @@ def train(groups, output: Path, cfg: dict, access):
     gradient, norm, scale = _gradient(model, layers, draws, cfg, output, access)
     before = tree_map(lambda x: x + mx.zeros_like(x), model.trainable_parameters())
     mx.eval(before)
-    access()
+    _verify_preflight(output)
+    _admit(access, _reserve(draws, replay=len(draws), backward=len(draws)))
     optimizer.update(model, gradient)
     mx.eval(model.trainable_parameters(), optimizer.state)
     del gradient
@@ -380,7 +476,7 @@ def train(groups, output: Path, cfg: dict, access):
                and bool(mx.any(prev[k] != v).item())}
     require(changed == set(range(40)), "Missing LoRA-B changes in a decoder block")
     post_kl = _candidate_kl(model, before, draws, access)
-    access()
+    _admit(access, FINALIZE_S)
     stats = dict(changed_blocks=len(changed), microbatches=len(draws), gradient_norm=norm,
                  clip_scale=scale, candidate_kl=post_kl, elapsed_seconds=time.monotonic()-started,
                  memory=qualify.mlx_memory(mx), system=fit.adapter.system_telemetry())
@@ -394,8 +490,9 @@ def train(groups, output: Path, cfg: dict, access):
 
 def verify(output: Path, cfg: dict, access):
     """Fresh worker. Check inference tensors/logits and round trip the saved Adam tree."""
-    access()
+    _admit(access, FINALIZE_S)
     _folder(output, new=False)
+    _verify_preflight(output)
     candidate = output / "CANDIDATE.json"
     row = common.read(candidate)
     candidate_sha = fit.sha(candidate)
@@ -409,7 +506,8 @@ def verify(output: Path, cfg: dict, access):
                       ("adapter_config", "adapters/adapter_config.json"),
                       ("optimizer", "optimizer.safetensors"),
                       ("logit_reference", "LOGIT_REFERENCE.safetensors"),
-                      ("started", "START.json"), ("micro", "MICRO.jsonl")):
+                      ("started", "START.json"), ("parity", "PARITY.json"),
+                      ("micro", "MICRO.jsonl")):
         path = output / name
         require(path.resolve() == path and fit.sha(path) == row[key + "_sha256"],
                 f"Changed candidate evidence: {key}")

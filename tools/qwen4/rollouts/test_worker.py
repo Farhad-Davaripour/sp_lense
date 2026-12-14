@@ -50,13 +50,15 @@ class WorkerTests(unittest.TestCase):
 
     def test_seal_confirms_receipt_and_never_replaces_it(self):
         cfg=common.cfg_for_day("2026-12-14")
+        cfg["pairs_per_dispatch"]=1
         name,seed=worker.identity(cfg["day"],1,cfg)
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory).resolve()
             p=root/"groups"/name/"GROUP.json"
             with patch.object(common,"RUN",root),patch.object(collector,"verified_group",return_value=None):
                 common.write(p,{"seed":seed})
-                row=dict(status="collected",group_sha256=common.sha(p),eligible=False)
+                row=dict(status="collected",stage="group-0001",
+                         group_sha256=worker.fingerprint(worker.entries(root,cfg,1)),eligible=False)
                 for bad in (dict(group_sha256="a"*64),dict(eligible=True),dict(status="failed")):
                     with self.assertRaises(ValueError):
                         worker.seal(root,[{**row,**bad}],cfg,lambda:None)

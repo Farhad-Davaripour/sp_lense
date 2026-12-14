@@ -6,10 +6,12 @@ import json
 import os
 from pathlib import Path
 import secrets
+import subprocess
 import sys
 import time
 
 HERE = Path(__file__).resolve().parent
+STOP_REQUESTED = False
 ROOT = HERE.parents[2]
 LOCAL = ROOT / ".local/qwen4-35b-a3b"
 RUN = LOCAL / "rollouts/v1"
@@ -24,6 +26,17 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "large_v1"), str(HERE.parent)]
 def require(ok, why):
     if not ok:
         raise ValueError(why)
+
+
+def process_check(fn):
+    for attempt in range(3):
+        try:
+            return fn()
+        except subprocess.TimeoutExpired as exc:
+            if (attempt == 2 or not isinstance(exc.cmd, (tuple, list)) or not exc.cmd
+                    or exc.cmd[0] != "ps"):
+                raise
+            time.sleep(1)
 
 
 def digest(data):
@@ -57,7 +70,9 @@ def cfg_for_day(day):
             and cfg["view"] == "rich" and cfg["temperature"] == 1
             and cfg["promotion"] == "disabled" and cfg["company_action_training"] == "forbidden"
             and cfg["public_data"] == "forbidden" and cfg["horizon_hours"] == 48
-            and cfg["max_train_tokens"] == 4096 and cfg["group_size"] in (2,4)
+            and cfg["max_train_tokens"] == 4096 and cfg["group_size"] == 2
+            and cfg["pairs_per_dispatch"] in (1,2,4,8)
+            and 1 <= cfg["max_groups"] * cfg["pairs_per_dispatch"] <= 16
             and (cfg["seed_first"], cfg["seed_last"]) == (2026121801, 2026121830),
             "Rollout policy differs from qualified study")
     cfg["protocol_sha256"] = sha(PROTOCOL)
@@ -77,7 +92,7 @@ def owner(out, cfg, deadline, purpose):
             time.time() < deadline <= time.time() + 24 * 3600, "Invalid host, root or deadline")
     os.umask(0o077)
     require(not os.path.lexists(game.LOCK) and not os.path.lexists(game.old.OLD_LOCK), "Model busy")
-    host = game.watchdog.mac_preflight_factorial()
+    host = process_check(game.watchdog.mac_preflight_factorial)
     frozen, freeze_sha, _, _ = game.frozen()
     require(freeze_sha == FROZEN_SHA and sha(TRAIN) == TRAIN_SHA, "Source or data mismatch")
     ck = game.checkpoint("new", 5)
@@ -96,17 +111,22 @@ def owner(out, cfg, deadline, purpose):
     game.write_once(game.LOCK, claim)
     last = 0.0
     cutoff = time.monotonic() + (deadline - time.time())
+    def admit(seconds):
+        if STOP_REQUESTED:
+            raise InterruptedError("Graceful worker stop requested")
+        if time.monotonic() + seconds >= cutoff or time.time() + seconds >= deadline:
+            raise TimeoutError("Insufficient budget for the next workload")
     def access():
         nonlocal last
-        if time.time() >= deadline or time.monotonic() >= cutoff:
-            raise TimeoutError("Stage time budget reached")
+        admit(0)
         require(game.read(game.LOCK) == claim and os.getpid() == claim["pid"], "Model owner changed")
         require(qualify.check_lease(lease, model_dir, tag)["lease_sha256"] == claim["lease_sha256"],
                 "Lease changed")
         if time.monotonic() - last > 15:
-            qualify.check_foreign_workloads()
-            game.watchdog.check_r5_model_workloads()
+            process_check(qualify.check_foreign_workloads)
+            process_check(game.watchdog.check_r5_model_workloads)
             last = time.monotonic()
+    access.admit = admit
     try:
         access()
         write(out / "START.json", dict(claim=claim, config=cfg, host=host, frozen=freeze_sha))

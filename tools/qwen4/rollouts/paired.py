@@ -23,7 +23,7 @@ def paired_play(play, infer, access, width=2):
         finally:
             inbox.put((index, None, None))
 
-    if width not in (2, 4):
+    if width not in (2, 4, 8, 16):
         raise ValueError("Unsupported game batch")
     live = set(range(width))
     error = None
