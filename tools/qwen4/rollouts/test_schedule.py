@@ -109,6 +109,13 @@ class ScheduleTests(unittest.TestCase):
         checked = json.loads((self.state / self.day / "verify/START.json").read_bytes())["inputs"]
         self.assertEqual(checked[0]["candidate_sha256"], "b" * 64)
 
+    def test_dispatch_hours_do_not_release_all_games_at_dawn(self):
+        self.pin["dispatch_hours"]=[7,11]
+        self.assertEqual(self.tick()["status"],"collected")
+        self.assertEqual(self.tick()["reason"],"next_collection")
+        self.assertEqual(s.plan(self.at("10:59"))["reason"],"next_collection")
+        self.assertEqual(s.plan(self.at("11:00"))["index"],2)
+
     def test_worker_preflight_accepts_all_reserved_stages(self):
         import worker
         def run(cmd, folder, deadline):

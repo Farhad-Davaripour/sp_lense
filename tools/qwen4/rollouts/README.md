@@ -8,7 +8,7 @@ The scheduler uses America/Edmonton civil time. Each tick starts at most one col
 
 | Local time | Work |
 | --- | --- |
-| 07:00 to 22:00 | Collect training-only game pairs. Admit a dispatch only with two hours remaining. Stop admission when the configured daily maximum is reached. |
+| 07:00, 11:00, 15:00 and 19:00 | Start four independent pairs together per dispatch. A missed start can be caught up until 20:00. At most 16 pairs (32 games) are collected per day. |
 | 22:00 to 07:00 next day | Use the day that just ended. Freeze all complete dispatch receipts. Run one candidate update when there is eligible signal and at least seven hours remain, including 20 minutes reserved for verification. |
 | After a candidate is saved | Exit the trainer and reload the candidate in a fresh process. Preserve the base, all older adapters and the previous policy. |
 

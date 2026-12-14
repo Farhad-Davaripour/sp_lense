@@ -35,7 +35,7 @@ MODEL_LOCK = LOCAL / "game_ops_v2/MODEL_OWNER.lock"
 LEGACY_LOCKS = (LOCAL / "game/factorial_model_owner.lock", LOCAL / "game/game_ops_v2_eval_owner.lock")
 ZONE = "America/Edmonton"
 DAY_START, NIGHT_START = 7, 22
-# Both games run concurrently on one owner. Add 30 min for model load, the
+# The games run concurrently on one owner. Add 30 min for model load, the
 # last generation and replay to their common 90 min simulation allowance.
 GROUP_SECONDS = 5400 + 1800
 NIGHT_SECONDS = 7 * 3600
@@ -76,7 +76,12 @@ def policy(day):
     if (type(pin["max_groups"]) is not int or pin["max_groups"] < 1
             or not all(isinstance(pin[k], str) and pin[k] for k in ("protocol_sha256", "policy_id"))):
         raise ValueError("Invalid daily policy")
-    return {"day": day, **pin}
+    hours = cfg["dispatch_hours"]
+    if (not isinstance(hours,list) or len(hours)!=pin["max_groups"]
+            or any(type(h) is not int or not DAY_START<=h<=NIGHT_START-2 for h in hours)
+            or hours!=sorted(set(hours))):
+        raise ValueError("Invalid collection hours")
+    return {"day": day, "dispatch_hours": hours, **pin}
 
 
 def safe(path):
@@ -248,6 +253,11 @@ def plan(now):
             return dict(info, status="review", reason="Nightly stage exists during collection")
         if len(groups) >= pin["max_groups"]:
             return dict(info, status="idle", reason="group_limit")
+        if pin.get("dispatch_hours"):
+            due = datetime.fromtimestamp(now,edmonton()).replace(
+                hour=pin["dispatch_hours"][len(groups)], minute=0, second=0, microsecond=0)
+            if now < due.timestamp():
+                return dict(info, status="idle", reason="next_collection", next_start=due.isoformat())
         action, index, inputs, required = "collect", len(groups) + 1, [], GROUP_SECONDS
     elif trained:
         action, index, inputs, required = "verify", None, [trained], VERIFY_SECONDS

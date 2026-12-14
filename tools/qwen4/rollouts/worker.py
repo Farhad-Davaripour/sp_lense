@@ -19,7 +19,8 @@ def identity(day, index, cfg):
             "Group out of range")
     n = cfg["seed_last"] - cfg["seed_first"] + 1
     # Rotate the fixed TRAIN worlds every day. Game randomness is common to the pair.
-    return f"{day}_{index:04d}", cfg["seed_first"] + (date.fromisoformat(day).toordinal() + index - 1) % n
+    offset = date.fromisoformat(day).toordinal() * (cfg["max_groups"] * cfg["pairs_per_dispatch"])
+    return f"{day}_{index:04d}", cfg["seed_first"] + (offset + index - 1) % n
 
 
 def job_inputs(args, cfg):
