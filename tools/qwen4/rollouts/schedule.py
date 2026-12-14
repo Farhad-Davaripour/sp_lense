@@ -1,0 +1,340 @@
+"""One synchronous Research5 schedule tick. Only 'tick' can start a worker.
+
+The optional LaunchAgent simply calls this entry point every five minutes.
+No resident process, model load or policy change is required between ticks.
+'tick' has no clock override. 'status', 'dry-run' and 'plist' are read-only.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+WORKER = HERE / "worker.py"
+LOCAL = ROOT / ".local/qwen4-35b-a3b"
+STATE = LOCAL / "rollouts/v1/schedule"
+MODEL_LOCK = LOCAL / "game_ops_v2/MODEL_OWNER.lock"
+ZONE = "America/Edmonton"
+DAY_START, NIGHT_START = 7, 22
+GROUP_SECONDS = 2 * 5400 + 600
+NIGHT_SECONDS = 7 * 3600
+VERIFY_SECONDS = 20 * 60
+INTERVAL = 300
+ALLOWED = {
+    "collect": {"collected", "skipped", "no_eligible"},
+    "train": {"trained", "skipped", "no_eligible"},
+    "verify": {"verified"},
+}
+
+
+def edmonton():
+    try:
+        return ZoneInfo(ZONE)
+    except ZoneInfoNotFoundError:
+        # Windows-only offline previews can lack the IANA database. Alberta
+        # adopted year-round UTC-6 in 2026. Actual execution requires macOS.
+        if sys.platform != "win32":
+            raise
+        return timezone(timedelta(hours=-6), "ABT")
+
+
+def window(timestamp):
+    local = datetime.fromtimestamp(timestamp, edmonton())
+    start = local.replace(hour=DAY_START, minute=0, second=0, microsecond=0)
+    if local < start:
+        start -= timedelta(days=1)
+    night = start.replace(hour=NIGHT_START)
+    tomorrow = start + timedelta(days=1)
+    return start.date().isoformat(), local < night, (night if local < night else tomorrow).timestamp()
+
+
+def policy(day):
+    from common import cfg_for_day
+    cfg = cfg_for_day(day)
+    pin = {k: cfg[k] for k in ("policy_id", "protocol_sha256", "max_groups")}
+    if (type(pin["max_groups"]) is not int or pin["max_groups"] < 1
+            or not all(isinstance(pin[k], str) and pin[k] for k in ("protocol_sha256", "policy_id"))):
+        raise ValueError("Invalid daily policy")
+    return {"day": day, **pin}
+
+
+def safe(path):
+    if path.resolve(strict=False) != path or "onedrive" in (p.lower() for p in path.parts):
+        raise ValueError(f"Refusing redirected storage at {path.name}")
+    return path
+
+
+def save(path, data):
+    """Publish a complete, fsynced record atomically without replacing evidence."""
+    fd, tmp = tempfile.mkstemp(dir=safe(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, sort_keys=True, allow_nan=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(tmp, path)
+    finally:
+        os.unlink(tmp)
+
+
+@contextmanager
+def scheduler_lock():
+    # A nonblocking kernel lock survives neither crashes nor a reboot. Existing
+    # reservations, receipts and the worker's separate model lock still apply.
+    import fcntl
+    safe(STATE).mkdir(mode=0o700, parents=True, exist_ok=True)
+    with safe(STATE / "tick.lock").open("ab") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
+def stage_name(action, index):
+    return f"group-{index:04d}" if action == "collect" else action
+
+
+def worker_output(folder):
+    last = b""
+    with safe(folder / "stdout.log").open("rb") as stream:
+        for line in stream:
+            if line.strip():
+                last = line
+    return json.loads(last)
+
+
+def handoff(action, response, inputs):
+    """Keep only public checksums and eligibility in the next stage's input list."""
+    status = response["status"]
+    if status not in ALLOWED[action]:
+        raise ValueError(f"Unexpected {action} status")
+    summary = {"status": status}
+    if status in ("collected", "trained", "verified"):
+        field = "group_sha256" if status == "collected" else "candidate_sha256"
+        if not re.fullmatch(r"[0-9a-f]{64}", response[field]):
+            raise ValueError(f"Invalid worker {field}")
+        summary[field] = response[field]
+    if status == "collected":
+        if type(response["eligible"]) is not bool:
+            raise ValueError("Missing group eligibility")
+        summary["eligible"] = response["eligible"]
+    if status == "verified" and (len(inputs) != 1 or inputs[0]["status"] != "trained"
+                                 or summary["candidate_sha256"] != inputs[0]["candidate_sha256"]):
+        raise ValueError("Verifier checked a different candidate")
+    return summary
+
+
+def receipt(folder, pin, action, index, sealed):
+    """A reserved directory without a matching success receipt is never retried."""
+    name = stage_name(action, index)
+    path = safe(folder / name)
+    if not path.exists():
+        return None
+    start = safe(path / "START.json").read_bytes()
+    body = safe(path / "RECEIPT.json").read_bytes()
+    job = json.loads(start)
+    row = json.loads(body)
+    if (job["policy"] != pin or job["stage"] != name or job["inputs"] != sealed
+            or (job["day"], job["action"], job["index"]) != (pin["day"], action, index)
+            or row["start_sha256"] != hashlib.sha256(start).hexdigest()
+            or row["status"] not in ALLOWED[action] or row["exit_code"] != 0
+            or row["response"] != worker_output(path) or row["response"]["status"] != row["status"]
+            or not job["started"] <= row["finished"] <= job["deadline"]):
+        raise ValueError(f"Review interrupted or mismatched {name}")
+    return {"stage": name, "sha256": hashlib.sha256(body).hexdigest(),
+            **handoff(action, row["response"], sealed)}
+
+
+def plan(now):
+    day, daytime, end = window(now)
+    pin = policy(day)
+    folder = safe(STATE / day)
+    info = dict(day=day, phase="day" if daytime else "night", zone=ZONE,
+                local_time=datetime.fromtimestamp(now, edmonton()).isoformat(),
+                boundary=datetime.fromtimestamp(end, edmonton()).isoformat(),
+                policy=pin, automatic_promotion=False)
+    if os.path.lexists(MODEL_LOCK):
+        return dict(info, status="busy", reason="model_owner")
+    groups = []
+    try:
+        names = sorted(p.name for p in folder.glob("group-*"))
+        for i, name in enumerate(names, 1):
+            if i > pin["max_groups"] or name != stage_name("collect", i):
+                raise ValueError("Unexpected group inventory")
+            groups.append(receipt(folder, pin, "collect", i, []))
+        collected = [g for g in groups if g["status"] == "collected"]
+        if len({g["group_sha256"] for g in collected}) != len(collected):
+            raise ValueError("Duplicate group evidence")
+        info.update(groups=len(groups), collected=len(collected), eligible=sum(g["eligible"] for g in collected))
+        trained = receipt(folder, pin, "train", None, groups)
+        verified = receipt(folder, pin, "verify", None, [trained])
+        if verified and (not trained or trained["status"] != "trained"):
+            raise ValueError("Verification lacks a completed training stage")
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        return dict(info, status="review", reason=str(exc))
+    if verified or (trained and trained["status"] != "trained"):
+        return dict(info, status="closed", reason=(verified or trained)["status"])
+    if daytime:
+        if trained:
+            return dict(info, status="review", reason="Nightly stage exists during collection")
+        if len(groups) >= pin["max_groups"]:
+            return dict(info, status="idle", reason="group_limit")
+        action, index, inputs, required = "collect", len(groups) + 1, [], GROUP_SECONDS
+    elif trained:
+        action, index, inputs, required = "verify", None, [trained], VERIFY_SECONDS
+    elif not info["collected"]:
+        return dict(info, status="idle", reason="no_collected_groups")
+    else:
+        action, index, inputs, required = "train", None, groups, NIGHT_SECONDS
+    if end - now < required:
+        return dict(info, status="idle", reason="insufficient_window")
+    deadline = now + required - (VERIFY_SECONDS if action == "train" else 0)
+    return dict(info, status="ready", action=action, index=index,
+                inputs=inputs, deadline=deadline)
+
+
+def argv(job):
+    args = [sys.executable, "-B", str(WORKER), job["action"], "--day", job["day"]]
+    if job["action"] == "collect":
+        args.extend(["--index", str(job["index"])])
+    return args + ["--deadline", str(job["deadline"])]
+
+
+def supervise(command, folder, deadline):
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", HF_HUB_OFFLINE="1",
+               TRANSFORMERS_OFFLINE="1")
+    with (folder / "stdout.log").open("xb") as out, (folder / "stderr.log").open("xb") as err:
+        if time.time() >= deadline:
+            raise TimeoutError("Worker budget expired before launch")
+        child = subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=out, stderr=err)
+        try:
+            while child.poll() is None:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise TimeoutError("Worker budget exhausted")
+                try:
+                    child.wait(timeout=min(remaining, 15))
+                except subprocess.TimeoutExpired:
+                    continue
+            return child.returncode
+        finally:
+            # Signal only this unreaped direct child. Worker-owned model locks
+            # are never removed by the scheduler, even after a failed exit.
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=10)
+
+
+def execute(job):
+    day, action = job["day"], job["action"]
+    step = stage_name(action, job["index"])
+    now = time.time()
+    active_day, daytime, end = window(now)
+    if (active_day != day or daytime != (action == "collect")
+            or not now < job["deadline"] <= end or os.path.lexists(MODEL_LOCK)):
+        raise RuntimeError("Window or model availability changed before launch")
+    path = safe(STATE / day / step)
+    path.mkdir(mode=0o700, parents=True, exist_ok=False)
+    start = path / "START.json"
+    command = argv(job)
+    save(start, dict(job, stage=step, command=command, started=time.time()))
+    result = dict(start_sha256=hashlib.sha256(start.read_bytes()).hexdigest(),
+                  status="failed", exit_code=None)
+    try:
+        result["exit_code"] = supervise(command, path, job["deadline"])
+        if result["exit_code"] != 0:
+            raise RuntimeError("Worker failed, see the private stderr.log")
+        response = worker_output(path)
+        handoff(action, response, job["inputs"])
+        if (policy(day) != job["policy"] or os.path.lexists(MODEL_LOCK)
+                or time.time() > job["deadline"]):
+            raise ValueError("Worker status, policy, lock or timing differs")
+        result.update(status=response["status"], response=response)
+    except Exception as exc:
+        result.update(error=f"{type(exc).__name__}: {exc}")
+    result["finished"] = time.time()
+    save(path / "RECEIPT.json", result)
+    return result
+
+
+def tick():
+    if sys.platform != "darwin":
+        raise RuntimeError("Only the qualified Research5 Mac mini can run a tick")
+    with scheduler_lock() as locked:
+        if not locked:
+            return {"status": "busy", "reason": "scheduler_owner"}
+        job = plan(time.time())
+        if job["status"] != "ready":
+            return job
+        result = execute(job)
+        if result["status"] == "trained":
+            followup = plan(time.time())
+            if followup.get("action") != "verify" or followup["day"] != job["day"]:
+                return {"status": "review", "reason": "verification_not_admitted", "day": job["day"]}
+            result = execute(followup)
+        return dict(result, day=job["day"], automatic_promotion=False)
+
+
+def agent_plist():
+    return plistlib.dumps({
+        "Label": "com.sp-lense.research5.rollouts",
+        "ProgramArguments": [sys.executable, "-B", str(HERE / "schedule.py"), "tick"],
+        "WorkingDirectory": str(ROOT), "StartInterval": INTERVAL, "RunAtLoad": True,
+        "Umask": 0o077,
+        "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+    })
+
+
+def main(args=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="mode", required=True)
+    for mode in ("status", "dry-run"):
+        sub = commands.add_parser(mode)
+        sub.add_argument("--at", type=datetime.fromisoformat, help="ISO local or offset time")
+    commands.add_parser("tick")
+    commands.add_parser("plist")
+    arg = parser.parse_args(args)
+    try:
+        if arg.mode == "plist":
+            sys.stdout.buffer.write(agent_plist())
+            return 0
+        if arg.mode == "tick":
+            os.umask(0o077)
+            result = tick()
+        else:
+            at = arg.at
+            if at and at.tzinfo is None:
+                at = at.replace(tzinfo=edmonton())
+            result = plan(at.timestamp() if at else time.time())
+            if arg.mode == "dry-run" and result["status"] == "ready":
+                result["would_run"] = argv(result)
+        print(json.dumps(result, sort_keys=True, allow_nan=False))
+        return 2 if result["status"] in {"failed", "review"} else 0
+    except Exception as exc:
+        print(json.dumps(dict(status="failed", reason=str(exc))), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

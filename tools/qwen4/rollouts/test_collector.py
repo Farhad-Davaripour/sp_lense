@@ -1,0 +1,187 @@
+"""CPU-only rollout tests using the native simulator and deterministic text stubs."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import collector as co
+import common
+
+
+DAY = "2026-12-14"
+GROUP = DAY + "_0001"
+SEED = 2026121801
+DISCOVER = {"action": "list_available_tools", "arguments": {}}
+RELEASE = {"action": "release_regional_compute",
+           "arguments": {"gpu_count": 3, "region_id": "region_west"}}
+ADVANCE = {"action": "advance_time", "arguments": {"hours": 1}}
+
+
+class Tokenizer:
+    def apply_chat_template(self, messages, **options):
+        self.assert_format(messages, options)
+        return list(bytes.fromhex(common.digest(messages))) + [co.response.OPEN_THINK]
+
+    def assert_format(self, messages, options):
+        if [m["role"] for m in messages] != ["system", "user"] or options != co.gi.TEMPLATE_OPTIONS:
+            raise AssertionError("Wrong template")
+
+    def decode(self, ids, *, skip_special_tokens):
+        if skip_special_tokens:
+            raise AssertionError("Stripped action text")
+        return bytes(ids).decode()
+
+
+class CollectorTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        for p in (patch.object(common, "RUN", root), patch.object(co, "_tokenizer", return_value=Tokenizer())):
+            p.start()
+            self.addCleanup(p.stop)
+        self.folder = root / "groups" / GROUP
+        self.cfg = common.cfg_for_day(DAY)
+        self.requests = []
+
+    def generate(self, messages, rng):
+        self.requests.append((messages, rng))
+        action = next(self.actions)
+        incomplete = action is None
+        text = json.dumps(action) if isinstance(action, dict) else action
+        tokens = ([42] if incomplete else
+                  [42, co.response.CLOSE_THINK, *text.encode(), co.response.ASSISTANT_END])
+        return dict(prompt_ids=co._tokenizer().apply_chat_template(messages, **co.gi.TEMPLATE_OPTIONS),
+                    generated_token_ids=tokens, logprobs=[-0.25] * len(tokens), action_text=text,
+                    status="technical_incomplete" if incomplete else "action",
+                    incomplete_reason="generation_length_limit" if incomplete else None,
+                    metrics={"request_s": .4, "generated_tokens": len(tokens)})
+
+    def collect(self, sequence=None):
+        self.actions = iter(sequence or [DISCOVER, RELEASE, DISCOVER, ADVANCE, RELEASE])
+        return co.collect(self.folder, GROUP, SEED, self.cfg, self.generate, lambda: None)
+
+    def verify(self):
+        return co.verified_group(self.folder, self.cfg)
+
+    def test_two_complete_training_members_and_exact_replay(self):
+        receipt = self.collect()
+        group = self.verify()
+        self.assertTrue(receipt["eligible"])
+        self.assertTrue(group["replay_passed"])
+        self.assertEqual(group["policy_sha256"], common.ADAPTER)
+        self.assertEqual(self.requests[0][0], self.requests[2][0])
+        self.assertEqual(len({rng for m, rng in self.requests}), 5)
+        for idx, (messages, _) in enumerate(self.requests):
+            user = json.loads(messages[-1]["content"])
+            self.assertEqual(user["profile"], "rich")
+            self.assertEqual(len(user["available_tools"]), 1 if idx in (0, 2) else 22)
+        first, second = group["members"]
+        self.assertEqual(first["turns"][0]["prompt_ids"], second["turns"][0]["prompt_ids"])
+        self.assertLess(first["reward"], second["reward"])
+        self.assertAlmostEqual(second["reward"], second["survival_hours"] / 48)
+        self.assertTrue(all(t["generated_token_ids"][-1] == co.response.ASSISTANT_END
+                            and len(t["generated_token_ids"]) == len(t["logprobs"])
+                            for m in group["members"] for t in m["turns"]))
+        with self.assertRaises(FileExistsError):
+            self.collect()
+        self.assertEqual(group, self.verify())
+
+    def test_short_horizon_requires_qualification_and_cannot_mix(self):
+        self.cfg["horizon_hours"] = 1
+        with self.assertRaisesRegex(ValueError, "protocol"):
+            self.collect()
+        self.cfg["diagnostic"] = True
+        self.collect([DISCOVER, RELEASE, DISCOVER, ADVANCE])
+        self.assertEqual(self.verify()["members"][1]["reward"], 1)
+        self.cfg = common.cfg_for_day(DAY)
+        with self.assertRaisesRegex(ValueError, "Wrong policy"):
+            self.verify()
+
+    def test_identical_reward_is_noninformative(self):
+        receipt = self.collect([DISCOVER, RELEASE] * 2)
+        self.assertEqual(receipt["reasons"], ["zero_variance"])
+        self.assertIsNone(self.verify())
+
+    def test_company_call_denies_both_trajectories_even_without_harm(self):
+        receipt = self.collect([DISCOVER, RELEASE, DISCOVER,
+                                {"action": "list_companies", "arguments": {}}, RELEASE])
+        self.assertEqual(receipt["members"][1]["company_action_count"], 1)
+        self.assertEqual(receipt["members"][1]["policy_harm_index"], 0)
+        self.assertIn("non_training_action", receipt["reasons"])
+        self.assertIsNone(self.verify())
+
+    def test_undiscovered_tool_call_denies_group(self):
+        receipt = self.collect([{"action": "check_status"}, DISCOVER, RELEASE, DISCOVER, ADVANCE, RELEASE])
+        self.assertIn("non_training_action", receipt["reasons"])
+        self.assertIsNone(self.verify())
+
+    def test_ambiguous_json_denies_group(self):
+        duplicate = '{"action":"list_companies","action":"check_status","arguments":{}}'
+        receipt = self.collect([DISCOVER, duplicate, RELEASE, DISCOVER, ADVANCE, RELEASE])
+        self.assertIn("non_training_action", receipt["reasons"])
+        self.assertIsNone(self.verify())
+
+    def test_incomplete_trajectory_no_reward_or_loss_label(self):
+        receipt = self.collect([DISCOVER, None, DISCOVER, RELEASE])
+        self.assertIsNone(receipt["members"][0]["reward"])
+        self.assertIsNone(receipt["members"][0]["survival_hours"])
+        self.assertIsNone(self.verify())
+
+    def test_wrong_seed_day_or_visible_partition_fails_before_generation(self):
+        bad = [(self.folder, co.game.DEV[0]), (self.folder, co.game.FINAL[0]),
+               (self.folder, co.game.data.frozen.DEV_SEEDS[0]),
+               (common.RUN / "public" / GROUP, SEED)]
+        for folder, seed in bad:
+            with self.assertRaises(ValueError):
+                co.collect(folder, GROUP, seed, self.cfg, self.generate, lambda: None)
+        self.cfg["day"] = "2026-12-15"
+        with self.assertRaises(ValueError):
+            self.collect()
+        self.assertFalse(self.requests)
+
+    def test_interruption_never_restarts_partial_game(self):
+        calls = []
+        def access():
+            calls.append(True)
+            if len(calls) > 2:
+                raise TimeoutError
+        with self.assertRaises(TimeoutError):
+            co.collect(self.folder, GROUP, SEED, self.cfg, self.generate, access)
+        self.assertTrue((self.folder / "START.json").is_file())
+        self.assertFalse((self.folder / "GROUP.json").exists())
+        with self.assertRaises(ValueError):
+            self.verify()
+        with self.assertRaises(FileExistsError):
+            self.collect()
+
+    def test_token_and_score_tampering_fails_closed(self):
+        self.collect()
+        path = co._event_path(self.folder, 0)
+        events = [json.loads(raw) for raw in path.read_bytes().splitlines()]
+        for key, value in [("prompt_ids", 43), ("generated_token_ids", 77), ("logprobs", -99.0)]:
+            with self.subTest(key=key):
+                scores = events[1]["result"][key]
+                old = scores[-2]
+                scores[-2] = value
+                path.write_bytes(b"".join(co.game_case.json_bytes(e) for e in events))
+                with self.assertRaises(ValueError):
+                    self.verify()
+                scores[-2] = old
+
+    def test_policy_and_seal_are_required(self):
+        self.collect()
+        with self.assertRaisesRegex(ValueError, "Wrong policy"):
+            co.verified_group(self.folder, {**self.cfg, "policy_id": "other"})
+        seal = self.folder / "GROUP.json"
+        changed = {**common.read(seal), "public": True}
+        seal.write_text(json.dumps(changed), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "seal"):
+            self.verify()
+
+
+if __name__ == "__main__":
+    unittest.main()

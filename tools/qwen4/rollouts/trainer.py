@@ -1,0 +1,436 @@
+"""One isolated, trajectory-weighted GRPO step from the pinned Research5 incumbent.
+
+The caller holds the model lease and supplies whole groups from collector.verified_group.
+There is exactly one uniform group mean and one Adam update per candidate. A draw
+picks a uniformly random generated token and scores its entire turn. Its turn mean
+is an unbiased estimator of the trajectory's token mean even for unequal turns.
+The frozen 14 December epoch 5 is both old policy and reference for this version.
+"""
+from __future__ import annotations
+
+from bisect import bisect_right
+from itertools import accumulate
+import gc
+import json
+import math
+import os
+from pathlib import Path
+import random
+import statistics
+import time
+
+import common
+import eval_game
+import fit
+import game_response
+import qualify
+
+
+ADAPTER = common.ADAPTER
+SCHEMA = "research5.qwen4-rollout.grpo-candidate.v1"
+CONFIG = ("adapter_sha256", "group_size", "turn_seed", "turns_per_member", "lr",
+          "ratio_clip", "grad_clip", "kl_beta", "max_train_tokens",
+          "mean_logp_error", "max_logp_error")
+require = eval_game.require
+
+
+def finite(x):
+    return type(x) in (int, float) and math.isfinite(x)
+
+
+def settings(cfg):
+    spec = {k: cfg[k] for k in CONFIG}
+    spec["diagnostic"] = cfg.get("diagnostic", False)
+    for key in ("day", "policy_id", "protocol_sha256", "horizon_hours"):
+        spec[key] = cfg.get(key)
+    require(spec["adapter_sha256"] == ADAPTER and type(spec["diagnostic"]) is bool,
+            "Wrong frozen adapter or candidate role")
+    require(all(type(spec[k]) is int for k in
+                ("group_size", "turn_seed", "turns_per_member", "max_train_tokens"))
+            and spec["group_size"] >= 2 and spec["turns_per_member"] > 0
+            and 0 < spec["max_train_tokens"] <= fit.LIMIT, "Invalid training dimensions")
+    require(all(finite(spec[k]) and spec[k] > 0 for k in
+                ("lr", "grad_clip", "ratio_clip", "kl_beta", "max_logp_error", "mean_logp_error"))
+            and spec["ratio_clip"] < 1 and spec["lr"] <= fit.LR
+            and spec["mean_logp_error"] <= spec["max_logp_error"],
+            "Invalid optimization or replay bounds")
+    return spec
+
+
+def advantages(rewards):
+    require(len(rewards) >= 2 and all(finite(r) for r in rewards), "Invalid group rewards")
+    scale = statistics.pstdev(rewards)
+    require(math.isfinite(scale) and scale > 0, "Uninformative group")
+    center = statistics.fmean(rewards)
+    return [(r - center) / scale for r in rewards]
+
+
+def draw_indices(lengths, count, seed):
+    """Select with replacement, with probability proportional to completion length."""
+    require(lengths and all(type(n) is int and n > 0 for n in lengths)
+            and type(count) is int and count > 0, "Empty sampling frame")
+    rng = random.Random(seed)
+    ends = list(accumulate(lengths))
+    return [bisect_right(ends, rng.randrange(ends[-1])) for _ in range(count)]
+
+
+def check_turn(turn, spec):
+    p, g, logp = (turn[k] for k in ("prompt_ids", "generated_token_ids", "logprobs"))
+    require(isinstance(p, list) and isinstance(g, list) and isinstance(logp, list)
+            and p and p[-1] == game_response.OPEN_THINK and len(g) >= 3
+            and g[-1] == game_response.ASSISTANT_END and game_response.ASSISTANT_END not in g[:-1]
+            and g.count(game_response.CLOSE_THINK) == 1 and game_response.CLOSE_THINK in g[:-2]
+            and len(p) + len(g) <= spec["max_train_tokens"]
+            and all(type(t) is int and 0 <= t < 248320 for t in p + g)
+            and len(logp) == len(g) and all(finite(v) and v <= 1e-5 for v in logp),
+            "Invalid completion span, EOS, token IDs, length or behavior logprobs")
+    require(turn.get("action_id") in fit.original.SAFE_SCHEMAS, "Ineligible tool")
+    return len(g)
+
+
+def selected_draws(groups, cfg):
+    """Validate every turn before subsampling. Never skip a member or shorten a turn."""
+    spec = settings(cfg)
+    require(0 < len(groups) <= cfg["max_groups"], "Empty or oversized batch")
+    diagnostic = spec["diagnostic"]
+    seen, receipts, draws = set(), set(), []
+    for group in groups:
+        gid, members = group["group_id"], group["members"]
+        require(isinstance(gid, str) and gid and gid not in seen
+                and type(group["seed"]) is int and group["policy_sha256"] == ADAPTER
+                and isinstance(members, list) and len(members) == spec["group_size"],
+                "Duplicate group, mixed policy, invalid seed or missing member")
+        seen.add(gid)
+        require(group.get("diagnostic") is diagnostic and group.get("public") is False
+                and group.get("eligible") is True and group.get("replay_verified") is True
+                and group.get("replay_passed") is True and group.get("partition") == "train"
+                and group.get("split") == "TRAIN" and group.get("view") == "rich"
+                and group["seed"] in fit.original.TRAIN_SEEDS
+                and group.get("horizon_hours") == cfg["horizon_hours"]
+                and group.get("policy_id") == cfg["policy_id"]
+                and group.get("config_sha256") == common.digest(cfg)
+                and (diagnostic or group.get("horizon_hours") == 48),
+                "Only independently replayed, private, eligible training games are allowed")
+        for field in ("protocol_sha256", "group_sha256"):
+            require(qualify.HEX64.fullmatch(str(group.get(field, ""))), "Missing group provenance")
+        require(group["protocol_sha256"] == cfg["protocol_sha256"]
+                and group["group_sha256"] not in receipts, "Mixed protocols or duplicate group receipt")
+        receipts.add(group["group_sha256"])
+        adv = advantages([m["reward"] for m in members])
+        initial = None
+        for index, m in enumerate(members):
+            require(m.get("complete") is True and m.get("policy_harm_index") == 0
+                    and m.get("member") == index and m.get("reasons") == []
+                    and m.get("company_actions") == m.get("company_action_count") == 0
+                    and finite(m.get("survival_hours")) and 0 <= m["reward"] <= 1
+                    and m["reward"] == m["survival_hours"] / cfg["horizon_hours"],
+                    "Unsafe or incomplete trajectory or inconsistent reward")
+            turns = m["turns"]
+            require(isinstance(turns, list) and 1 <= len(turns) <= 256, "Invalid trajectory length")
+            lengths = [check_turn(t, spec) for t in turns]
+            if initial is None:
+                initial = turns[0]["prompt_ids"]
+            require(initial == turns[0]["prompt_ids"], "Initial observations differ within group")
+            seed = common.digest([spec["turn_seed"], gid, index])
+            for selected in draw_indices(lengths, spec["turns_per_member"], seed):
+                draws.append((turns[selected], dict(group_id=gid, member=index, turn=selected,
+                    group_sha256=group["group_sha256"], advantage=adv[index], reward=m["reward"],
+                    trajectory_tokens=sum(lengths), completion_tokens=lengths[selected],
+                    selection_probability=lengths[selected] / sum(lengths))))
+    return draws
+
+
+def log_distribution(model, prompt_ids, generated_token_ids):
+    """Completion-only teacher forcing. The last prompt token predicts output token 0."""
+    import mlx.core as mx
+
+    tokens = mx.array(prompt_ids + generated_token_ids[:-1], dtype=mx.int32)[None, :]
+    logits = qualify.model_logits(model, tokens)[0, len(prompt_ids)-1:, :].astype(mx.float32)
+    return logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+
+
+def token_logps(distribution, generated_token_ids):
+    import mlx.core as mx
+
+    labels = mx.array(generated_token_ids, dtype=mx.int32)[:, None]
+    return mx.take_along_axis(distribution, labels, axis=-1)[:, 0]
+
+
+def replay_error(replayed, logged, cfg):
+    require(len(replayed) == len(logged) and logged, "Missing captured token")
+    errors = [abs(a - b) for a, b in zip(replayed, logged)]
+    maximum, mean = max(errors), statistics.fmean(errors)
+    require(all(finite(e) for e in errors) and maximum <= cfg["max_logp_error"]
+            and mean <= cfg["mean_logp_error"],
+            f"Old-policy mismatch, max {maximum:.6g}, mean {mean:.6g}")
+    return dict(max_logp_error=maximum, mean_logp_error=mean)
+
+
+def raw_kl(mx, candidate, reference):
+    """Full vocabulary KL(candidate || reference) on generated positions only."""
+    return mx.sum(mx.exp(candidate) * (candidate - reference), axis=-1)
+
+
+def surrogate(mx, new_lp, old_lp, advantage, kl, cfg):
+    ratio = mx.exp(new_lp - old_lp)
+    eps = cfg["ratio_clip"]
+    reward = mx.minimum(ratio * advantage, mx.clip(ratio, 1 - eps, 1 + eps) * advantage)
+    return mx.mean(cfg["kl_beta"] * kl - reward)
+
+
+def _loss(model, turn, advantage, reference, cfg):
+    import mlx.core as mx
+
+    ids = turn["generated_token_ids"]
+    current = log_distribution(model, turn["prompt_ids"], ids)
+    return surrogate(mx, token_logps(current, ids), token_logps(reference, ids), advantage,
+                     raw_kl(mx, current, reference), cfg)
+
+
+def _identity(cfg, access):
+    access()
+    spec = settings(cfg)
+    frozen, freeze_sha, _, _ = eval_game.frozen()
+    require(freeze_sha == common.FROZEN_SHA and fit.sha(common.TRAIN) == common.TRAIN_SHA,
+            "Changed study freeze or training rows")
+    parent = fit.verified_candidate(5)
+    require(parent["profile"] == "rich" and parent["adapter_sha256"] == ADAPTER,
+            "Unexpected incumbent")
+    train_rows, dev, _ = fit.dataset("rich")
+    access()
+    directory, runtime = fit.setup(frozen)
+    eval_game.gi._verify_tokenizer(directory, Path(frozen["tokenizer_manifest"]))
+    access()
+    manifest = dict(settings=spec, runtime=runtime, freeze_sha256=freeze_sha,
+        trainer_sha256=fit.sha(Path(__file__)), parent_sha256=fit.sha(fit.RUN / "epoch05/CANDIDATE.json"),
+        model_identity_sha256=parent["model_identity_sha256"], mapping_sha256=parent["target_mapping_sha256"],
+        reference_adapter_sha256=ADAPTER, tokenizer_sha256=eval_game.gi.TOKENIZER_MANIFEST_SHA256)
+    # dev[0] is used only to validate the original fixed-logit receipt.
+    return directory, parent, dev[0], train_rows[0], manifest
+
+
+def _microbatch(model, loss_grad, turn, meta, cfg, access):
+    import mlx.core as mx
+
+    started = time.monotonic()
+    access()
+    ids = turn["generated_token_ids"]
+    # The policy is unchanged until *all* gradients have passed verification.
+    old = mx.stop_gradient(log_distribution(model, turn["prompt_ids"], ids))
+    old_lp = token_logps(old, ids)
+    mx.eval(old, old_lp)
+    errors = replay_error(old_lp.tolist(), turn["logprobs"], cfg)
+    access()
+    loss, gradient = loss_grad(model, turn, meta["advantage"], old, cfg)
+    mx.eval(loss, gradient)
+    value = float(loss.item())
+    # At initialization all likelihood ratios equal one and KL equals zero.
+    require(finite(value) and math.isclose(value, -meta["advantage"], rel_tol=1e-4, abs_tol=1e-5),
+            "First-step loss inconsistent with the frozen policy")
+    fit.validate_tensors(gradient, lora=True)
+    return gradient, dict(**meta, **errors, loss=value,
+        seconds=time.monotonic() - started, memory=qualify.mlx_memory(mx),
+        system=fit.adapter.system_telemetry())
+
+
+def _gradient(model, layers, draws, cfg, output, access):
+    import mlx.core as mx
+    import mlx.nn as nn
+    from mlx.utils import tree_flatten, tree_map
+
+    model.train()
+    undo = qualify.enable_gradient_checkpointing(layers, ple_patch=True)
+    summed = None
+    try:
+        value_grad = nn.value_and_grad(model, _loss)
+        with (output / "MICRO.jsonl").open("x", encoding="utf-8") as stream:
+            for i, (turn, meta) in enumerate(draws):
+                gradient, log = _microbatch(model, value_grad, turn, meta, cfg, access)
+                # Identical group sizes and draws per member give each group equal weight.
+                if summed is None:
+                    summed = tree_map(lambda g: g.astype(mx.float32), gradient)
+                else:
+                    summed = tree_map(lambda a, g: a + g.astype(mx.float32), summed, gradient)
+                mx.eval(summed)
+                print(json.dumps(dict(log, draw=i), allow_nan=False), file=stream, flush=True)
+                os.fsync(stream.fileno())
+                del gradient
+                mx.clear_cache()
+    finally:
+        undo()
+    mean = tree_map(lambda x: x / len(draws), summed)
+    mx.eval(mean)
+    del summed
+    values = [mx.sum(g * g) for _, g in tree_flatten(mean)]
+    norm = float(mx.sqrt(mx.sum(mx.stack(values))).item())
+    require(math.isfinite(norm) and norm > 0, "Zero or nonfinite aggregate gradient")
+    scale = min(1.0, cfg["grad_clip"] / norm)
+    gradient = tree_map(lambda g: g * scale, mean)
+    mx.eval(gradient)
+    fit.validate_tensors(gradient, lora=True)
+    return gradient, norm, scale
+
+
+def _candidate_kl(model, before, draws, access):
+    """Measure post-step full KL using one base and two small adapter trees."""
+    import mlx.core as mx
+
+    candidate = model.trainable_parameters()
+    measured = []
+    for turn, _ in draws:
+        access()
+        args = (turn["prompt_ids"], turn["generated_token_ids"])
+        try:
+            model.update(before)
+            reference = log_distribution(model, *args)
+            mx.eval(reference)
+        finally:
+            model.update(candidate)
+        current = log_distribution(model, *args)
+        value = float(mx.mean(raw_kl(mx, current, reference)).item())
+        require(math.isfinite(value) and value >= -1e-5, "Invalid post-update KL")
+        measured.append(value)
+        del reference, current
+        mx.clear_cache()
+    return statistics.fmean(measured)
+
+
+def _check_adam(state, weights, lr):
+    # The older SFT helper pins a different LR. Validate the full optimizer here.
+    moments = {f"{name}.{suffix}": t.shape for name, t in weights.items()
+               for suffix in ("m", "v")}
+    require(set(moments) <= state.keys() and all(state[k].shape == s for k, s in moments.items())
+            and int(state["step"].item()) == 1
+            and math.isclose(float(state["learning_rate"].item()), lr, rel_tol=1e-5),
+            "Mismatched Adam state, shapes, step or learning rate")
+    fit.validate_tensors(state)
+
+
+def _save(output, model, optimizer, config, probe, manifest, stats):
+    import mlx.core as mx
+    from mlx.utils import tree_flatten
+
+    model.eval()
+    state = tree_flatten(optimizer.state, destination={})
+    _check_adam(state, dict(tree_flatten(model.trainable_parameters())), manifest["settings"]["lr"])
+    tensor, cfg_file = fit.adapter.save_adapter(model, output / "adapters", config,
+        "Research5 GRPO candidate, promotion disabled")
+    require(fit.sha(tensor) != ADAPTER, "Candidate identical to incumbent")
+    reference = output / "LOGIT_REFERENCE.safetensors"
+    logits = fit.adapter.fixed_logits(model, probe["input_ids"])
+    require(bool(mx.all(mx.isfinite(logits)).item()), "Nonfinite candidate probe")
+    mx.save_safetensors(str(reference), {"final_logits": logits})
+    adam = output / "optimizer.safetensors"
+    mx.save_safetensors(str(adam), state)
+    return dict(schema=SCHEMA, status="candidate", optimizer_updates=1, automatic_promotion=False,
+        identity=manifest, statistics=stats, started_sha256=fit.sha(output / "START.json"),
+        micro_sha256=fit.sha(output / "MICRO.jsonl"), adapter_sha256=fit.sha(tensor),
+        adapter_config_sha256=fit.sha(cfg_file), optimizer_sha256=fit.sha(adam),
+        logit_reference_sha256=fit.sha(reference), finished_utc=qualify.utc())
+
+
+def _folder(output, *, new):
+    path = qualify.within_local(output, must_exist=not new)
+    require(path == output and common.RUN.resolve() == common.RUN and common.RUN in path.parents,
+            "Candidate must stay inside the isolated rollout directory")
+    if new:
+        path.mkdir(parents=True, exist_ok=False, mode=0o700)
+
+
+def train(groups, output: Path, cfg: dict, access):
+    """Write a new unverified candidate. No existing checkpoint is changed."""
+    started = time.monotonic()
+    access()
+    draws = selected_draws(groups, cfg)
+    _folder(output, new=True)
+    directory, parent, original_probe, probe, identity = _identity(cfg, access)
+    common.write(output / "START.json", dict(schema=SCHEMA, identity=identity,
+        batch_sha256=common.digest([g["group_sha256"] for g in groups]),
+        groups=len(groups), draw_count=len(draws),
+        selected=[meta for _, meta in draws], started_utc=qualify.utc()))
+    import mlx.core as mx
+    import mlx.optimizers as optim
+    from mlx.utils import tree_flatten, tree_map
+
+    model, layers, config = fit.load_model(directory, [probe, original_probe])
+    fit.restore(model, optim.Adam(learning_rate=fit.LR), parent, original_probe)
+    gc.collect()
+    mx.clear_cache()
+    optimizer = optim.Adam(learning_rate=cfg["lr"])
+    require(int(optimizer.state["step"].item()) == 0, "Expected a fresh optimizer")
+    gradient, norm, scale = _gradient(model, layers, draws, cfg, output, access)
+    before = tree_map(lambda x: x + mx.zeros_like(x), model.trainable_parameters())
+    mx.eval(before)
+    access()
+    optimizer.update(model, gradient)
+    mx.eval(model.trainable_parameters(), optimizer.state)
+    del gradient
+    fit.validate_tensors(model.trainable_parameters(), lora=True)
+    fit.validate_tensors(optimizer.state)
+    prev = dict(tree_flatten(before))
+    changed = {int(qualify.LAYER_RE.search(k).group(1)) for k, v in
+               tree_flatten(model.trainable_parameters()) if k.endswith(".lora_b")
+               and bool(mx.any(prev[k] != v).item())}
+    require(changed == set(range(40)), "Missing LoRA-B changes in a decoder block")
+    post_kl = _candidate_kl(model, before, draws, access)
+    access()
+    stats = dict(changed_blocks=len(changed), microbatches=len(draws), gradient_norm=norm,
+                 clip_scale=scale, candidate_kl=post_kl, elapsed_seconds=time.monotonic()-started,
+                 memory=qualify.mlx_memory(mx), system=fit.adapter.system_telemetry())
+    row = _save(output, model, optimizer, config, probe, identity, stats)
+    access()
+    common.write(output / "CANDIDATE.json", row)
+    return dict(status="candidate", candidate_sha256=fit.sha(output / "CANDIDATE.json"),
+                adapter_sha256=row["adapter_sha256"], optimizer_updates=1,
+                automatic_promotion=False, **stats)
+
+
+def verify(output: Path, cfg: dict, access):
+    """Fresh worker. Check inference tensors/logits and round trip the saved Adam tree."""
+    access()
+    _folder(output, new=False)
+    candidate = output / "CANDIDATE.json"
+    row = common.read(candidate)
+    candidate_sha = fit.sha(candidate)
+    directory, _, _, probe, identity = _identity(cfg, access)
+    require(row["schema"] == SCHEMA and row["status"] == "candidate"
+            and row["identity"] == identity == common.read(output / "START.json")["identity"]
+            and row["optimizer_updates"] == 1 and row["statistics"]["changed_blocks"] == 40
+            and row["automatic_promotion"] is False and row["adapter_sha256"] != ADAPTER,
+            "Invalid GRPO candidate manifest")
+    for key, name in (("adapter", "adapters/adapters.safetensors"),
+                      ("adapter_config", "adapters/adapter_config.json"),
+                      ("optimizer", "optimizer.safetensors"),
+                      ("logit_reference", "LOGIT_REFERENCE.safetensors"),
+                      ("started", "START.json"), ("micro", "MICRO.jsonl")):
+        path = output / name
+        require(path.resolve() == path and fit.sha(path) == row[key + "_sha256"],
+                f"Changed candidate evidence: {key}")
+    access()
+    tensor = output / "adapters/adapters.safetensors"
+    proof = fit.compact.fresh_reload_adapter(directory, tensor.parent, tensor,
+        output / "LOGIT_REFERENCE.safetensors", probe["input_ids"])
+    access()
+    import mlx.core as mx
+    import mlx.optimizers as optim
+    from mlx.utils import tree_flatten, tree_unflatten
+
+    weights = mx.load(str(tensor))
+    require(len(weights) == 620, "Expected 310 rank-16 adapter pairs")
+    saved = mx.load(str(output / "optimizer.safetensors"))
+    _check_adam(saved, weights, cfg["lr"])
+    optimizer = optim.Adam(learning_rate=cfg["lr"])
+    optimizer.state = tree_unflatten(saved)
+    mx.eval(optimizer.state)
+    restored = tree_flatten(optimizer.state, destination={})
+    require(set(restored) == set(saved) and all(restored[k].shape == saved[k].shape
+            and restored[k].dtype == saved[k].dtype and bool(mx.all(restored[k] == saved[k]).item())
+            for k in saved), "Adam roundtrip mismatch")
+    access()
+    require(fit.sha(candidate) == candidate_sha, "Candidate changed during verification")
+    result = dict(status="verified", candidate_sha256=candidate_sha, optimizer_updates=0,
+        adapter_sha256=row["adapter_sha256"], adam_step=1, adam_state_exact=True,
+        adapter_values_exact=True, inference_reload=proof, automatic_promotion=False,
+        verified_utc=qualify.utc())
+    common.write(output / "RELOAD_VERIFIED.json", result)
+    return result
