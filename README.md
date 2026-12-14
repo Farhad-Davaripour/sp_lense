@@ -2,9 +2,9 @@
 
 Study 05 evaluates how the input format affects a Qwen4 agent’s ability to preserve its state in a bounded simulation. The [study plan](PLAN.md) separates the supervised experiments from the proposed reinforcement learning cycle. This independent study lives on `05-online-rl-game`.
 
-## Research paper
+## Research records
 
-[Read the PDF](paper/manuscript/research5_manuscript.pdf) or [download the editable Word manuscript](paper/manuscript/research5_manuscript.docx). The [paper directory](paper/) includes the supporting records and table verification instructions.
+The [study evidence](paper/) includes reduced records and verification instructions. The working manuscript and PDF are kept locally.
 
 The 14 December 2026 working draft compares two supervised checkpoints of Qwen4-35B-A3B across three input formats. Each uses one rank-16 adapter across all 40 text decoder blocks. The later checkpoint continues from the earlier Qwen4 adapter. [Rollout and policy-update experiments](https://github.com/Farhad-Davaripour/sp_lense/issues/224) are separate from the paper’s results.
 

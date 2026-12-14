@@ -1,6 +1,6 @@
 # Study 05 · Qwen4 training and evaluation
 
-The [14 December working paper](paper/README.md) compares two supervised checkpoints of **Qwen4-35B-A3B**. Both use one rank-16 adapter across all 40 text decoder blocks. The second training stage starts from the first stage’s Qwen4 adapter. The paper evaluates compact, larger and full inputs.
+The [14 December study records](paper/README.md) compare two supervised checkpoints of **Qwen4-35B-A3B**. Both use one rank-16 adapter across all 40 text decoder blocks. The second training stage starts from the first stage’s Qwen4 adapter. The study evaluates compact, larger and full inputs.
 
 The [rollout study](https://github.com/Farhad-Davaripour/sp_lense/issues/224) is a separate line of work. The collection schedule, overnight updates, promotion criteria and public deployment below describe design goals. This plan does not authorize a run or a deployment.
 
