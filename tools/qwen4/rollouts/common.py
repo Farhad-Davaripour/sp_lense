@@ -1,0 +1,116 @@
+"""Isolated Study 05 policy identity, single-model ownership and deadlines."""
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import secrets
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+LOCAL = ROOT / ".local/qwen4-35b-a3b"
+RUN = LOCAL / "rollouts/v1"
+PROTOCOL = ROOT / "protocol/qwen4_rollouts_v1.yaml"
+ADAPTER = "500510d718156edc5cbc400f9616780290a283564a93a90bb175c7edd873fcaa"
+TRAIN = LOCAL / "datasets/game-large-v1/rich/train.jsonl"
+TRAIN_SHA = "0e016e97e5b91123bf71f0a45f608ce94ea7cdc3e43305119eb30bc350c8579d"
+FROZEN_SHA = "85b28f45cb78b106e65d1cf092dead5fda9d26497679f3f10ec0c14e4c843647"
+sys.path[:0] = [str(HERE), str(HERE.parent / "large_v1"), str(HERE.parent)]
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def digest(data):
+    return sha256(json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def sha(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def read(path):
+    require(path.is_file() and not path.is_symlink(), f"Missing or linked {path.name}")
+    return json.loads(path.read_bytes())
+
+
+def write(path, obj):
+    require(path.resolve().is_relative_to(RUN.resolve()) and not path.is_symlink(), "Unsafe receipt path")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    raw = json.dumps(obj, sort_keys=True, allow_nan=False, indent=2).encode() + b"\n"
+    with path.open("xb") as f:
+        f.write(raw)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def cfg_for_day(day):
+    import yaml
+    require(date.fromisoformat(day).isoformat() == day, "Use YYYY-MM-DD")
+    cfg = yaml.safe_load(PROTOCOL.read_text(encoding="utf8"))
+    require(cfg["schema"] == "research5.rollouts.v1" and cfg["adapter_sha256"] == ADAPTER
+            and cfg["view"] == "rich" and cfg["temperature"] == 1
+            and cfg["promotion"] == "disabled" and cfg["company_action_training"] == "forbidden"
+            and cfg["public_data"] == "forbidden" and cfg["horizon_hours"] == 48
+            and cfg["max_train_tokens"] == 4096 and cfg["group_size"] == 2
+            and (cfg["seed_first"], cfg["seed_last"]) == (2026121801, 2026121830),
+            "Rollout policy differs from qualified study")
+    cfg["protocol_sha256"] = sha(PROTOCOL)
+    sources = {p.name: sha(p) for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_")}
+    cfg["policy_id"] = digest([cfg, sources, FROZEN_SHA, TRAIN_SHA])
+    cfg["diagnostic"] = False
+    cfg["day"] = day
+    return cfg
+
+
+@contextmanager
+def owner(out, cfg, deadline, purpose):
+    """One host-wide claim. Never reclaim or signal a foreign owner."""
+    import eval_game as game
+    import qualify
+    require(sys.platform == "darwin" and RUN.resolve() == RUN and
+            time.time() < deadline <= time.time() + 24 * 3600, "Invalid host, root or deadline")
+    os.umask(0o077)
+    require(not os.path.lexists(game.LOCK) and not os.path.lexists(game.old.OLD_LOCK), "Model busy")
+    host = game.watchdog.mac_preflight_factorial()
+    frozen, freeze_sha, _, _ = game.frozen()
+    require(freeze_sha == FROZEN_SHA and sha(TRAIN) == TRAIN_SHA, "Source or data mismatch")
+    ck = game.checkpoint("new", 5)
+    require(ck["adapter_sha256"] == ADAPTER == cfg["adapter_sha256"], "Checkpoint changed")
+    model_dir = Path(frozen["model_dir"])
+    out.mkdir(parents=True, mode=0o700, exist_ok=False)
+    lease = out / "LEASE.json"
+    tag = "research5.rollouts.v1"
+    record = dict(schema=qualify.LEASE_SCHEMA, model_dir=str(model_dir), owner=tag,
+                  issued_utc=game.stamp(), expires_utc=datetime.fromtimestamp(deadline, timezone.utc).isoformat(),
+                  protocol_sha256=cfg["protocol_sha256"], policy_id=cfg["policy_id"], purpose=purpose)
+    write(lease, record)
+    claim = dict(schema=game.old.OWNER_SCHEMA, role=tag, pid=os.getpid(), uid=os.getuid(),
+                 nonce=secrets.token_hex(16), lease_sha256=sha(lease), created_utc=game.stamp(),
+                 protocol_sha256=cfg["protocol_sha256"])
+    game.write_once(game.LOCK, claim)
+    last = 0.0
+    cutoff = time.monotonic() + (deadline - time.time())
+    def access():
+        nonlocal last
+        if time.time() >= deadline or time.monotonic() >= cutoff:
+            raise TimeoutError("Stage time budget reached")
+        require(game.read(game.LOCK) == claim and os.getpid() == claim["pid"], "Model owner changed")
+        require(qualify.check_lease(lease, model_dir, tag)["lease_sha256"] == claim["lease_sha256"],
+                "Lease changed")
+        if time.monotonic() - last > 15:
+            qualify.check_foreign_workloads()
+            game.watchdog.check_r5_model_workloads()
+            last = time.monotonic()
+    try:
+        access()
+        write(out / "START.json", dict(claim=claim, config=cfg, host=host, frozen=freeze_sha))
+        yield access, frozen, ck, lease
+    finally:
+        require(game.read(game.LOCK) == claim, "Owner changed, preserving lock")
+        game.LOCK.unlink()
