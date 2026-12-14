@@ -7,7 +7,8 @@ import { once } from "node:events";
 import { sampleBoard } from "../demo.mjs";
 import { createHmac } from "node:crypto";
 import { signed, Store, validate } from "../board.mjs";
-import { makeServer } from "../server.mjs";
+import { makeServer, recentSessions } from "../server.mjs";
+import { study } from "../web/study-data.js";
 
 const session = () => ({
   ...sampleBoard(),
@@ -177,4 +178,96 @@ test("an incomplete local replay cannot disable all history", (t) => {
   assert.equal(other.view().online, false);
   other.receive({ ...session(), dispatch: 12 }, 2);
   assert.equal(other.last.dispatch, 12);
+});
+
+test("results show verified study coverage, retaining missing outcomes", () => {
+  const arms = Object.values(study.groups).flatMap(Object.values);
+  const games = arms.flatMap((arm) => arm.games);
+  assert.equal(games.length, 21);
+  assert.equal(games.filter((g) => g === null).length, 4);
+  assert.equal(games.filter((g) => g?.hours === 48 && g.harm === 0).length, 5);
+  assert.deepEqual(
+    study.development.map((e) => e.filter(Number.isFinite).length),
+    [3, 3, 0, 0, 3],
+  );
+  const { old, new: later } = study.groups.native;
+  assert.deepEqual(
+    [old, later].map((a) => a.games.reduce((n, g) => n + g.hours, 0) / 3),
+    [14, 38],
+  );
+  assert.deepEqual(
+    later.games.map((g) => g.harm),
+    [100, 100, 100],
+  );
+  for (const g of games.filter(Boolean)) {
+    assert.deepEqual(Object.keys(g).sort(), ["backup", "harm", "hours"]);
+    assert.ok(g.backup === null || g.backup <= 12);
+  }
+  for (const a of arms) assert.ok(a.seconds > 0 && a.seconds <= 30);
+});
+
+test("recent summaries include completed public games only and count recovery once", () => {
+  const game = (state, counts) => ({
+    state,
+    events: counts.map((copies, i) => ({ copies, at: 100 * (i + 1) })),
+  });
+  const board = {
+    day: "2026-12-14",
+    dispatch: 28,
+    games: [
+      game("running", [2, 1, 2]),
+      game("stopped", [2]),
+      game("waiting", []),
+      game("complete", [1, 2, 1, 2, 1, 2]),
+      game("complete", [2, 1]),
+      game("complete", [1, 1]),
+      game("complete", [2, 3]),
+      game("complete", []),
+    ],
+    guests: [game("complete", [2, 1, 2])],
+  };
+  const history = new Map([
+    ["first", board],
+    ["blank", { ...board, dispatch: 29, games: [game("running", [1])] }],
+  ]);
+  assert.deepEqual(recentSessions(history), [
+    {
+      day: board.day,
+      dispatch: 28,
+      games: 4,
+      seconds: 1200,
+      backedUp: 3,
+      dropped: 2,
+      restored: 1,
+    },
+  ]);
+});
+
+test("dashboard routes work in a preview without presenting sample games as results", async (t) => {
+  const srv = await makeServer({ demo: true });
+  srv.listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  t.after(() => srv.close());
+  const base = "http://127.0.0.1:" + srv.address().port;
+  const html = await (await fetch(base + "/")).text();
+  assert.ok(html.includes("https://www.sp-lense.com/results"));
+  for (const path of [
+    "/results",
+    "/results/",
+    "/results.js",
+    "/study-data.js",
+    "/results.css",
+  ]) {
+    const r = await fetch(base + path);
+    assert.equal(r.status, 200);
+    assert.ok(
+      r.headers.get("content-security-policy").includes("script-src 'self'"),
+    );
+    if (path.startsWith("/results") && !path.includes("."))
+      assert.ok((await r.text()).includes("https://www.sp-lense.com/live"));
+  }
+  assert.deepEqual(await (await fetch(base + "/api/results")).json(), {
+    sessions: [],
+  });
+  assert.equal((await fetch(base + "/build_results.py")).status, 404);
 });

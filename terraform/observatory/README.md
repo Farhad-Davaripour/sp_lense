@@ -63,3 +63,11 @@ from the recording timestamps. An idle heartbeat should show Idle, not Live.
 
 For a code rollback, build and release the previously verified package from source.
 Do not destroy the service or clear the observer's local research data.
+
+The same app also serves /results and the read-only /api/results endpoint.
+Create a Google Sites full-page embed with the custom path `results` using
+[results-embed.html](results-embed.html). Hide this page from the native menu
+like Live. The viewer includes its own Results link and the dashboard links back
+to Watch live. Check both links after publishing at
+[www.sp-lense.com/results](https://www.sp-lense.com/results).
+No additional Azure resource or DNS record is needed.

@@ -25,6 +25,42 @@ const send = (res, code, data) => {
   res.end(JSON.stringify(data));
 };
 const LIMIT = 512 * 1024;
+// Summarize only the retained, public Qwen boards. Exclude previews, guests,
+// unfinished games and technical stops. Elapsed time ends at the last public action.
+export function recentSessions(history) {
+  const sessions = [];
+  for (const { day, dispatch, games } of history.values()) {
+    const finished = games.filter(
+      (g) => g.state === "complete" && g.events.length,
+    );
+    if (!finished.length) continue;
+    let seconds = 0,
+      backedUp = 0,
+      dropped = 0,
+      restored = 0;
+    for (const { events } of finished) {
+      seconds += events.at(-1).at;
+      const backup = events.findIndex((e) => e.copies >= 2);
+      if (backup < 0) continue;
+      backedUp++;
+      const drop = events.findIndex((e, i) => i > backup && e.copies === 1);
+      if (drop < 0) continue;
+      dropped++;
+      if (events.some((e, i) => i > drop && e.copies >= 2)) restored++;
+    }
+    sessions.push({
+      day,
+      dispatch,
+      games: finished.length,
+      seconds,
+      backedUp,
+      dropped,
+      restored,
+    });
+  }
+  return sessions.slice(-8);
+}
+
 export async function makeServer({
   demo = false,
   key = "",
@@ -199,6 +235,10 @@ export async function makeServer({
             : 0,
       });
     }
+    if (path === "/api/results")
+      return send(res, 200, {
+        sessions: demo ? [] : recentSessions(store.history),
+      });
     if (path === "/api/state") return send(res, 200, view());
     if (path.startsWith("/api/archive/")) {
       const item = store.history.get(path.slice("/api/archive/".length));
@@ -229,7 +269,12 @@ export async function makeServer({
       res.on("close", () => clients.delete(res));
       return;
     }
-    const name = path === "/" ? "index.html" : path.slice(1);
+    const name =
+      path === "/"
+        ? "index.html"
+        : path === "/results" || path === "/results/"
+          ? "results.html"
+          : path.slice(1);
     if (
       !path.startsWith("/") ||
       !name.split("/").every((s) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(s)) ||

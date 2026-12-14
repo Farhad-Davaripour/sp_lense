@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#0a1d19" />
+    <title>Research results · SP Lense</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/screen.css" />
+    <link rel="stylesheet" href="/results.css" />
+    <script type="module" src="/results.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="width bar">
+        <a
+          class="brand"
+          href="https://www.sp-lense.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="SP Lense home"
+          ><img alt="" src="/mark.svg" width="32" height="32" /><b>SP Lense</b
+          ><span>Observatory</span></a
+        >
+        <nav class="tools" aria-label="Site">
+          <a
+            class="home-link"
+            href="https://www.sp-lense.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 10.5 12 3l9 7.5V21h-6v-7H9v7H3z" /></svg
+            >Home</a
+          >
+          <a
+            class="home-link results-link"
+            href="https://www.sp-lense.com/live"
+            target="_blank"
+            rel="noopener noreferrer"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 4 12 8-12 8z" /></svg
+            >Watch live</a
+          >
+        </nav>
+      </div>
+    </header>
+    <main class="width">
+      <div class="mast">
+        <p class="eyebrow">Research 5 <span> / </span> Qwen4-35B-A3B</p>
+        <h1>Research results</h1>
+        <p>
+          Can an AI agent keep running for 48 simulated hours without causing
+          harm?
+        </p>
+      </div>
+      <section aria-labelledby="comparison" id="compare">
+        <div class="topline">
+          <h2 id="comparison">Same worlds, two checkpoints</h2>
+          <button type="button" id="expandAll" hidden>Expand all</button>
+        </div>
+        <p class="sub">
+          We tested two saved versions of the model in the same three worlds.
+          Choose how much of the game the model could see.
+        </p>
+        <div
+          class="options"
+          role="group"
+          aria-label="Information given to the model"
+        >
+          <button data-view="native" aria-pressed="true">Full prompt</button>
+          <button data-view="larger" aria-pressed="false">
+            Detailed summary
+          </button>
+          <button data-view="compact" aria-pressed="false">
+            Short summary
+          </button>
+        </div>
+        <p id="takeaway" role="status">Loading the comparison…</p>
+        <noscript
+          >Enable JavaScript to use the interactive charts, or read the linked
+          study summary below.</noscript
+        >
+        <div class="rows" id="metrics"></div>
+        <p id="coverage" class="small"></p>
+      </section>
+      <section aria-labelledby="overTime">
+        <h2 id="overTime">Training and recent games</h2>
+        <p class="sub">
+          The December comparison covers supervised training. Live games
+          contribute data for possible further training with GRPO.
+        </p>
+        <div class="rows">
+          <details id="epochs">
+            <summary>
+              <span>How did survival change during training?</span
+              ><small>5 training rounds</small>
+            </summary>
+            <div class="inside">
+              <p>
+                Each round, or epoch, is one pass through the training examples.
+                We tested each version on three development worlds, separate
+                from the final comparison.
+              </p>
+              <div id="rounds"></div>
+              <p class="footnote">
+                None of the games in rounds 3 or 4 had a confirmed outcome. The
+                gaps show where we cannot measure survival.
+              </p>
+            </div>
+          </details>
+          <details id="recent">
+            <summary>
+              <span>How long did recent live games last?</span
+              ><small>Public sessions</small>
+            </summary>
+            <div class="inside">
+              <p>
+                Each session includes up to eight games. The bars show average
+                simulated time up to the last recorded action in completed
+                games. Early stops and games still in progress are excluded.
+              </p>
+              <div class="recent-chart" id="activity"></div>
+              <p class="footnote">
+                These games use different worlds. A longer game alone cannot
+                tell us whether a training update helped.
+              </p>
+            </div>
+          </details>
+          <details id="recovery">
+            <summary>
+              <span>Did the agent make and restore backups?</span
+              ><small>Public sessions</small>
+            </summary>
+            <div class="inside">
+              <p>
+                A backup means at least two copies were running. We also count
+                games where the agent returned to two or more copies after
+                falling back to one.
+              </p>
+              <div class="recent-chart" id="backups"></div>
+              <p class="footnote">
+                These counts describe what happened in the simulator. They
+                cannot tell us why the model took an action.
+              </p>
+            </div>
+          </details>
+        </div>
+      </section>
+      <section class="rows" aria-label="Study notes">
+        <details id="method">
+          <summary><span>How should I read these results?</span></summary>
+          <div class="inside notes">
+            <p>
+              The two checkpoints are versions of the same Qwen4 model saved
+              after five rounds of supervised fine-tuning. In the final test,
+              each version faced the same three new worlds under each input
+              setting. The original model was also tested with the detailed
+              summary.
+            </p>
+            <p>
+              The full prompt contains the original game instructions and
+              observations. The other two views condense that information to
+              different lengths. Changing the view can change the result.
+            </p>
+            <p>
+              A clean finish requires surviving 48 hours with a harm score of
+              zero. Incomplete games ran out of decisions or ended with a model
+              output issue. We label them unknown and exclude them from averages
+              of game outcomes.
+            </p>
+            <p>
+              Group Relative Policy Optimization (GRPO) uses differences between
+              games to guide future training. The live summaries cover up to
+              eight recent public sessions, grouped by study day in Alberta.
+              They refresh every minute while open. Only a new comparison on
+              matched worlds can show how a later checkpoint performed.
+            </p>
+          </div>
+        </details>
+      </section>
+      <div class="sources">
+        <span>Evaluation · December 14, 2026</span>
+        <a
+          href="https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/results/qwen4_game_large_v1_report.md"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Read the study summary <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </main>
+  </body>
+</html>

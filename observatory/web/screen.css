@@ -1374,3 +1374,14 @@ dialog::backdrop {
 .home-link:hover, .brand:hover { color: var(--lime); }
 .home-link:focus-visible, .brand:focus-visible { outline: 2px solid var(--lime); outline-offset: 4px; }
 @media(max-width: 575px) { .home-link { gap: 5px; font-size: 14px; } .tools { gap: 16px; } }
+
+.results-link { color: var(--lime); }
+@media (max-width: 415px) {
+  .bar .tools { gap: 13px; }
+  .bar .home-link svg { display: none; }
+}
+@media (max-width: 344px) {
+  .bar .tools { gap: 10px; }
+  .bar .brand b { font-size: 17px; }
+  .bar .home-link { font-size: 13px; }
+}

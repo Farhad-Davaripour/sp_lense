@@ -10,6 +10,10 @@ DEST = BASE.parent / ".local" / "arctic-relay.zip"
 APP = ("server.mjs", "board.mjs", "package.json")
 FILES = (
     "index.html",
+    "results.html",
+    "results.css",
+    "results.js",
+    "study-data.js",
     "screen.css",
     "mark.svg",
     "watch.js",

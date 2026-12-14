@@ -101,3 +101,28 @@ Do not enable paid fallback or treat a notification of past credit as remaining 
 See [the Free F1 deployment](../terraform/observatory/README.md). The site package
 is created by an explicit path allowlist. Keep the protected Terraform state, saved
 plans and provider credentials out of Git.
+
+## Public results
+
+[Research results](https://www.sp-lense.com/results) is linked from the live header.
+Its charts start collapsed. The three inputs compare the same two supervised
+checkpoints on three held-out worlds. The detailed summary also has a base-model
+arm. Eventual online training should be measured separately on matched worlds.
+Development games stay in the five-epoch panel. Missing outcomes remain unknown.
+Request times use all measured requests, including those from incomplete runs.
+
+The committed web/study-data.js contains numerical measurements only. To check
+it, use a checkout with study commit 330c5d8adc2de7024ca4d3c0c37fa1f8d523557b
+available locally. Run `python -B observatory/build_results.py --check` from
+the repository root. Omit `--check` to regenerate the file. Both input files
+are identified by pinned SHA-256 digests. Review the numbers, dates, chart
+scales, narrative and report link together before changing the source study.
+No repository credentials or study files are needed by the deployed service.
+
+GET /api/results projects just the count of completed games, elapsed seconds
+through the final visible actions, and backup and recovery counts per session.
+The source is the same eight-session public Qwen replay window as Watch live.
+Samples, guest games, interrupted games and unfinished games are excluded. This
+is a rolling description of play. It carries no optimizer or promotion claim.
+The page polls once per minute only while a recent-games panel is open and
+visible. It makes no calls to the research machine.
