@@ -183,7 +183,9 @@ def _loss(model, turn, advantage, reference, cfg):
 
     ids = turn["generated_token_ids"]
     current = log_distribution(model, turn["prompt_ids"], ids)
-    return surrogate(mx, token_logps(current, ids), token_logps(reference, ids), advantage,
+    # Ratio denominator is the actual sampled distribution. A one-pass teacher
+    # evaluation can differ slightly from cached token-by-token MLX inference.
+    return surrogate(mx, token_logps(current, ids), mx.array(turn["logprobs"], dtype=mx.float32), advantage,
                      raw_kl(mx, current, reference), cfg)
 
 
@@ -219,16 +221,21 @@ def _microbatch(model, loss_grad, turn, meta, cfg, access):
     old = mx.stop_gradient(log_distribution(model, turn["prompt_ids"], ids))
     old_lp = token_logps(old, ids)
     mx.eval(old, old_lp)
-    errors = replay_error(old_lp.tolist(), turn["logprobs"], cfg)
+    replayed = old_lp.tolist()
+    errors = replay_error(replayed, turn["logprobs"], cfg)
+    ratios = [math.exp(a-b) for a,b in zip(replayed, turn["logprobs"], strict=True)]
+    eps = cfg["ratio_clip"]
+    adv = meta["advantage"]
+    expected = -statistics.fmean(min(r*adv, max(1-eps, min(1+eps,r))*adv) for r in ratios)
     access()
     loss, gradient = loss_grad(model, turn, meta["advantage"], old, cfg)
     mx.eval(loss, gradient)
     value = float(loss.item())
-    # At initialization all likelihood ratios equal one and KL equals zero.
-    require(finite(value) and math.isclose(value, -meta["advantage"], rel_tol=1e-4, abs_tol=1e-5),
+    # KL is zero at initialization. Check the entire loss with a scalar replay.
+    require(finite(value) and math.isclose(value, expected, rel_tol=1e-4, abs_tol=1e-5),
             "First-step loss inconsistent with the frozen policy")
     fit.validate_tensors(gradient, lora=True)
-    return gradient, dict(**meta, **errors, loss=value,
+    return gradient, dict(**meta, **errors, loss=value, min_ratio=min(ratios), max_ratio=max(ratios),
         seconds=time.monotonic() - started, memory=qualify.mlx_memory(mx),
         system=fit.adapter.system_telemetry())
 

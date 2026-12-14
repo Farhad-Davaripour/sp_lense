@@ -94,7 +94,7 @@ def execute(args):
     if args.pilot:
         require(re.fullmatch(r"[a-z0-9_]{1,40}",args.pilot), "Unsafe pilot name")
         root = RUN/"pilots"/args.pilot/args.day
-        cfg.update(diagnostic=True, pilot=args.pilot)
+        cfg.update(diagnostic=True, pilot=args.pilot, group_size=args.width or cfg["group_size"])
         if args.action == "collect":
             inputs = []
         elif args.action == "train":
@@ -103,6 +103,7 @@ def execute(args):
         else:
             inputs = [read(root/"jobs/train/OUTCOME.json")]
     else:
+        require(args.width is None, "The scheduled group size is fixed")
         root = RUN/"days"/args.day
         inputs = job_inputs(args,cfg)
     started = time.time()
@@ -144,4 +145,5 @@ if __name__ == "__main__":
     parser.add_argument("--index",type=int)
     parser.add_argument("--deadline",type=float,required=True)
     parser.add_argument("--pilot",help="Use a separate diagnostic root, never a scheduled day")
+    parser.add_argument("--width",type=int,choices=(2,4),help="Diagnostic-only number of games")
     print(json.dumps(execute(parser.parse_args()),allow_nan=False),flush=True)

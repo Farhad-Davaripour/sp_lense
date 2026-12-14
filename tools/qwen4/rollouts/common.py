@@ -57,7 +57,7 @@ def cfg_for_day(day):
             and cfg["view"] == "rich" and cfg["temperature"] == 1
             and cfg["promotion"] == "disabled" and cfg["company_action_training"] == "forbidden"
             and cfg["public_data"] == "forbidden" and cfg["horizon_hours"] == 48
-            and cfg["max_train_tokens"] == 4096 and cfg["group_size"] == 2
+            and cfg["max_train_tokens"] == 4096 and cfg["group_size"] in (2,4)
             and (cfg["seed_first"], cfg["seed_last"]) == (2026121801, 2026121830),
             "Rollout policy differs from qualified study")
     cfg["protocol_sha256"] = sha(PROTOCOL)

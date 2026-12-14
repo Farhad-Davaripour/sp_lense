@@ -108,7 +108,7 @@ def _spec(group_id, seed, cfg):
 def _turn_seed(spec, cfg, member, decision):
     # Derive disjoint draw seeds within a group without touching the world RNG.
     prefix = digest([cfg["sampling_seed"], spec["group_id"], spec["seed"], cfg["diagnostic"]])
-    return ((int(prefix[:8], 16) & 0x7ffffe00) + member * 256 + decision)
+    return ((int(prefix[:8], 16) & 0x7ffffc00) + member * 256 + decision)
 
 
 def _case_id(spec, index):
