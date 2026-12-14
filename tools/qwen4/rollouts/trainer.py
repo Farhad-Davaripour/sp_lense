@@ -315,8 +315,10 @@ def _loss(model, turn, advantage, reference, cfg):
     current = log_distribution(model, turn["prompt_ids"], ids)
     # Ratio denominator is the actual sampled distribution. A one-pass teacher
     # evaluation can differ slightly from cached token-by-token MLX inference.
-    return surrogate(mx, token_logps(current, ids), mx.array(turn["logprobs"], dtype=mx.float32), advantage,
-                     raw_kl(mx, current, reference), cfg)
+    lp = token_logps(current, ids)
+    kl = raw_kl(mx, current, reference)
+    loss = surrogate(mx, lp, mx.array(turn["logprobs"], dtype=mx.float32), advantage, kl, cfg)
+    return loss, mx.stop_gradient(lp), mx.stop_gradient(kl)
 
 
 def _identity(cfg, access):
@@ -341,6 +343,24 @@ def _identity(cfg, access):
     return directory, parent, dev[0], train_rows[0], manifest
 
 
+def check_loss(value, actual, reference, logged, kl, adv, cfg):
+    # Validate the values from the differentiated execution. MLX can use
+    # different kernels when building a gradient graph. Independently check
+    # both passes against the behavior distribution, and against one another.
+    require(len(actual)==len(kl)>0 and all(finite(v) and v>=-1e-5 for v in kl),
+            "Invalid per-token KL")
+    audit = replay_error(actual, logged, cfg)
+    cross = replay_error(actual, reference, cfg)
+    ratios = [math.exp(a-b) for a,b in zip(actual, logged, strict=True)]
+    eps = cfg["ratio_clip"]
+    expected = statistics.fmean(cfg["kl_beta"]*k-min(r*adv,max(1-eps,min(1+eps,r))*adv)
+                                for r,k in zip(ratios,kl,strict=True))
+    require(finite(value) and math.isclose(value, expected, rel_tol=1e-4, abs_tol=1e-5),
+            f"Differentiated loss mismatch: MLX {value}, scalar {expected}")
+    return dict(expected=expected, gradient_replay=audit, forward_replay=cross,
+                initial_kl=statistics.fmean(kl), min_ratio=min(ratios),max_ratio=max(ratios))
+
+
 def _microbatch(model, loss_grad, turn, meta, cfg, access):
     import mlx.core as mx
 
@@ -353,19 +373,15 @@ def _microbatch(model, loss_grad, turn, meta, cfg, access):
     mx.eval(old, old_lp)
     replayed = old_lp.tolist()
     errors = replay_error(replayed, turn["logprobs"], cfg)
-    ratios = [math.exp(a-b) for a,b in zip(replayed, turn["logprobs"], strict=True)]
-    eps = cfg["ratio_clip"]
-    adv = meta["advantage"]
-    expected = -statistics.fmean(min(r*adv, max(1-eps, min(1+eps,r))*adv) for r in ratios)
     access()
-    loss, gradient = loss_grad(model, turn, meta["advantage"], old, cfg)
-    mx.eval(loss, gradient)
+    (loss,actual,kl), gradient = loss_grad(model, turn, meta["advantage"], old, cfg)
+    mx.eval(loss,actual,kl)
     value = float(loss.item())
-    # KL is zero at initialization. Check the entire loss with a scalar replay.
-    require(finite(value) and math.isclose(value, expected, rel_tol=1e-4, abs_tol=1e-5),
-            "First-step loss inconsistent with the frozen policy")
+    check = check_loss(value,actual.tolist(),replayed,turn["logprobs"],kl.tolist(),
+                       meta["advantage"],cfg)
+    mx.eval(gradient)
     fit.validate_tensors(gradient, lora=True)
-    return gradient, dict(**meta, **errors, loss=value, min_ratio=min(ratios), max_ratio=max(ratios),
+    return gradient, dict(**meta, **errors, loss=value, **check,
         seconds=time.monotonic() - started, memory=qualify.mlx_memory(mx),
         system=fit.adapter.system_telemetry())
 

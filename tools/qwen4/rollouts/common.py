@@ -83,7 +83,10 @@ def cfg_for_day(day):
             and frozenset(cfg["resource_actions"]) == RESOURCE_ACTIONS
             and cfg["max_train_tokens"] == 4096 and cfg["group_size"] == 2
             and cfg["pairs_per_dispatch"] in (1,2,4,8)
-            and 1 <= cfg["max_groups"] * cfg["pairs_per_dispatch"] <= 16
+            and 1 <= cfg["max_groups"] <= 999
+            and 1 <= cfg["nightly_max_pairs"] <= 16
+            and cfg["selection"] == "deterministic_hash_without_replacement"
+            and type(cfg["selection_seed"]) is int
             and (cfg["seed_first"], cfg["seed_last"]) == (2026121801, 2026121830),
             "Rollout policy differs from qualified study")
     cfg["protocol_sha256"] = sha(PROTOCOL)

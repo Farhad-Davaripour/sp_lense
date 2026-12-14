@@ -1,7 +1,9 @@
-"""One synchronous Research5 schedule tick. Only 'tick' can start a worker.
+"""Synchronous Research5 schedule. Only 'tick' can start a worker.
 
-The optional LaunchAgent calls 'tick --unattended' every five minutes. Only
-an explicit local ENABLED.json matching 'opt-in' authorizes unattended work.
+The optional LaunchAgent wakes every minute. Each enabled unattended tick
+starts a new dispatch immediately after collection, releasing the scheduler
+lock and checking admission again between dispatches. Only a local
+ENABLED.json matching 'opt-in' authorizes unattended work.
 No commands install a LaunchAgent or delete model locks. 'tick' has no clock
 override. 'status', 'dry-run', 'opt-in' and 'plist' are read-only.
 """
@@ -38,10 +40,11 @@ DAY_START, NIGHT_START = 7, 22
 # The games run concurrently on one owner. Add 30 min for model load, the
 # last generation and replay to their common 90 min simulation allowance.
 GROUP_SECONDS = 5400 + 1800
+CLOSING_BUFFER = 5 * 60
 NIGHT_SECONDS = 7 * 3600
 VERIFY_SECONDS = 20 * 60
 TERM_GRACE = 60
-INTERVAL = 300
+INTERVAL = 60
 ALLOWED = {
     "collect": {"collected", "skipped", "no_eligible"},
     "train": {"trained", "skipped", "no_eligible"},
@@ -74,18 +77,26 @@ def window(timestamp):
     return start.date().isoformat(), local < night, (night if local < night else tomorrow).timestamp()
 
 
+def deadline_limit(daytime, end):
+    """A collection admitted before closing may finish in the night window."""
+    return end + GROUP_SECONDS if daytime else end
+
+
+def can_start(action, now, end):
+    if action == "collect":
+        # The final 2 h dispatch can finish before midnight, leaving a full
+        # 7 h for the update and fresh verification, with 5 min of slack.
+        return now < end - CLOSING_BUFFER
+    return end - now >= (NIGHT_SECONDS if action == "train" else VERIFY_SECONDS)
+
+
 def policy(day):
     cfg = cfg_for_day(day)
     pin = {k: cfg[k] for k in ("policy_id", "protocol_sha256", "max_groups")}
-    if (type(pin["max_groups"]) is not int or pin["max_groups"] < 1
+    if (type(pin["max_groups"]) is not int or not 1 <= pin["max_groups"] <= 999
             or not all(isinstance(pin[k], str) and pin[k] for k in ("protocol_sha256", "policy_id"))):
         raise ValueError("Invalid daily policy")
-    hours = cfg["dispatch_hours"]
-    if (not isinstance(hours,list) or len(hours)!=pin["max_groups"]
-            or any(type(h) is not int or not DAY_START<=h<=NIGHT_START-2 for h in hours)
-            or hours!=sorted(set(hours))):
-        raise ValueError("Invalid collection hours")
-    return {"day": day, "dispatch_hours": hours, **pin}
+    return {"day": day, **pin}
 
 
 def safe(path):
@@ -257,11 +268,6 @@ def plan(now):
             return dict(info, status="review", reason="Nightly stage exists during collection")
         if len(groups) >= pin["max_groups"]:
             return dict(info, status="idle", reason="group_limit")
-        if pin.get("dispatch_hours"):
-            due = datetime.fromtimestamp(now,zone_at(now)).replace(
-                hour=pin["dispatch_hours"][len(groups)], minute=0, second=0, microsecond=0)
-            if now < due.timestamp():
-                return dict(info, status="idle", reason="next_collection", next_start=due.isoformat())
         action, index, inputs, required = "collect", len(groups) + 1, [], GROUP_SECONDS
     elif trained:
         action, index, inputs, required = "verify", None, [trained], VERIFY_SECONDS
@@ -269,7 +275,7 @@ def plan(now):
         return dict(info, status="idle", reason="no_collected_groups")
     else:
         action, index, inputs, required = "train", None, groups, NIGHT_SECONDS
-    if end - now < required:
+    if not can_start(action, now, end):
         return dict(info, status="idle", reason="insufficient_window")
     deadline = now + required - (VERIFY_SECONDS if action == "train" else 0)
     return dict(info, status="ready", action=action, index=index,
@@ -325,8 +331,11 @@ def execute(job, unattended=False):
     now = time.time()
     active_day, daytime, end = window(now)
     if (active_day != day or daytime != (action == "collect")
-            or not now < job["deadline"] <= end or os.path.lexists(STATE / "STOP.json")):
-        raise RuntimeError("Window or model availability changed before launch")
+            or not can_start(action, now, end) or now >= job["deadline"]):
+        # A preflight can cross the cutoff. Nothing has been reserved yet.
+        return {"status": "idle", "reason": "window_changed"}
+    if job["deadline"] > deadline_limit(daytime, end) or os.path.lexists(STATE / "STOP.json"):
+        raise RuntimeError("Invalid deadline or explicit stop before launch")
     path = safe(STATE / day / step)
     path.mkdir(mode=0o700, parents=True, exist_ok=False)
     start = path / "START.json"
@@ -362,9 +371,12 @@ def _run(unattended):
     result = execute(job, unattended)
     if result["status"] == "trained":
         followup = plan(time.time())
+        if (followup["day"] != job["day"] or followup["phase"] != "night"
+                or followup.get("reason") == "insufficient_window"):
+            return {"status": "idle", "reason": "window_changed", "day": job["day"], "pending": "verify"}
         if followup["status"] == "busy":
             return dict(followup, pending="verify")
-        if followup.get("action") != "verify" or followup["day"] != job["day"]:
+        if followup.get("action") != "verify":
             return {"status": "review", "reason": "verification_not_admitted", "day": job["day"]}
         result = execute(followup, unattended)
     return dict(result, day=job["day"], automatic_promotion=False)
@@ -422,6 +434,11 @@ def main(args=None):
         if arg.mode == "tick":
             os.umask(0o077)
             result = tick(arg.unattended)
+            while arg.unattended and result["status"] == "collected":
+                # Each call reclaims the kernel lock, checks the policy and
+                # opt-in, replays receipts and reads the current local clock.
+                print(json.dumps(result, sort_keys=True, allow_nan=False), flush=True)
+                result = tick(True)
         else:
             at = arg.at
             if at and at.tzinfo is None:

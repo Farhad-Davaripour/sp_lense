@@ -1,5 +1,5 @@
 """Model-free scheduling tests. No real worker or LaunchAgent is started."""
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -61,7 +61,7 @@ class ScheduleTests(unittest.TestCase):
         response = {"status": status}
         if status == "collected":
             response.update(eligible=self.eligible, group_sha256=argv[-3].zfill(64),
-                            groups=[dict(eligible=self.eligible), dict(eligible=False)])
+                            groups=[dict(eligible=self.eligible)] + [dict(eligible=False) for _ in range(3)])
         if status in ("trained", "verified"):
             response.update(candidate_sha256=self.verified_hash if stage == "verify" else "b" * 64)
         (folder / "stdout.log").write_text("startup\n" + json.dumps(response) + "\n")
@@ -78,7 +78,10 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(s.plan(self.at("06:59"))["day"], "2026-12-13")
         self.assertEqual(s.plan(self.at("07:00"))["action"], "collect")
         self.assertEqual(s.plan(self.at("20:00"))["deadline"], self.at("22:00"))
-        self.assertEqual(s.plan(self.at("20:00:01"))["reason"], "insufficient_window")
+        self.assertEqual(s.plan(self.at("21:54:59"))["deadline"], self.at("23:54:59"))
+        self.assertEqual(s.plan(self.at("21:55"))["reason"], "insufficient_window")
+        self.assertEqual(s.deadline_limit(True, self.at("22:00")), self.at("00:00", "2026-12-15"))
+        self.assertEqual(s.deadline_limit(False, self.at("07:00")), self.at("07:00"))
         self.assertEqual(s.plan(self.at("22:00"))["reason"], "no_collected_groups")
         self.tick()
         at_midnight = self.at("00:00", "2026-12-15")
@@ -94,7 +97,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.tick()["status"], "collected")
         state = self.tick()
         self.assertEqual(state["reason"], "group_limit")
-        self.assertEqual((state["dispatches"], state["collected"], state["eligible"]), (2, 4, 1))
+        self.assertEqual((state["dispatches"], state["collected"], state["eligible"]), (2, 8, 1))
         self.now = self.at("22:00")
         result = self.tick()
         self.assertEqual(result["status"], "verified")
@@ -109,12 +112,83 @@ class ScheduleTests(unittest.TestCase):
         checked = json.loads((self.state / self.day / "verify/START.json").read_bytes())["inputs"]
         self.assertEqual(checked[0]["candidate_sha256"], "b" * 64)
 
-    def test_dispatch_hours_do_not_release_all_games_at_dawn(self):
-        self.pin["dispatch_hours"]=[7,11]
-        self.assertEqual(self.tick()["status"],"collected")
-        self.assertEqual(self.tick()["reason"],"next_collection")
-        self.assertEqual(s.plan(self.at("10:59"))["reason"],"next_collection")
-        self.assertEqual(s.plan(self.at("11:00"))["index"],2)
+    def cli_tick(self, run, unattended):
+        trace = []
+        @contextmanager
+        def lock():
+            self.assertTrue(not trace or trace[-1] == "release")
+            trace.append("acquire")
+            try:
+                yield True
+            finally:
+                trace.append("release")
+        buff = io.StringIO()
+        with patch.object(s.sys, "platform", "darwin"), patch.object(s.os, "umask"), \
+             patch.object(s, "scheduler_lock", side_effect=lock), redirect_stdout(buff), \
+             patch.object(s, "supervise", side_effect=run), patch.object(s.time, "sleep") as sleep:
+            self.assertEqual(s.main(["tick", "--unattended"] if unattended else ["tick"]), 0)
+            sleep.assert_not_called()
+        self.assertEqual(trace, ["acquire", "release"] * (len(trace) // 2))
+        return [json.loads(line) for line in buff.getvalue().splitlines()], len(trace) // 2
+
+    def test_manual_tick_stops_after_one_dispatch(self):
+        replies, locks = self.cli_tick(self.worker, False)
+        self.assertEqual((len(replies), locks, self.calls), (1, 1, ["collect"]))
+        self.assertEqual(s.plan(self.now)["index"], 2)
+
+    def test_unattended_consecutive_dispatches_then_direct_night_handoff(self):
+        import worker
+        self.pin["max_groups"] = 999
+        self.state.mkdir()
+        s.save(self.state / "ENABLED.json", s.approval(self.pin))
+        self.now = self.at("21:30")
+        starts = []
+        def run(argv, folder, deadline):
+            args = SimpleNamespace(action=argv[3], day=argv[5], deadline=deadline,
+                                   index=int(argv[-3]) if argv[3]=="collect" else None)
+            worker.job_inputs(args, self.pin)
+            starts.append((args.index, self.now))
+            rc = self.worker(argv, folder, deadline)
+            if args.index == 1:
+                self.now = self.at("21:54:59")
+            elif args.index == 2:
+                self.now = deadline - 1
+            return rc
+        replies, locks = self.cli_tick(run, True)
+        self.assertEqual(locks, 3)
+        self.assertEqual([r["status"] for r in replies], ["collected", "collected", "verified"])
+        self.assertEqual(self.calls, ["collect", "collect", "train", "verify"])
+        self.assertEqual(starts[:3], [(1, self.at("21:30")), (2, self.at("21:54:59")),
+                                      (None, self.at("23:54:58"))])
+        self.assertEqual(self.tick()["status"], "closed")
+
+    def test_unattended_loop_honors_opt_out_after_dispatch(self):
+        self.state.mkdir()
+        marker = self.state / "ENABLED.json"
+        s.save(marker, s.approval(self.pin))
+        def run(argv, folder, deadline):
+            rc = self.worker(argv, folder, deadline)
+            marker.unlink()
+            return rc
+        replies, locks = self.cli_tick(run, True)
+        self.assertEqual(locks, 1)
+        self.assertEqual(self.calls, ["collect"])
+        self.assertEqual(replies[-1]["reason"], "unattended_disabled")
+
+    def test_preflight_crossing_boundary_never_reserves_or_stops(self):
+        self.now = self.at("21:54:59")
+        self.preflight.side_effect = lambda: setattr(self, "now", self.at("21:55:04"))
+        self.assertEqual(self.tick()["reason"], "window_changed")
+        self.assertFalse(self.calls)
+        self.assertFalse(self.state.exists())
+        self.preflight.side_effect = None
+        self.now = self.at("08:00")
+        self.tick()
+        self.now = self.at("23:59:59")
+        self.preflight.side_effect = lambda: setattr(self, "now", self.at("00:00:01", "2026-12-15"))
+        self.assertEqual(self.tick()["reason"], "window_changed")
+        self.assertFalse((self.state / self.day / "train").exists())
+        self.assertFalse((self.state / "STOP.json").exists())
 
     def test_worker_preflight_accepts_all_reserved_stages(self):
         import worker
@@ -193,8 +267,7 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             s.execute(job)
         self.now = self.at("22:10")
-        with self.assertRaises(RuntimeError):
-            s.execute(job)
+        self.assertEqual(s.execute(job)["reason"], "window_changed")
         self.assertEqual(self.calls, ["collect"])
 
     def test_legacy_and_foreign_locks_defer_without_a_reservation(self):
@@ -306,7 +379,7 @@ class ScheduleTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             s.main(["tick", "--at", "2026-12-14T10:00"])
         agent = plistlib.loads(s.agent_plist())
-        self.assertEqual(agent["StartInterval"], 300)
+        self.assertEqual(agent["StartInterval"], 60)
         self.assertEqual(agent["ProgramArguments"],
                          [sys.executable, "-B", str(s.HERE/"schedule.py"), "tick", "--unattended"])
         self.assertFalse(self.state.exists())

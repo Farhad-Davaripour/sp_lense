@@ -94,6 +94,20 @@ class TrainerChecks(unittest.TestCase):
             result = tr.surrogate(Scalar, math.log(ratio), 0, advantage, 0.5, cfg)
             self.assertAlmostEqual(result, expected + 0.01)
 
+    def test_scalar_loss_uses_differentiated_pass_and_checks_both_distributions(self):
+        logged=[-0.1,-2.0]
+        actual=[-0.1,-1.998]
+        kl=[0.00001,0.0]
+        loss=-(1+math.exp(0.002))/2+self.cfg["kl_beta"]*0.000005
+        result=tr.check_loss(loss,actual,logged,logged,kl,1.0,self.cfg)
+        self.assertAlmostEqual(result["expected"],loss)
+        with self.assertRaises(ValueError):
+            tr.check_loss(loss+.01,actual,logged,logged,kl,1.0,self.cfg)
+        with self.assertRaises(ValueError):
+            tr.check_loss(loss,actual,[-0.4,-2.0],logged,kl,1.0,self.cfg)
+        with self.assertRaises(ValueError):
+            tr.check_loss(loss,actual,logged,[-0.4,-2.0],kl,1.0,self.cfg)
+
     def test_parity_rejects_mismatch_and_nonfinite_values(self):
         cfg = dict(mean_logp_error=0.02, max_logp_error=0.15)
         self.assertEqual(tr.replay_error([-2], [-2], cfg)["mean_logp_error"], 0)

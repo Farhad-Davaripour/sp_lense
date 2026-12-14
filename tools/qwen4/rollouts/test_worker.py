@@ -43,10 +43,22 @@ class WorkerTests(unittest.TestCase):
     def test_seeds_in_train_only(self):
         cfg=common.cfg_for_day("2026-12-14")
         ids=[worker.identity(cfg["day"],i,cfg) for i in range(1,cfg["max_groups"]+1)]
-        self.assertEqual(len(set(s for _,s in ids)),len(ids))
+        self.assertEqual(len(set(s for _,s in ids)),30)
+        self.assertEqual(len(set(n for n,_ in ids)),len(ids))
+        self.assertEqual(len(set(s for _,s in ids[:30])),30)
         self.assertTrue(all(seed in collector.game.data.frozen.TRAIN_SEEDS for _,seed in ids))
         with self.assertRaises(ValueError):
             worker.identity(cfg["day"],0,cfg)
+
+    def test_nightly_selection_caps_whole_pairs_independently_of_input_order(self):
+        cfg=common.cfg_for_day("2026-12-14")
+        names=[worker.identity(cfg["day"],i,cfg)[0] for i in range(1,70)]
+        chosen=worker.nightly_ids(cfg,names)
+        self.assertEqual(len(chosen),cfg["nightly_max_pairs"])
+        self.assertEqual(chosen,worker.nightly_ids(cfg,names[::-1]))
+        self.assertEqual(set(worker.nightly_ids(cfg,names[:4])),set(names[:4]))
+        with self.assertRaises(ValueError):
+            worker.nightly_ids(cfg,names+[names[0]])
 
     def test_seal_confirms_receipt_and_never_replaces_it(self):
         cfg=common.cfg_for_day("2026-12-14")

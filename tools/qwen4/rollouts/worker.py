@@ -31,7 +31,7 @@ def job_inputs(args, cfg):
     pin = schedule.policy(day)
     require((day, daytime) == (args.day, args.action=="collect")
             and current["policy"] == pin and pin["policy_id"] == cfg["policy_id"]
-            and current["deadline"] == args.deadline <= end
+            and current["deadline"] == args.deadline <= schedule.deadline_limit(daytime,end)
             and (current["stage"],current["action"],current["index"]) == (stage,args.action,args.index)
             and current["command"] == schedule.argv(current)
             and not (folder / stage / "RECEIPT.json").exists(), "Invalid reservation")
@@ -89,8 +89,23 @@ def collect(root, cfg, index, handle):
                              decisions=[m["model_requests"] for m in r["members"]]) for r in summaries])
 
 
+def nightly_ids(cfg, eligible):
+    """Choose whole pairs by an immutable draw independent of trajectory outcomes."""
+    require(len(eligible)==len(set(eligible)), "Duplicate nightly pair")
+    return sorted(eligible,key=lambda gid: digest([cfg["selection_seed"],cfg["day"],gid]))[
+        :cfg["nightly_max_pairs"]]
+
+
 def seal(root, inputs, cfg, access):
     import collector
+    eligible = []
+    for i, row in enumerate(inputs,1):
+        if row["status"] != "collected":
+            continue
+        work = entries(root, cfg, i)
+        require(fingerprint(work)==row["group_sha256"], "Bad daytime receipt")
+        eligible.extend(gid for folder,gid,_ in work if read(folder/"GROUP.json").get("eligible") is True)
+    keep = set(nightly_ids(cfg, eligible))
     selected = []
     names = []
     for i, row in enumerate(inputs, 1):
@@ -100,21 +115,28 @@ def seal(root, inputs, cfg, access):
         work = entries(root, cfg, i)
         require(row["stage"] == schedule.stage_name("collect",i) and
                 fingerprint(work)==row["group_sha256"], "Dispatch changed")
-        count = len(selected)
+        count = 0
         for folder,group_id,seed in work:
             access()
             names.append(group_id)
             require(read(folder/"GROUP.json")["seed"]==seed, "Group seed changed")
             group = collector.verified_group(folder,cfg)
+            require((group is not None)==(group_id in eligible), "Replay changed eligibility")
             if group is not None:
+                count += 1
+                if group_id not in keep:
+                    continue
                 if cfg.get("arithmetic") == "wide_replay":
                     import reconstruct
                     reconstruct.attach(folder,group,cfg)
                 selected.append(group)
-        require((len(selected)>count) == row["eligible"], "Dispatch eligibility changed")
+        require(bool(count) == row["eligible"] and count==row.get("eligible_pairs",count),
+                "Dispatch eligibility changed")
     require(sorted(p.name for p in (root/"groups").iterdir()) == names, "Unexpected group directory")
     access()
+    require({g["group_id"] for g in selected} == keep, "Nightly selection changed")
     write(root/"SEALED.json", dict(inputs=inputs, policy_id=cfg["policy_id"],
+        ordered_eligible=eligible, deferred_no_training=sorted(set(eligible)-keep),
         selected=[g["group_sha256"] for g in selected], config_sha256=digest(cfg),
         diagnostic=cfg["diagnostic"], automatic_promotion=False))
     return selected

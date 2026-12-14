@@ -10,10 +10,12 @@ seed_first: 2026121801
 seed_last: 2026121830
 horizon_hours: 48
 group_size: 2
-# Each dispatch runs four matched pairs concurrently on one loaded model.
-max_groups: 4
+# Consecutive dispatches. 999 is the day/session ID format limit.
+max_groups: 999
 pairs_per_dispatch: 4
-dispatch_hours: [7, 11, 15, 19]
+nightly_max_pairs: 16
+selection_seed: 712252026
+selection: deterministic_hash_without_replacement
 max_decisions: 256
 max_seconds: 5400
 max_train_tokens: 4096
