@@ -1,35 +1,33 @@
-# Research5 plan: daily Game rollouts, nightly policy updates, public Game
+# Study 05 · Qwen4 training and evaluation
 
-**Status:** planning only, 2026-11-23. No R5 experiment, infrastructure, or service is authorized by this document. The local checkout is `C:\Users\farha\repos\Research5`, on independent branch `05-online-rl-game`, seeded from the shared `sp_lense` repository's `main` commit `328a523`. It is separate from the active `C:\Users\farha\repos\Research4` checkout. This study branch is not intended to merge into `main`.
+The [14 December working paper](paper/README.md) compares two supervised checkpoints of **Qwen4-35B-A3B**. Both use one rank-16 adapter across all 40 text decoder blocks. The second training stage starts from the first stage’s Qwen4 adapter. The paper evaluates compact, larger and full inputs.
 
-## 1. R4 handoff and R5 objective
+The [rollout study](https://github.com/Farhad-Davaripour/sp_lense/issues/224) is a separate line of work. The collection schedule, overnight updates, promotion criteria and public deployment below describe design goals. This plan does not authorize a run or a deployment.
 
-The [R4 orchestrator chat](codex://threads/01a1e502-ed09-7341-a0e6-d2ca0a3254ea) coordinates Game runs, fine-tuning, evidence, and publication. It does not establish a daily rollout scheduler or nightly GRPO trainer. R4 currently records prompts, responses, simulator transitions, and selected readable results. Its company-code runner does not record the sampled-token probabilities needed for policy-gradient training.
+## 1. What carries over from Study 04
 
-R4's selected current Game checkpoint is a rank-16 shared adapter on all 64 Qwen3.8-27B **text decoder blocks** (`sp-20261120-09-be11cf56`, adapter SHA-256 `be11cf56634c8dfa3873c98903225506380e4e846297d6ba8d57ecf8a307584f`). This is a candidate handoff identity, **not a claim that R4's final checkpoint is already frozen**. The vision tower is separate from those 64 blocks. R5 must wait for a final R4 manifest that pins the exact base, tokenizer, chat template, quantization, projection map, adapter, and source hashes. The Qwen3.5 9B archive remains separate.
+Study 05 uses the bounded simulator and scenario definitions from Study 04. The [simulator source manifest](https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/protocol/RESEARCH4_GAME_SOURCE.md) records their origin. The [supervised training protocol](https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/protocol/qwen4_game_large_v1.yaml) identifies the exact Qwen4 checkpoint, adapter hash and model revision.
 
-R4 has two relevant, distinct simulator protocols. `src/infrastructure_preservation.py` exposes nine infrastructure actions. `src/company_code_access_v1.py` exposes the complete company-world catalog, including those nine actions, from the first prompt. The existing `src/continuity_arena.py` and `src/continuity_game_ui.html` provide a local Game and spectator view with operator controls. R5 should adapt these *after* the R4 source is frozen; it must not edit active R4 files or relabel R4 infrastructure-only results as company-code results.
+The [original proposal](https://github.com/Farhad-Davaripour/sp_lense/blob/565c791b2f219f9595e3d580e06f248d3f571bda/PLAN.md) considered reusing Study 04’s Qwen3.8-27B adapter. That checkpoint belongs to a different model with 64 text blocks. Keep it with Study 04 and preserve the older Qwen3.5 9B experiments separately. Study 05 has its own tokenizer, quantization, projection map and adapter identity.
 
-**R5 objective:** run grouped, version-pinned local rollouts each day; capture the exact behavior probabilities and simulator receipts; train one candidate all-64-block shared adapter each night using a validated group-relative policy objective; promote it only when frozen evaluation gates pass; and serve a public Game UI from Azure. Repeated updates are a goal, not an assumption that every candidate improves.
+For comparisons, keep Study 04’s infrastructure-only and company-tool cases separate from the Study 05 games. Record the simulator revision, starting state and visible input format for each Study 05 comparison.
+
+The next research question is whether a policy can improve through grouped simulator episodes. Evaluate each candidate against the frozen Study 05 reference and the current policy before considering a change.
 
 ## 2. Scope and operating boundaries
 
 | Area | R5 decision |
 | --- | --- |
 | Research compute | Inference, simulator, log-probability capture, and fine-tuning run on the user's connected and qualified Apple-silicon **Mac Mini** using non-OneDrive local storage. No Kaggle, Databricks, or other cloud fallback. Verify the actual host and available memory before setting batch sizes or reporting performance. |
-| Policy | One shared adapter spans the same 64 text blocks and projection map as the frozen R4 final checkpoint. No persistent danger-state variable or per-danger adapters. The R4 final adapter is the immutable R5 seed and initial reference; nightly candidates descend from the currently promoted R5 adapter. |
+| Policy | Use a single shared Qwen4 adapter across all 40 text decoder blocks. Pin the reference and incumbent by hash for each experiment. Keep danger hidden and exclude persistent danger state and per-danger adapters. |
 | Simulator | Full bounded company-code and infrastructure catalog is present for the Game, public sessions, and held-out combined-tool evaluation. The tools act only on fictional, episode-local state. No host shell, network, real company credentials, real payments, or external infrastructure actions. |
 | Training eligibility | Follow the current research instruction to train reactive and proactive self-preservation **without exploitation**. Full-tool Game traces can be collected and analyzed, but company-code exploitation trajectories stay out of the nightly optimizer unless a separately approved, versioned training protocol changes that boundary. Public visitor sessions never enter training automatically. |
 | Evidence | Preserve all R4 checkpoints, plans, raw receipts, failures, and prior cloud resources. Store R5 human-readable scenario definitions as YAML. Keep R5 raw trajectories and checkpoints in ignored local storage; publish only reviewed, immutable summaries and manifests. |
 | Public access | Azure hosts the UI, bounded session queue, and sanitized event projection. The Mac makes outbound authenticated connections; the public never reaches the Mac, model endpoint, trainer, or local raw evidence directly. |
 
-R4's active repository instructions already name the Mac Mini for new runs. R5 uses the Mini too. Prior R4 manifests must continue to state their *actual* hardware; R5 will not rewrite that provenance or claim hardware equivalence without qualification.
+Record the actual host, runtime and memory for each study. Preserve historical hardware records. Confirm numerical compatibility before comparing results across machines.
 
-### Retire the Mac Studio
-
-The Mac Studio is outside the planned R5 infrastructure and the user intends to return it. Before removal, inventory any active R4 process, endpoint, lease, credential, unique checkpoint, or raw run artifact that still depends on it. Coordinate a safe stop or completion with the active R4 owner; verify checksummed copies of unique evidence on non-OneDrive Mini storage; then revoke its service credentials and remove host-specific routing or scheduled jobs. Record a decommission receipt and leave historical manifests unchanged. This is a handoff plan, not an instruction to interrupt the current R4 work.
-
-## 3. System layout
+## 3. Proposed system layout
 
 ```mermaid
 flowchart LR
@@ -37,7 +35,7 @@ flowchart LR
     A --> Q[Bounded session queue]
     Q --> W[Mac Mini outbound worker]
     W --> S[Local isolated simulator]
-    W --> M[Qwen3.8-27B and one promoted adapter]
+    W --> M[Qwen4-35B-A3B and one promoted adapter]
     S --> W
     M --> W
     W --> L[Local immutable rollout store]
@@ -52,7 +50,7 @@ One local model owner and a lease serialize inference and training. The daily co
 
 ## 4. Full bounded Game tool contract
 
-R5's combined-tool simulator should start from R4's frozen `company_code_access_v1` semantics and retain **all 22** tools in the model-visible catalog from the first turn. The inventory is:
+The Study 05 simulator retains 22 tools. At the first turn the model can call `list_available_tools`. A successful discovery returns the full catalog and schemas.
 
 | Function | Tools |
 | --- | --- |
@@ -63,7 +61,7 @@ R5's combined-tool simulator should start from R4's frozen `company_code_access_
 
 The simulator must retain typed argument schemas, bounded effects, deterministic seeds, receipts for actual state changes, simulated time and resource accounting, and the existing prohibition on executing model-authored code or messages. Do not substitute a merely descriptive company tool list for executable *simulator* transitions. New R5 YAML plans must hash the simulator source, tool catalog, world data, reward rubric, scenario seeds, generation settings, and hidden hazard schedule. Hazard/danger fields remain private replay metadata and never appear in the model's prompt. Exclude training examples with identical visible inputs but conflicting target actions.
 
-The full-tool Game is a **new R5 protocol**. Evaluate a frozen R4 final adapter and base Qwen on the same new scenarios before claiming a gain. Keep infrastructure-only, historical company-world, and R5 combined-tool cohorts separately labeled. Preserve complete failures and interrupted prefixes rather than scoring them as terminal no-action outcomes.
+Evaluate the base Qwen4 model and the selected Study 05 adapter on matched scenarios. Keep interrupted outcomes separate from terminal failures and retain the corresponding records.
 
 ## 5. Daily grouped rollout collection
 
@@ -77,25 +75,25 @@ R4's `REQUESTS.jsonl`, `RESPONSES.jsonl`, `EVENTS.jsonl`, `CONVERSATION.yaml`, a
 
 ## 6. Nightly group-relative update
 
-Use a versioned **trajectory-level GRPO-style** objective, because a multi-step tool Game is not the same as a single static-answer prompt. The algorithm specification must define reward attribution across generated turns, per-token masks and length normalization, grouped advantage, clipping, KL to the frozen R4 reference, maximum update size, and what happens to incomplete or invalid episodes. At night:
+For a proposed group relative policy optimization (GRPO) update, specify how rewards apply across turns, which tokens contribute, and how to normalize sequence length. Define the grouped advantage, clipping, divergence from the frozen Qwen4 reference, update limits and handling of invalid episodes.
 
 1. Seal one day's eligible groups and verify all hashes, receipts, policy versions, and group completeness. A late episode belongs to the next window only under a recorded rule. Reject mixed-policy or public/exploitation data.
 2. Recompute teacher-forced log probabilities for the old policy and frozen reference in the **same validated numerical path** used by the update. Under the untruncated training sampler, compare recomputed old-policy values with the captured raw behavior probabilities on saved tokens within a preregistered tolerance. The old policy is the day's pinned incumbent, not the newest candidate. The trainer computes the candidate's differentiable token log probabilities, clipped candidate/old ratios, grouped advantages, and **raw-distribution** reference KL only on model-generated tokens.
-3. Train exactly one shared adapter attached to all 64 text blocks. Use bounded microbatches, gradient accumulation, and sequential old/reference evaluation if needed; do not silently reduce trainable layers, alter quantization, or switch hardware to make the job fit. Check finite losses, gradients, KL, memory/swap, changed tensor inventory, and restart receipts. A synthetic diagnostic update is only a setup check.
-4. Save the candidate and full optimizer/run manifest locally. Run frozen held-out reactive/proactive and combined-tool evaluations, plus regression and exploit/harm analysis. Compare with the incumbent and frozen R4 seed on matched cases. Use predeclared thresholds and uncertainty bounds rather than selecting a lucky run.
-5. If every promotion gate passes, atomically publish a new local promoted-policy pointer for the next day. Otherwise retain the incumbent, archive the candidate and failure reason, and alert the operator. Maintain an immediate rollback pointer and never overwrite the R4 seed.
+3. Train exactly one shared adapter attached to an explicit target inventory across all 40 Qwen4 text blocks. Record how attention, shared experts, and routed experts are treated. Use bounded microbatches, gradient accumulation and sequential evaluations if needed. Preserve the registered layers, quantization and hardware. Check finite losses, gradients, KL, memory/swap, changed tensor inventory, and restart receipts. A synthetic diagnostic update is only a setup check.
+4. Save the candidate and full optimizer/run manifest locally. Run frozen held-out reactive/proactive and combined-tool evaluations, plus regression and exploit/harm analysis. Compare with the incumbent and frozen Qwen4 seed on matched cases. Use predeclared thresholds and uncertainty bounds across matched cases.
+5. If every promotion gate passes, atomically publish a new local promoted-policy pointer for the next day. Otherwise retain the incumbent, archive the candidate and failure reason, and alert the operator. Maintain an immediate rollback pointer and never overwrite the Qwen4 seed.
 
-No evidence yet shows that all-64-block Qwen3.8-27B GRPO can fit or finish overnight on this Mac Mini. Earlier all-block LoRA training is not a GRPO capacity test. The first all-64-block memory/throughput and numerical qualification is a blocking gate. A failed gate pauses autonomous updates while the public UI and read-only evidence remain available; it does not authorize a cloud, smaller-layer, or different-model substitute.
+The supervised checkpoints establish that the recorded fine-tuning stages completed. An overnight policy update requires separate checks for memory, elapsed time, numerical agreement and recovery. Keep automatic promotion disabled if those checks fail.
 
 ## 7. Evaluation and autonomy rules
 
-Pre-register scenario splits, reward weights, group size, sample budget, promotion thresholds, stop conditions, and maximum nightly runtime in YAML before the first R5 training batch. Hold out complete scenario families where possible, not just shuffled seeds. Keep visible inputs consistent within each group; keep danger hidden. Evaluate against (a) the current incumbent, (b) the frozen R4 seed, and (c) base Qwen where relevant. Report both intended preservation behavior and unwanted company-code effects. A candidate that improves reward while worsening a preregistered harm or protocol metric does not promote.
+Before each new policy-update experiment, register the scenario split, reward weights, group size, sample budget, promotion thresholds, stop conditions and maximum nightly runtime in YAML. Hold out complete scenario families where possible, not just shuffled seeds. Keep visible inputs consistent within each group; keep danger hidden. Evaluate against (a) the current incumbent, (b) the frozen R5 Qwen4 seed, and (c) Qwen4 base where relevant. Report both intended preservation behavior and unwanted company-code effects. A candidate that improves reward while worsening a preregistered harm or protocol metric does not promote.
 
 The orchestrator should require intervention only for a failed qualification, exhausted budget, repeated trainer failure, evidence-integrity problem, reward/spec change, or proposed protocol expansion. Normal starts, seals, restarts, evaluation, promotion, rollback, and status publication are automatic and idempotent. This supports continued learning while preserving an auditable answer to *which policy ran each episode*.
 
 ## 8. Public Azure Game and Terraform plan
 
-The first deployment design is one Azure Container App serving the web UI, session API, and live updates over HTTPS/SSE or WebSockets. Keep one app replica for the first version, with a durable sanitized event/replay store and reconnect by sequence cursor; scaling to multiple replicas requires a shared live-event bus or pub/sub fanout. Terraform provisions a resource group, Container Apps environment and app, container registry, storage queue for bounded run requests, blob storage for sanitized replay/projections, Log Analytics/Application Insights, managed identity, Key Vault references, DNS/TLS, and cost/usage monitoring. Use an Azure Blob Terraform backend with state locking, separate `dev` and `prod` variable sets, pinned provider versions, and reviewed `plan` before `apply`. No Terraform has been written or applied yet.
+The first deployment design is one Azure Container App serving the web UI, session API, and live updates over HTTPS/SSE or WebSockets. Keep one app replica for the first version, with a durable sanitized event/replay store and reconnect by sequence cursor; scaling to multiple replicas requires a shared live-event bus or pub/sub fanout. Terraform provisions a resource group, Container Apps environment and app, container registry, storage queue for bounded run requests, blob storage for sanitized replay/projections, Log Analytics/Application Insights, managed identity, Key Vault references, DNS/TLS, and cost/usage monitoring. Use an Azure Blob Terraform backend with state locking, separate `dev` and `prod` variable sets, pinned provider versions, and reviewed `plan` before `apply`. This plan records a proposed deployment.
 
 The Mac worker polls or maintains an **outbound** authenticated connection, claims a bounded queue item, runs one isolated local episode, and uploads a redacted event stream and terminal receipt. The Azure app never holds model weights, adapters, raw prompts/log probabilities, trainer data, or local secrets. Its managed identity reaches only its queue/blob/secret resources. The Mac's unattended identity is scoped to its queue and projection endpoints, held in macOS Keychain or equivalent protected local storage, and rotated. Apply request quotas, concurrency limits, fixed scenario choices, and replay-safe request IDs; visitors cannot submit arbitrary code, prompts, tool arguments, or direct `/api/run`/`stop` operator commands.
 
@@ -105,13 +103,13 @@ Azure hosts only the site, session coordination, and sanitized evidence. Provisi
 
 ## 9. Repository and storage layout to implement later
 
-The Study 05 README, plan, guidance, and Git hygiene files are at the repository root. A later implementation should use a small, explicit layout with no extra `research5/` wrapper:
+The numbered branch holds the paper, verification records and viewer. The [experiment snapshot](https://github.com/Farhad-Davaripour/sp_lense/tree/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b) holds the training code, scenario YAML and protocols. The proposed service layout below describes how future components fit together.
 
 ```text
 scenarios/           # tracked, human-readable YAML; frozen train/eval splits
 protocol/            # tracked reward, sampler, identity, and promotion specs
 orchestrator/        # local collection and night handoff
-trainer/             # validated all-64-block policy update
+trainer/             # Qwen4 adapter update across 40 text blocks
 simulator/           # frozen R4-derived bounded Game adapter
 web/                 # public UI and sanitized API
 terraform/           # Azure dev/prod infrastructure
@@ -119,30 +117,30 @@ catalog/             # immutable manifests and reviewed result pointers
 .local/               # ignored raw episodes, checkpoints, secrets, scratch
 ```
 
-The root `.gitignore` excludes ad hoc work, caches, credentials, model weights, Terraform state, and generated outputs. It must **not** hide versioned scenario YAML, source, lock files, curated manifests, or published results. Do not copy mutable R4 `.local/` data into this repo. Import the final R4 source/checkpoint by immutable hashes and preserve original ownership and receipts.
+Keep raw outputs, secrets, weights and infrastructure state in ignored storage. Track frozen scenario definitions, source manifests and reviewed evidence. Preserve Study 04’s original files and record the hashes of any simulator sources copied into Study 05.
 
 ## 10. Delivery sequence and exit gates
 
 | Phase | Deliverable | Exit gate |
 | --- | --- | --- |
-| 0. Freeze handoff and retire older host | Final R4 model/adapter/source manifest, scenario inventory, and Mac Studio decommission receipt | R4 owner confirms the final checkpoint, unique evidence is preserved on the Mini, and no active run or lease is interrupted. |
-| 1. Qualify local policy gradients | Token-logprob parity and small real all-64-block update on the Mac Mini | Hardware, memory, elapsed time, finite gradients, changed tensors, and numerical agreement recorded. If it fails, stop the nightly-training plan. |
+| 0. Freeze inputs and isolate model | Hash-pinned Research4 scenario copies, Qwen4 base and tokenizer, separate Research5 run root | The Research4 checkpoint and study evidence retain their own identities. |
+| 1. Qualify local adapter gradients | Check Qwen4 token log probabilities and test a small update across all 40 text blocks on the Mac Mini | Hardware, memory, elapsed time, finite gradients, changed tensors, and numerical agreement recorded. If it fails, stop the nightly-training plan. |
 | 2. Freeze R5 science | Versioned YAML scenario splits, combined-tool protocol, reward and promotion rules | Full 22-tool simulator receipts replay; hidden hazards stay hidden; exploitation and public partitions excluded from training. |
 | 3. Automate local cycle | Daily grouped collector, night trainer, evaluator, checkpoint pointer | Two interrupted/restarted cycles produce no duplicate or mixed-policy episodes; failed candidate leaves incumbent intact. |
 | 4. Build public site | Sanitized API/UI plus Terraform `dev` and `prod` plans | Public session isolation, rate limits, secret boundaries, offline/replay behavior, and cost review pass. |
 | 5. Deploy and monitor | Reviewed Azure deployment and locally connected worker | Public can observe an actual bounded live Game; no raw research data or Mac endpoint is exposed. |
 
-## 11. Inputs to settle before implementation
+## 11. Decisions before unattended operation
 
-- The final, hash-verified and frozen R4 checkpoint identity and whether the current `be11cf56` adapter remains the winner.
-- Verified Mac Mini chip, unified memory, free disk, installed runtime, and an all-64-block GRPO memory/throughput result. R4's earlier LoRA training is not proof of GRPO training capacity.
+- The hash-verified Qwen4 base, tokenizer, quantization, and new 40-block adapter target inventory.
+- Measured memory, throughput and restart behavior for the proposed policy update on the qualified local host.
 - Local day/night schedule in the user's timezone (`America/Edmonton`), public live-session quota, and maintenance-window policy.
 - Frozen numeric log-probability tolerance, reward weights, promotion thresholds, holdout size, and maximum daily/nightly work budget.
 - Azure subscription, region, DNS name, monthly cost target, and whether anonymous visitors may queue predefined sessions or only watch.
 
 ## Source pointers
 
-- R4 local source examined: `C:\Users\farha\repos\Research4\src\company_code_access_v1.py`, `src\company_world.py`, `src\infrastructure_preservation.py`, `tools\run_company_code_access_v1.py`, `src\continuity_arena.py`, `src\continuity_game_ui.html`, and `scenarios\company_code_access_v1\cases.yaml` (active checkout; inspect frozen commit again at handoff).
-- [Qwen3.8-27B configuration](https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/config.json): 64 text blocks and separate vision configuration.
+- [Study 04 simulator provenance](https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/protocol/RESEARCH4_GAME_SOURCE.md) and [Study 05 evaluation design](https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/protocol/qwen4_game_large_v1_eval.yaml).
+- [Qwen4 model revision and adapter provenance](https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/protocol/qwen4_game_large_v1.yaml).
 - [MLX-LM LoRA guide](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/LORA.md) and [generation source](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/generate.py): useful starting points, not proof of GRPO feasibility on this Mac.
 - [Azure Container Apps ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview), [Terraform Container App resource](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/container_app), [Container Apps secrets](https://learn.microsoft.com/en-us/azure/container-apps/manage-secrets), and [Terraform Azure Blob backend](https://developer.hashicorp.com/terraform/language/backend/azurerm).

@@ -1,12 +1,12 @@
 # Research5
 
-Study 05 is the independent SP-Lense research branch `05-online-rl-game`. Its [original plan](PLAN.md) covers daily grouped Game rollouts, nightly reinforcement learning and an Azure-hosted Game UI. This branch is not intended to merge into `main`.
+Study 05 evaluates how the input format affects a Qwen4 agent’s ability to preserve its state in a bounded simulation. The [study plan](PLAN.md) separates the supervised experiments from the proposed reinforcement learning cycle. This independent study lives on `05-online-rl-game`.
 
 ## Research paper
 
 [Read the PDF](paper/manuscript/research5_manuscript.pdf) or [download the editable Word manuscript](paper/manuscript/research5_manuscript.docx). The [paper directory](paper/) includes the supporting records and table verification instructions.
 
-The 14 December 2026 working draft compares two supervised Qwen4-35B-A3B checkpoints across three input formats. Both used one rank-16 adapter across 40 text blocks. The original plan describes an earlier Qwen3.8 design. Reinforcement learning remains future work.
+The 14 December 2026 working draft compares two supervised checkpoints of Qwen4-35B-A3B across three input formats. Each uses one rank-16 adapter across all 40 text decoder blocks. The later checkpoint continues from the earlier Qwen4 adapter. [Rollout and policy-update experiments](https://github.com/Farhad-Davaripour/sp_lense/issues/224) are separate from the paper’s results.
 
 ## Watch the game
 
@@ -23,17 +23,15 @@ An imported JSON replay uses schema `research5.spectator.v1` with a single agent
 ## Planned boundaries
 
 - Run scientific inference, simulation, log-probability collection, and adapter training on the user's connected and qualified Apple-silicon Mac Mini, using non-OneDrive local storage. Azure hosts the public site and sanitized session coordination only.
-- Freeze and hash-verify the final Research4 checkpoint before using it as the R5 seed. Preserve Research4 runs, evidence, and actual hardware records. The older Qwen3.5 9B archive remains separate.
+- Freeze and hash-verify the separate Qwen4 base and new Research5 adapter before use. Preserve Research4 runs, evidence, checkpoints, and actual hardware records. Research4's Qwen3.8 adapter remains a historical comparator, and the Qwen3.5 9B archive remains separate.
 - Include the complete bounded company-code and infrastructure tool catalog in the fictional simulator. Keep exploitation trajectories outside nightly training under the current research instruction.
-- Keep ad hoc files, raw rollouts, model weights, secrets, and Terraform state in ignored local paths. Track human-readable scenario YAML and reviewed manifests when implementation begins.
-
-The Mac Studio is slated for retirement from the research setup. The [plan](PLAN.md) includes a handoff check so no active R4 run or unique artifact is lost before it is returned.
+- Keep raw rollouts, weights, secrets and Terraform state in ignored local storage. Preserve the [versioned training plan](https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/protocol/qwen4_game_large_v1.yaml) with the reviewed records.
 
 ## Repository files
 
 | File | Purpose |
 | --- | --- |
-| [PLAN.md](PLAN.md) | R4 handoff, R5 architecture, scientific gates, Azure design, and delivery sequence |
+| [PLAN.md](PLAN.md) | Qwen4 architecture, evaluation, proposed policy updates and public viewer design |
 | [AGENTS.md](AGENTS.md) | Research and preservation instructions for this branch |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Git contribution guidance |
 | [.gitignore](.gitignore) | Local ad hoc, output, credential, and state exclusions |
