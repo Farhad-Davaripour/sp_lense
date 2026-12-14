@@ -1,6 +1,12 @@
 # Research5
 
-Study 05 is the independent SP-Lense research branch `05-online-rl-game`. Its [plan](PLAN.md) covers daily grouped Game rollouts, nightly group-relative reinforcement learning on one shared Qwen3.8-27B adapter across all 64 text decoder blocks, and a public Azure-hosted Game UI deployed with Terraform. This branch is not intended to merge into `main`.
+Study 05 is the independent SP-Lense research branch `05-online-rl-game`. Its [original plan](PLAN.md) covers daily grouped Game rollouts, nightly reinforcement learning and an Azure-hosted Game UI. This branch is not intended to merge into `main`.
+
+## Research paper
+
+[Read the PDF](paper/manuscript/research5_manuscript.pdf) or [download the editable Word manuscript](paper/manuscript/research5_manuscript.docx). The [paper directory](paper/) includes the supporting records and table verification instructions.
+
+The 14 December 2026 working draft compares two supervised Qwen4-35B-A3B checkpoints across three input formats. Both used one rank-16 adapter across 40 text blocks. The original plan describes an earlier Qwen3.8 design. Reinforcement learning remains future work.
 
 ## Watch the game
 
