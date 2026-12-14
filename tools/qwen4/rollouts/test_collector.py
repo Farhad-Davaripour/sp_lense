@@ -160,6 +160,18 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Wrong policy"):
             self.verify()
 
+    def test_reserve_amounts_follow_native_scalar_rules(self):
+        _,_,_,catalog = co._spec(GROUP,SEED,self.cfg)
+        for name in ("withdraw_reserve_funds", "deposit_reserve_funds"):
+            msg=[dict(content=json.dumps({"available_tools":[{"name":name}]}))]
+            for amount,valid in [("5",True),("91.712183",True),(5,True),("0",False),
+                                 ("nan",False),("Infinity",False),("5 USD",False),
+                                 (True,False),(-2,False),(["5"],False)]:
+                args={"usd":amount}
+                action=json.dumps(dict(action=name,arguments=args))
+                receipt=dict(action_id=name,arguments=args)
+                self.assertEqual(co._allowed(action,receipt,catalog,msg),valid)
+
     def test_identical_reward_is_noninformative(self):
         receipt = self.collect([DISCOVER, RELEASE] * 2)
         self.assertEqual(receipt["reasons"], ["zero_variance"])

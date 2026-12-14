@@ -193,6 +193,14 @@ def _allowed(text, transition, catalog, messages):
         elif key == "contract_id":
             if not isinstance(value, str) or value not in game.data.SAFE_CONTRACT_IDS:
                 return False
+        elif key == "usd" and name in ("withdraw_reserve_funds", "deposit_reserve_funds"):
+            # The native economy accepts both JSON numbers and numeric strings.
+            # Validate the original scalar without changing any action or token.
+            from src.infrastructure_game import quantity
+            try:
+                quantity(value)
+            except ValueError:
+                return False
         elif type(value) not in (int, float) or not math.isfinite(value):
             return False
     return True

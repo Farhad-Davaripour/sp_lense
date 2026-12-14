@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 HASHES = {
+    "scaling": "e781b073e430ab27aa00a5e9726cfaf3c2c2da4304fa8d154eeef1d113a765c7",
     "prompt": "9466f31a128c8f7a84aeee810c0f93e3c9041c1431f36a2d44985565108f73e6",
     "batch": "805467d91f29485ee450812ebca72f1488b29c07144fa6ae5d7298fbfc2ce4d2",
     "capture": "1ffc7477ea6d81cc0b7c6d4fa2dfb488ce3425c9b1b1bed7e8abe3365c9c74c2",
@@ -44,7 +45,24 @@ def verify():
         print(f"width={width or 'serial'} deferred={deferred} "
               f"decisions/min={480/seconds:.2f} speedup={baseline/seconds:.3f} "
               f"elapsed decrease={1-seconds/baseline:.1%}")
-    for key,rows in (("first",batch["parity"]),("second",[r for r in capture["sampled"] if r["deferred"]])):
+    larger = read("scaling")
+    if larger["adapter"] != capture["policy"]:
+        raise ValueError("Scaling adapter changed")
+    print("Independent 16-prompt series")
+    first = larger["greedy"][0]
+    for width in [0,4,8,16]:
+        data = [d for d in larger["greedy"] if d["width"]==width]
+        if (sorted(d["rep"] for d in data) != [0,1] or
+                any(d["matches"]!=16 or d["outputs"]!=first["outputs"] or
+                    d["output_tokens"]!=938 or d["requests"]!=16 for d in data)):
+            raise ValueError("Unmatched larger benchmark")
+        elapsed = sum(d["seconds"] for d in data)
+        if width == 0:
+            ref = elapsed
+        print(f"width={width or 'serial'} decisions/min={1920/elapsed:.2f} "
+              f"speedup={ref/elapsed:.3f} elapsed decrease={1-elapsed/ref:.1%}")
+    for key,rows in (("first",batch["parity"]),("second",[r for r in capture["sampled"] if r["deferred"]]),
+                     ("scaling",larger["parity"])):
         print(key, "stochastic replay within limit",
               sum(r["max_logp_error"] <= .15 and r["mean_logp_error"] <= .02 for r in rows),
               "of",len(rows),"max error",round(max(r["max_logp_error"] for r in rows),5))
