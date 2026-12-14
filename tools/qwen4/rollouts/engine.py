@@ -17,7 +17,7 @@ def prefixes_match(ids, prefix):
 def frozen_prompts():
     import json
     rows = [json.loads(line) for line in TRAIN.read_bytes().splitlines()]
-    require(len(rows) == 93 and all(r["split"] == "train" and not r["held_out_used"]
+    require(len(rows) == 93 and all(r["split"] == "TRAIN" and not r["held_out_used"]
             and not r["exploitation_targets"] for r in rows), "Wrong train-only corpus")
     return sorted(rows, key=lambda r: r["prompt_tokens"])
 
