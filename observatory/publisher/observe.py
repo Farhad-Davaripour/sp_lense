@@ -181,6 +181,14 @@ class Member:
 
 ABT = timezone(timedelta(hours=-6), name="ABT")
 OWNER = "research5.rollouts.v1"
+SFT_OWNER = "research5.no-payment-sft.v1"
+# Only the 13 production epochs, newest marker first. Never traverse other runs.
+SFT_STEPS = tuple(
+    (stage, f"epoch{epoch:02d}", mode)
+    for stage, count in (("rich", 5), ("compact2", 5), ("compact1", 3))
+    for epoch in range(count, 0, -1)
+    for mode in ("verify", "train")
+)
 MAX_DISPATCH = 999
 PAIRS = 4
 STAGE_NAME = re.compile(r"group-([0-9]{4})")
@@ -222,6 +230,41 @@ def alive(pid, uid):
         return True
     except (OSError, OverflowError):
         return False
+
+
+def supervised_phase(root, now):
+    """Identify an active supervised worker. Only a phase label may leave here."""
+    base = root.parent.parent
+    lock_path = base / "game_ops_v2" / "MODEL_OWNER.lock"
+    run = base / "no-payment-sft-v1" / "run_0001"
+    try:
+        lock = header(lock_path)
+        if not lock or lock.get("role") != SFT_OWNER:
+            return None
+        pid, uid = lock.get("pid"), lock.get("uid")
+        if (type(pid) is not int or pid <= 1 or type(uid) is not int
+                or not alive(pid, uid) or safe(run / "COMPLETE.json").exists()):
+            return None
+        # A prior START persists after a job exits. Only the most recent
+        # production step can match. Never infer activity from its age alone.
+        for stage, epoch, mode in SFT_STEPS:
+            marker = header(run / stage / epoch / mode / "START.json")
+            if marker is None:
+                continue
+            if type(marker.get("pid")) is not int or marker["pid"] != pid:
+                return None
+            started = wall_time(marker.get("utc")) / 1000
+            # Each sequence worker holds a lease for at most twelve hours.
+            if not 0 <= now - started < 12 * 3600:
+                return None
+            if (header(lock_path) != lock or not alive(pid, uid)
+                    or safe(run / "COMPLETE.json").exists()):
+                return None
+            return "supervised_verifying" if mode == "verify" else "supervised_training"
+    except (OSError, ValueError, OverflowError, RuntimeError, TypeError):
+        # Incomplete or changing files must not take the regular observer down.
+        return None
+    return None
 
 
 def current_owner(root, day, stage, start):
@@ -282,7 +325,8 @@ def phase_of(root, day, stage, now):
 
 
 class Observer:
-    def __init__(self, root, day):
+    def __init__(self, root, day, *, supervised=False):
+        self.supervised = supervised
         self.root = safe(root.absolute())
         require(self.root.is_dir() and self.root.name == "v1" and self.root.parent.name == "rollouts")
         require(date.fromisoformat(day).isoformat() == day and day.startswith("20"))
@@ -317,6 +361,11 @@ class Observer:
         if safe(self.root/"schedule"/"STOP.json").exists():
             stage = "blocked"
         if scheduled is None:
+            # A supervised job has no public games. Do not replace an existing
+            # scheduled session or change GRPO training and verification labels.
+            if (self.supervised and stage in ("idle", "blocked")
+                    and self.day == work_day(now)):
+                stage = supervised_phase(self.root, now) or stage
             return dict(version=1, day=self.day, dispatch=1, phase=stage,
                         games=[dict(state="waiting", events=[]) for _ in range(2 * PAIRS)])
         stacks = []
@@ -380,6 +429,8 @@ def main():
     parser.add_argument("--key-file", type=Path, help="Local owner-only relay credential")
     parser.add_argument("--endpoint", help="Optional receiver origin. Default is local validation only.")
     parser.add_argument("--follow", action="store_true", help="Follow new decisions, rolling at 07:00 ABT unless --day is pinned")
+    parser.add_argument("--supervised", action="store_true",
+                        help="Report supervised training phases to a compatible viewer when no game is scheduled")
     args = parser.parse_args()
     observer = None
     key = (safe(args.key_file.absolute()).read_text().strip() if args.key_file else os.environ.get("OBS_PUSH_TOKEN", ""))
@@ -389,7 +440,7 @@ def main():
     while True:
         day = args.day or work_day(time.time())
         if observer is None or day != observer.day:
-            observer = Observer(args.root, day)
+            observer = Observer(args.root, day, supervised=args.supervised)
         try:
             data = observer.snapshot()
         except (FileNotFoundError, json.JSONDecodeError):

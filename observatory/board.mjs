@@ -1,4 +1,4 @@
-import { moves, stations, stages } from "./web/catalog.js";
+import { moves, stations, stages, isSupervised } from "./web/catalog.js";
 import { createHmac, timingSafeEqual, createHash } from "node:crypto";
 import {
   mkdirSync,
@@ -37,6 +37,13 @@ export function validate(board, size = 8) {
       !["preview", "offline"].includes(board.phase),
   );
   check(Array.isArray(board.games) && board.games.length === size);
+  if (isSupervised(board.phase)) {
+    check(
+      size === 8 &&
+        board.dispatch === 1 &&
+        board.games.every((game) => game?.state === "waiting"),
+    );
+  }
   for (const game of board.games) {
     check(
       fields(game, "state events") &&
@@ -106,6 +113,8 @@ function order(a, b) {
   );
 }
 const hasEvents = (board) => board.games.some((g) => g.events.length > 0);
+// An empty heartbeat needs its own slot alongside eight playable sessions.
+const historyLimit = (current) => (hasEvents(current) ? 8 : 9);
 const fingerprint = (x) =>
   createHash("sha256").update(JSON.stringify(x)).digest("hex");
 export class Store {
@@ -136,7 +145,7 @@ export class Store {
           this.stamp = stamp;
         } else if (!hasEvents(board)) continue;
         entries.push([nameOf(board), board]);
-        if (entries.length === 8) break;
+        if (entries.length === historyLimit(this.last)) break;
       } catch {
         // Preserve invalid files for operator review without preventing recovery.
         console.warn("Skipped an unreadable replay during startup.");
@@ -184,7 +193,7 @@ export class Store {
     this.stamp = stamp;
     this.contact = now;
     this.history.set(id, board);
-    if (this.history.size > 8) {
+    if (this.history.size > historyLimit(board)) {
       const oldest = this.history.keys().next().value;
       // Leave the timestamped projection on disk for offline analysis.
       this.history.delete(oldest);

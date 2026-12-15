@@ -87,6 +87,8 @@ export const stages = Object.freeze({
   settling: "Finalizing results",
   checking_data: "Checking training data",
   training: "Fine-tuning",
+  supervised_training: "Supervised fine-tuning",
+  supervised_verifying: "Checking supervised model",
   awaiting_verification: "Waiting for verification",
   verified: "Model check passed",
   no_update: "No update",
@@ -98,6 +100,8 @@ export const stages = Object.freeze({
   offline: "Offline",
   preview: "Sample games",
 });
+export const isSupervised = (phase) =>
+  phase === "supervised_training" || phase === "supervised_verifying";
 export function laneName(i) {
   return String(Math.floor(i / 2) + 1) + (i % 2 ? "B" : "A");
 }

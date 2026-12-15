@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash, createHmac } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { Store, authorized, validate, nameOf } from "./board.mjs";
+import { isSupervised } from "./web/catalog.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "web");
 const shared = join(root, "../../web");
@@ -84,7 +85,12 @@ export async function makeServer({
       return { mode: "sample", online: false, board: sample, history: [] };
     const out = store.view(now()),
       guest = guests.view(now());
-    if (out.board && guest.board && nameOf(out.board) === nameOf(guest.board)) {
+    if (
+      out.board &&
+      !isSupervised(out.board.phase) &&
+      guest.board &&
+      nameOf(out.board) === nameOf(guest.board)
+    ) {
       out.guests = { online: guest.online, games: guest.board.games };
     }
     return out;
@@ -235,10 +241,12 @@ export async function makeServer({
             : 0,
       });
     }
-    if (path === "/api/results")
-      return send(res, 200, {
-        sessions: demo ? [] : recentSessions(store.history),
-      });
+    if (path === "/api/results") {
+      const { online, board } = view();
+      const result = { sessions: demo ? [] : recentSessions(store.history) };
+      if (online && isSupervised(board?.phase)) result.phase = board.phase;
+      return send(res, 200, result);
+    }
     if (path === "/api/state") return send(res, 200, view());
     if (path.startsWith("/api/archive/")) {
       const item = store.history.get(path.slice("/api/archive/".length));

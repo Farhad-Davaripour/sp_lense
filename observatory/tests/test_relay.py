@@ -12,7 +12,7 @@ from unittest.mock import patch
 from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from publisher.observe import OWNER, SCHEMA, Invalid, Observer, digest, send, work_day
+from publisher.observe import OWNER, SCHEMA, SFT_OWNER, Invalid, Observer, digest, send, work_day
 
 DAY = "2026-12-14"
 TOKEN = "local-test-" + "3" * 32
@@ -341,6 +341,65 @@ class RelayTest(unittest.TestCase):
         self.finish("verify", "verified")
         self.assertEqual(self.obs.snapshot()["phase"], "verified")
 
+    def supervised_setup(self):
+        base = self.root.parent.parent
+        self.sft_lock = base / "game_ops_v2/MODEL_OWNER.lock"
+        self.sft_run = base / "no-payment-sft-v1/run_0001"
+        self.sft_job = self.sft_run / "compact1/epoch01"
+        self.sft_owner = dict(role=SFT_OWNER, pid=2921, uid=999, nonce=PRIVATE)
+        self.sft_now = datetime(2026, 12, 15, 13, 1, tzinfo=timezone.utc).timestamp()
+        self.sft_marker = dict(pid=2921, utc="2026-12-15T12:57:00+00:00", host=PRIVATE)
+        save(self.sft_lock, self.sft_owner)
+        save(self.sft_job / "train/START.json", self.sft_marker)
+        return Observer(self.root, "2026-12-15", supervised=True)
+
+    def test_supervised_phase_is_opt_in_and_empty(self):
+        obs = self.supervised_setup()
+        old = Observer(self.root, obs.day)
+        self.assertEqual(old.snapshot(self.sft_now)["phase"], "idle")
+        self.assertEqual(obs.snapshot(self.sft_now), dict(
+            version=1, day=obs.day, dispatch=1, phase="supervised_training",
+            games=[dict(state="waiting", events=[]) for _ in range(8)]))
+        save(self.root / "schedule/STOP.json", {})
+        self.assertEqual(obs.snapshot(self.sft_now)["phase"], "supervised_training")
+        save(self.sft_job / "verify/START.json", {**self.sft_marker, "pid": 2922})
+        self.assertEqual(obs.snapshot(self.sft_now)["phase"], "blocked")
+        save(self.sft_lock, {**self.sft_owner, "pid": 2922})
+        self.assertEqual(obs.snapshot(self.sft_now)["phase"], "supervised_verifying")
+        save(self.sft_run / "COMPLETE.json", {"private": PRIVATE})
+        self.assertEqual(obs.snapshot(self.sft_now)["phase"], "blocked")
+
+    def test_supervised_owner_and_marker_must_agree(self):
+        obs = self.supervised_setup()
+        def phase():
+            return obs.snapshot(self.sft_now)["phase"]
+
+        self.alive.return_value = False
+        self.assertEqual(phase(), "idle")
+        self.alive.return_value = True
+        for claim in (dict(pid=952), dict(pid=True), dict(uid=None), dict(role=OWNER)):
+            save(self.sft_lock, {**self.sft_owner, **claim})
+            self.assertEqual(phase(), "idle")
+        save(self.sft_lock, self.sft_owner)
+        self.assertEqual(obs.snapshot(self.sft_now + 43200)["phase"], "idle")
+        self.assertEqual(obs.snapshot(self.sft_now - 500)["phase"], "idle")
+        marker = self.sft_job / "train/START.json"
+        marker.write_text("{")
+        self.assertEqual(phase(), "idle")
+        marker.unlink()
+        for name in ("pilot/epoch01", "compact1/epoch04", "rich/epoch06", "holdout/epoch03"):
+            save(self.sft_run / name / "train/START.json", self.sft_marker)
+        self.assertEqual(phase(), "idle")
+        save(self.sft_run / "rich/epoch05/verify/START.json", self.sft_marker)
+        self.assertEqual(phase(), "supervised_verifying")
+
+    def test_supervised_does_not_replace_a_scheduled_session(self):
+        self.supervised_setup()
+        scheduled = Observer(self.root, DAY, supervised=True).snapshot()
+        self.assertTrue(all(len(g["events"]) == 1 for g in scheduled["games"]))
+        self.assertFalse(scheduled["phase"].startswith("supervised_"))
+        self.assertNotIn(PRIVATE, json.dumps(scheduled))
+
     def test_bridge_to_stream(self):
         # Exercise the signed sender and an independent, ephemeral loopback receiver.
         env = {
@@ -401,6 +460,19 @@ class RelayTest(unittest.TestCase):
                 ) as earlier:
                     self.assertEqual(json.load(earlier)["board"]["dispatch"], 100)
                 following = "2026-12-15"
+                supervised = self.supervised_setup()
+                send(url, TOKEN, supervised.snapshot(self.sft_now))
+                empty = packet()
+                self.assertEqual(empty["board"]["phase"], "supervised_training")
+                self.assertNotIn(PRIVATE, json.dumps(empty))
+                self.assertFalse(any(g["events"] for g in empty["board"]["games"]))
+                with urlopen(url + "/api/results", timeout=6) as summary:
+                    self.assertEqual(json.load(summary), dict(sessions=[], phase="supervised_training"))
+                save(self.sft_job / "verify/START.json", self.sft_marker)
+                send(url, TOKEN, supervised.snapshot(self.sft_now))
+                change = packet()
+                self.assertEqual(change["phase"], "supervised_verifying")
+                self.assertNotIn(PRIVATE, json.dumps(change))
                 self.launch(2, following)
                 send(url, TOKEN, Observer(self.root, following).snapshot())
                 new_day = packet()

@@ -49,9 +49,34 @@ Older filtered JSON snapshots are retained in the private app data directory for
 analysis. Monitor the free plan's disk and bandwidth quotas, and back up those records
 outside the runtime if needed. Original study evidence stays on its research host.
 
+### Optional supervised status
+
+The observer's optional `--supervised` flag requires a receiver that accepts
+`supervised_training` and `supervised_verifying`. Check both with signed
+empty snapshots on `/internal/verify` before enabling the flag. This route
+validates without changing the public board. Keep the existing rollout root,
+signing configuration and automatic date selection. The observer's default
+behavior stays unchanged.
+
+For an empty work date the observer checks the model owner's role, UID and
+live PID twice. It visits only the 3 + 5 + 5 production epoch directories
+under the designated run and uses the most recent train or verify start
+marker. The PID must match and the UTC start must fall within the worker's
+12-hour lease window. Completion, lost ownership, an expired or malformed
+marker, or an unrelated role ends the indication. Gaps between workers can
+briefly show idle. A stopped rollout schedule without an active supervised
+worker keeps its original status.
+
+Only a phase with eight empty waiting slots crosses the wire. The phase
+describes a worker's task, including startup. It cannot establish a specific
+optimizer step, performance improvement, deployment, or time of resumption.
+The public viewer suppresses the normal schedule and active game card during
+the pause. Results preserves eight recorded sessions across empty heartbeats
+and restarts. The pause notice is returned only on a fresh connection.
+
 ### Read-only observer
 
-The separately installed R5 observer reads the production rollouts/v1 tree only.
+The default R5 observer reads the production rollouts/v1 tree and the model ownership record.
 Its paths are schedule/DAY/STAGE, days/DAY/jobs/STAGE and days/DAY/groups/DAY_NNNN.
 A claim must match the live local PID, job, lease and policy before displaying an active
 phase. The training label requires a passing candidate parity receipt. A no-update

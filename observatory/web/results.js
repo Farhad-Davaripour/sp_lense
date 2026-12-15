@@ -342,6 +342,17 @@ function sessionCharts(sessions) {
     ),
   );
 }
+function updatePause(phase) {
+  const message =
+    phase === "supervised_training"
+      ? "Live games are paused while Qwen4 learns from prepared examples. The latest results below are from earlier games."
+      : phase === "supervised_verifying"
+        ? "Live games are paused while the saved model is checked. These checks do not add new game results."
+        : "";
+  const notice = $("pauseReason");
+  if (notice.textContent !== message) notice.textContent = message;
+  notice.hidden = !message;
+}
 let pending = false,
   timer;
 async function refresh() {
@@ -354,8 +365,11 @@ async function refresh() {
       signal: AbortSignal.timeout(12000),
     });
     if (!request.ok) throw Error();
-    sessionCharts((await request.json()).sessions);
+    const { sessions, phase } = await request.json();
+    sessionCharts(sessions);
+    updatePause(phase);
   } catch {
+    updatePause();
     showLatest(
       "Recent games",
       "Results temporarily unavailable. Retrying in one minute.",

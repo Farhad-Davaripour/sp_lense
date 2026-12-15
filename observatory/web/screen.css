@@ -1038,6 +1038,8 @@ dialog::backdrop {
   box-shadow: 0 10px 25px #00180e44;
   font-size: 16px;
 }
+.statusPanel[data-phase="supervised_training"] summary,
+.statusPanel[data-phase="supervised_verifying"] summary,
 .statusPanel[data-phase="training"] summary {
   background: #f8cc7b;
   border-color: #ffd085;

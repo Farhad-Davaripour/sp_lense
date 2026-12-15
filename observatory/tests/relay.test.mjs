@@ -167,6 +167,52 @@ test("archive ordering remains numeric on restart, rolls over at the day boundar
   assert.deepEqual(again.view().history, ["2026-12-14-d999", ...prev]);
 });
 
+test("supervised heartbeats cannot carry games or evict played sessions", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "arctic-supervised-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const feed = new Store(root);
+  const played = session();
+  for (const g of played.games) g.state = "complete";
+  for (let id = 1; id <= 8; id++) feed.receive({ ...played, dispatch: id }, id);
+  const earlier = recentSessions(feed.history);
+  assert.equal(earlier.length, 8);
+  const empty = {
+    ...played,
+    day: "2026-12-15",
+    dispatch: 1,
+    games: Array.from({ length: 8 }, () => ({ state: "waiting", events: [] })),
+  };
+  for (const [i, phase] of [
+    "idle",
+    "supervised_training",
+    "supervised_verifying",
+  ].entries()) {
+    const heartbeat = { ...empty, phase };
+    feed.receive(heartbeat, 9 + i);
+    assert.deepEqual(recentSessions(feed.history), earlier);
+    assert.equal(feed.view().history.length, 8);
+    const boot = new Store(root);
+    assert.equal(boot.view().online, false);
+    assert.deepEqual(recentSessions(boot.history), earlier);
+    if (phase !== "idle") {
+      assert.throws(() => validate({ ...heartbeat, games: played.games }));
+      assert.throws(() => validate({ ...heartbeat, dispatch: 2 }));
+      assert.throws(() =>
+        validate({ ...heartbeat, games: empty.games.slice(0, 2) }, 2),
+      );
+    }
+  }
+  feed.receive(
+    { ...empty, day: "2026-12-16", phase: "supervised_training" },
+    12,
+  );
+  assert.deepEqual(recentSessions(feed.history), earlier);
+  feed.receive({ ...played, day: "2026-12-16", dispatch: 1 }, 13);
+  assert.equal(feed.view().history.length, 7);
+  assert.equal(recentSessions(feed.history).at(-1).day, "2026-12-16");
+  assert.equal(recentSessions(feed.history).at(0).dispatch, 2);
+});
+
 test("an incomplete local replay cannot disable all history", (t) => {
   const root = mkdtempSync(join(tmpdir(), "arctic-restart-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

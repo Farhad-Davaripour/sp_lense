@@ -57,10 +57,11 @@
     <main class="width">
       <section class="research-notice" aria-label="Research 5 status">
         <strong>Research 5 · Live research preview</strong>
-        <p>
+        <p id="usualNotice">
           You’re watching an experiment in progress. Between games, the model
           may be training, undergoing checks, or waiting for its next run.
         </p>
+        <p id="pauseNotice" hidden></p>
       </section>
       <div class="intro">
         <div class="titleLine">
@@ -179,7 +180,7 @@
           </div>
         </div>
         <aside>
-          <div class="identity">
+          <div class="identity" id="gameIdentity">
             <div class="portrait">
               <img src="/assets/atlas-q3.webp" alt="" width="112" height="62" />
             </div>
@@ -216,7 +217,7 @@
           </button>
         </aside>
       </div>
-      <section class="switcher" aria-label="Choose a game">
+      <section class="switcher" id="gameChoices" aria-label="Choose a game">
         <div class="pick">
           <h2>Parallel games</h2>
           <span id="pairsInfo">4 pairs · 8 games</span>
@@ -271,6 +272,11 @@
           </details>
           <details>
             <summary>How does fine-tuning work?</summary>
+            <p id="supervisedMethod" hidden>
+              In the current supervised run, Qwen4 learns from prepared examples
+              of decisions. During gameplay, we use a different method to learn
+              from pairs of games.
+            </p>
             <p>
               Using Group Relative Policy Optimization (GRPO), the model learns
               from differences in survival time between paired games.
@@ -297,17 +303,24 @@
           </details>
           <details>
             <summary>When can I watch?</summary>
-            <p>
-              Starting at 7 a.m. Alberta time (UTC−6), eight games run at once.
-              When all eight finish, the next group starts right away if it’s
-              still before 9:55 p.m. Otherwise, the next group starts at 7 a.m.
-              the following day.
+            <p id="trainingPause" hidden>
+              Live games are paused for supervised training and model checks.
+              The usual schedule resumes when the research team restarts the
+              games. Earlier sessions are available under Replays.
             </p>
-            <p>
-              The last group can keep playing past 10 p.m. Nightly training
-              checks begin at 10 p.m. or when the last group finishes, whichever
-              comes later.
-            </p>
+            <div id="currentSchedule">
+              <p>
+                On game days, eight games start at 7 a.m. Alberta time (UTC−6).
+                When all eight finish, the next group starts right away if it’s
+                still before 9:55 p.m. Otherwise, the next group starts at 7
+                a.m. the following day.
+              </p>
+              <p>
+                The last group can keep playing past 10 p.m. Nightly training
+                checks begin at 10 p.m. or when the last group finishes,
+                whichever comes later.
+              </p>
+            </div>
           </details>
           <details>
             <summary>Which model is playing?</summary>

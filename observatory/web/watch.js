@@ -1,4 +1,4 @@
-import { moves, stages, laneName, stations } from "./catalog.js";
+import { moves, stages, laneName, stations, isSupervised } from "./catalog.js";
 import { createScene } from "./scene.js";
 
 const $ = (id) => document.getElementById(id);
@@ -202,6 +202,10 @@ const stateCopy = {
     "The training examples and model scores are being checked before an update can begin.",
   training:
     "A new model version is being trained using paired games. Any game shown below is a replay.",
+  supervised_training:
+    "Qwen4 is learning from prepared examples of decisions. This training run produces no new game scores.",
+  supervised_verifying:
+    "We’re checking that the saved version of Qwen4 loads correctly and gives the expected outputs. Gameplay performance is evaluated separately.",
   awaiting_verification:
     "Training has finished. The next step is to load the saved version and check that it gives the expected outputs.",
   verifying:
@@ -235,6 +239,8 @@ function status() {
         : !latest?.online
           ? "offline"
           : latest?.board?.phase || "idle";
+  const supervised = isSupervised(phase);
+  const pausedForTraining = supervised && !archived;
   const label = demo() ? "Private preview" : stages[phase] || "Reconnecting";
   const stateText = phase === "training" ? "Fine-tuning now" : label;
   if ($("mode").textContent !== stateText) text("mode", stateText);
@@ -266,9 +272,7 @@ function status() {
       ? ""
       : data
         ? data.day +
-          (phase === "idle" &&
-          !data.games.some((g) => g.events.length) &&
-          !archived
+          (!data.games.some((g) => g.events.length) && !archived
             ? ""
             : "  /  Session " + data.dispatch)
         : "No session",
@@ -282,13 +286,44 @@ function status() {
   const historyAvailable = (latest?.history?.length || 0) > 0;
   $("historyButton").hidden = !historyAvailable;
   $("historyButton").disabled = !historyAvailable;
+  $("usualNotice").hidden = supervised;
+  $("pauseNotice").hidden = !supervised;
+  if (supervised) {
+    const reason =
+      phase === "supervised_training"
+        ? "Live games are paused for supervised fine-tuning."
+        : "Live games are paused while we check the saved model.";
+    text(
+      "pauseNotice",
+      reason +
+        (historyAvailable ? " Choose Replays to watch earlier games." : ""),
+    );
+  }
+  $("trainingPause").hidden = !supervised;
+  $("supervisedMethod").hidden = !supervised;
+  $("currentSchedule").hidden = supervised;
+  $("gameIdentity").hidden = pausedForTraining;
+  $("gameChoices").hidden = pausedForTraining;
+  if (!events().length && !archived) {
+    text("turn", pausedForTraining ? "Research status" : "Observation");
+    text(
+      "move",
+      pausedForTraining ? "Live games paused" : "Waiting for a game",
+    );
+    text(
+      "explain",
+      pausedForTraining
+        ? stateCopy[phase]
+        : "Decisions will appear after the simulator records them.",
+    );
+  }
   $("lane").textContent = chosen < 8 ? "Game " + laneName(chosen) : "Guest";
   text("model", demo() ? "Q3 · Field robot" : profile()[3]);
   const img = document.querySelector(".portrait img");
   if (!img.src.endsWith(profile()[2] + ".webp"))
     img.src = "/assets/" + profile()[2] + ".webp";
   document.querySelector(".identity h2").textContent = profile()[1];
-  $("compare").hidden = demo();
+  $("compare").hidden = demo() || pausedForTraining;
   updateCards();
   const state = game()?.state;
   text(
@@ -350,10 +385,7 @@ function show(index, seek = false) {
     $("bubble").hidden = true;
     viewer?.setVisible(false);
     for (const k of ["cash", "energy", "gpu", "copies"]) text(k, "—");
-    text("turn", "Observation");
     text("outcome", "");
-    text("move", "Waiting for a game");
-    text("explain", "Decisions will appear after the simulator records them.");
     text("elapsed", "00:00:00");
     player();
     return;
@@ -646,9 +678,11 @@ $("historyButton").onclick = () => {
   const pane = dialog("Recent sessions");
   addRow(
     pane,
-    "Current session",
+    latest.board?.games.some((g) => g.events.length)
+      ? "Current session"
+      : "Current status",
     "Now",
-    "Return to the latest available games",
+    "Return to the live viewer",
     () => {
       archived = false;
       install(latest, true);
