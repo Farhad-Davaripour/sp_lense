@@ -2,6 +2,10 @@
 
 Study 05 is the independent SP-Lense research branch `05-online-rl-game`. Its [plan](PLAN.md) covers a new Qwen4-35B-A3B adapter across 40 text decoder blocks, later daily grouped Game rollouts and nightly group-relative reinforcement learning, and a public Azure-hosted Game UI deployed with Terraform. This branch is not intended to merge into `main`.
 
+## Study 05 prompt conditions
+
+From 15 December 2026, the [rolling study](tools/qwen4/rollouts/README.md) uses neutral instructions for every decision, including training and [matched checkpoint selection](tools/qwen4/promotion/README.md). See the [prompt exposure audit](results/qwen4_prompt_conditions_2026_12_15.md) before interpreting earlier results. The archived replica-identity condition explicitly suggested self-preservation. It also appeared in the starting adapter’s training data. The initial disclosure of company payments varied by observation format.
+
 ## Watch the game
 
 The R5 spectator presents the twelve sites of R4’s company world as a coastal station. Each model has a field robot with its own shape. The viewer draws its roads and animates travel from the same network. Orbit, map, follow and the site directory control the camera. Selecting a site in the directory moves the camera independently of the rover.
