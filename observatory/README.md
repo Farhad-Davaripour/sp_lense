@@ -28,13 +28,15 @@ Azure version omits the demo and the two local producer scripts entirely.
 ## What is live
 
 The R5 model uses the December 14 Qwen4-35B-A3B epoch-5 adapter. One model serves
-four independent pairs of games. Each pair starts from a common world. The eight
-positions are trajectories, not eight models. The time limit is 48 simulated hours
+four pairs of games. Each pair starts with two independent copies of the same
+scenario. The eight games share one model. The time limit is 48 simulated hours
 or 256 decisions. The observer reads the newest committed group-NNNN/START.json and both nightly
 stages from local evidence. Dispatch IDs range from 1 to 999 and may start above 1.
-There are four pairs per dispatch. Collection runs back to back from 07:00 to 22:00
-Alberta Time (13:00 UTC to 04:00 UTC the next day). The last group can finish after
-the cutoff. Nightly checks precede any eligible training step. It changes work dates at 07:00 Alberta Time (13:00 UTC).
+There are four pairs per dispatch. Collection starts at 07:00
+Alberta time (13:00 UTC). When a group finishes, another can start before 21:55
+(03:55 UTC the next day). Nightly checks start at 22:00 (04:00 UTC) or when
+the final group finishes, whichever is later. The observer changes work dates at
+07:00 Alberta time (13:00 UTC).
 It does not infer a run from the hour, expose eligibility records or promote an adapter.
 
 The live view follows new decisions on receipt. Pausing or reviewing the timeline
@@ -124,5 +126,8 @@ through the final visible actions, and backup and recovery counts per session.
 The source is the same eight-session public Qwen replay window as Watch live.
 Samples, guest games, interrupted games and unfinished games are excluded. This
 is a rolling description of play. It carries no optimizer or promotion claim.
-The page polls once per minute only while a recent-games panel is open and
-visible. It makes no calls to the research machine.
+The page fetches the latest completed games on load and checks once a minute
+while visible, including when the charts are collapsed. The summary links to
+the recent sessions chart, with the newest results first. The checkpoint
+comparison changes only on publication of a new study. The page makes no calls
+to the research machine.

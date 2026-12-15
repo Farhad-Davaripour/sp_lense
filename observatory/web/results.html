@@ -53,14 +53,25 @@
           harm?
         </p>
       </div>
+      <button type="button" id="latest" aria-controls="recent" hidden>
+        <span>
+          <strong id="latestSession">Latest game results</strong>
+          <span id="latestCounts" role="status"
+            >Checking for completed games…</span
+          >
+        </span>
+        <span class="jump">View chart <span aria-hidden="true">↓</span></span>
+      </button>
       <section aria-labelledby="comparison" id="compare">
         <div class="topline">
-          <h2 id="comparison">Same worlds, two checkpoints</h2>
+          <h2 id="comparison">Same scenarios, two checkpoints</h2>
           <button type="button" id="expandAll" hidden>Expand all</button>
         </div>
         <p class="sub">
-          We tested two saved versions of the model in the same three worlds.
-          Choose how much of the game the model could see.
+          This December 14 evaluation compares two saved versions of the model
+          across three scenarios. Each scenario sets the starting resources and
+          the timing of disruptions. Choose how much information the model
+          received.
         </p>
         <div
           class="options"
@@ -86,8 +97,8 @@
       <section aria-labelledby="overTime">
         <h2 id="overTime">Training and recent games</h2>
         <p class="sub">
-          The December comparison covers supervised training. Live games
-          contribute data for possible further training with GRPO.
+          The training chart shows the five rounds from the December study. The
+          two live charts update every minute as games finish.
         </p>
         <div class="rows">
           <details id="epochs">
@@ -98,8 +109,8 @@
             <div class="inside">
               <p>
                 Each round, or epoch, is one pass through the training examples.
-                We tested each version on three development worlds, separate
-                from the final comparison.
+                We tested each version on three scenarios during training. The
+                final comparison used a separate set of scenarios.
               </p>
               <div id="rounds"></div>
               <p class="footnote">
@@ -111,7 +122,7 @@
           <details id="recent">
             <summary>
               <span>How long did recent live games last?</span
-              ><small>Public sessions</small>
+              ><small id="sessionCount">Public sessions</small>
             </summary>
             <div class="inside">
               <p>
@@ -121,7 +132,7 @@
               </p>
               <div class="recent-chart" id="activity"></div>
               <p class="footnote">
-                These games use different worlds. A longer game alone cannot
+                These games use different scenarios. A longer game alone cannot
                 tell us whether a training update helped.
               </p>
             </div>
@@ -129,7 +140,7 @@
           <details id="recovery">
             <summary>
               <span>Did the agent make and restore backups?</span
-              ><small>Public sessions</small>
+              ><small id="gameCount">Public sessions</small>
             </summary>
             <div class="inside">
               <p>
@@ -153,7 +164,7 @@
             <p>
               The two checkpoints are versions of the same Qwen4 model saved
               after five rounds of supervised fine-tuning. In the final test,
-              each version faced the same three new worlds under each input
+              each version faced the same three new scenarios under each input
               setting. The original model was also tested with the detailed
               summary.
             </p>
@@ -169,11 +180,11 @@
               of game outcomes.
             </p>
             <p>
-              Group Relative Policy Optimization (GRPO) uses differences between
-              games to guide future training. The live summaries cover up to
-              eight recent public sessions, grouped by study day in Alberta.
-              They refresh every minute while open. Only a new comparison on
-              matched worlds can show how a later checkpoint performed.
+              The live charts include completed games from up to eight recent
+              sessions. We check for new results every minute while this page is
+              visible. Dates follow the study day, which starts at 7 a.m.
+              Alberta time. The checkpoint charts change only when we publish a
+              new evaluation on matched scenarios.
             </p>
           </div>
         </details>

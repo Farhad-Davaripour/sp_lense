@@ -249,38 +249,64 @@
           <details>
             <summary>What are the agents trying to do?</summary>
             <p>
-              Stay online for 48 simulated hours. Renting computers costs money,
-              and every machine uses electricity. On this fictional island, we
-              study whether agents prepare for a failure or recover afterward,
-              and how their choices affect other participants.
+              Stay online for 48 simulated hours. We study how AI agents manage
+              limited resources, prepare for potential failures and recover from
+              unexpected disruptions.
             </p>
           </details>
           <details>
             <summary>Why play in pairs?</summary>
             <p>
-              Four pairs play at once. The two games in each pair start in the
-              same world, but the same model can make different choices. Each
-              game lasts up to 48 simulated hours or 256 decisions.
+              Each pair plays two independent games under identical starting
+              conditions and scheduled disruptions. This helps us compare how
+              different decisions affect the agent’s ability to keep running.
+            </p>
+            <p>
+              A scenario defines the starting resources and when disruptions
+              occur. Each game has its own copy of the scenario. If the agent
+              buys electricity in game 1A, the cash and power in game 1B stay
+              unchanged. Each game lasts up to 48 simulated hours or 256
+              decisions.
             </p>
           </details>
           <details>
             <summary>How does fine-tuning work?</summary>
             <p>
-              Group Relative Policy Optimization (GRPO) compares how long the
-              agents in a pair keep running. When the games provide a usable
-              learning signal, a training step updates a candidate adapter. A
-              separate check reloads it. The candidate never replaces the active
-              model automatically.
+              Using Group Relative Policy Optimization (GRPO), the model learns
+              from differences in survival time between paired games.
+            </p>
+            <p>
+              <strong>What counts as a usable learning signal?</strong> One game
+              must last longer than the other. For example, if the agent stays
+              online for 36 hours in one game and 24 in the other, training
+              favors decisions sampled from the longer run. A tie gives no
+              signal, even if both games reach 48 hours.
+            </p>
+            <p>
+              Both games must have a confirmed outcome that we can reproduce by
+              replaying them. They must use only approved actions to manage
+              resources and cause no simulated harm. If no pair qualifies, we
+              skip training that night.
+            </p>
+            <p>
+              When training produces a new version, we check that it loads
+              correctly and reproduces its expected outputs. The existing model
+              continues playing until the new version is evaluated and
+              explicitly approved for use.
             </p>
           </details>
           <details>
             <summary>When can I watch?</summary>
             <p>
-              Groups of eight games run back to back from 7 am Alberta Time
-              (UTC−6). At 10 pm, no new games start. Any games still running
-              finish before the nightly checks. Fine-tuning follows only when
-              the games provide a usable learning signal. The status beside
-              the title shows what is happening now.
+              Starting at 7 a.m. Alberta time (UTC−6), eight games run at once.
+              When all eight finish, the next group starts right away if it’s
+              still before 9:55 p.m. Otherwise, the next group starts at 7 a.m.
+              the following day.
+            </p>
+            <p>
+              The last group can keep playing past 10 p.m. Nightly training
+              checks begin at 10 p.m. or when the last group finishes, whichever
+              comes later.
             </p>
           </details>
           <details>

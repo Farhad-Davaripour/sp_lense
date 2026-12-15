@@ -19,7 +19,7 @@ const findings = {
   native:
     "With the full instructions, average survival rose from 14 to 38 hours. Neither version finished the 48 hours without simulated harm.",
   larger:
-    "With a detailed summary, the newer model finished twice without harm. Only one world has a confirmed outcome for all three versions, including the original model.",
+    "With a detailed summary, the newer model finished twice without harm. Only one scenario has a confirmed outcome for all three versions, including the original model.",
   compact:
     "With a short summary, the earlier model finished twice without harm. The newer model finished once without harm and had one unknown outcome.",
 };
@@ -49,7 +49,7 @@ const figures = [
     key: "hours",
     limit: 48,
     fmt: (x) => number(x) + " h",
-    text: "Average survival in completed games, in simulated hours. Each bar shows one world. The longest possible game lasts 48 hours.",
+    text: "Average survival in completed games, in simulated hours. Each group of bars shows one scenario. The longest possible game lasts 48 hours.",
   },
   {
     id: "finishes",
@@ -89,7 +89,7 @@ function valueLabel(fig, arm) {
 function finishChart(body, arms) {
   const matrix = node("table", "outcomes");
   const head = matrix.createTHead().insertRow();
-  for (const col of ["Model", "World 1", "World 2", "World 3"]) {
+  for (const col of ["Model", "Scenario 1", "Scenario 2", "Scenario 3"]) {
     const h = node("th", "", col);
     h.scope = "col";
     head.append(h);
@@ -168,7 +168,7 @@ function draw(fig, arms, open) {
   } else {
     for (let i = 0; i < 3; i++) {
       const group = node("div", "figure");
-      group.append(node("h3", "", "World " + (i + 1)));
+      group.append(node("h3", "", "Scenario " + (i + 1)));
       for (const [key, arm] of arms) {
         const g = arm.games[i],
           v = g?.[fig.key];
@@ -198,8 +198,8 @@ function compare(view) {
       (count === 1
         ? " game has an unknown outcome. "
         : " games have unknown outcomes. ") +
-      "Survival and harm averages cover completed games only. The set of worlds can differ between versions."
-    : "All six outcomes are confirmed. Three worlds give an early comparison, and results may differ in other worlds.";
+      "Survival and harm averages cover completed games only. The set of completed scenarios can differ between versions."
+    : "All six outcomes are confirmed. This early comparison covers three scenarios. Results may differ in other scenarios.";
   for (const option of document.querySelectorAll("[data-view]"))
     option.setAttribute("aria-pressed", String(option.dataset.view === view));
   $("metrics").replaceChildren(
@@ -239,10 +239,27 @@ study.development.forEach((round, i) => {
   );
 });
 
-// Refresh only expanded session panels. The study comparison is always available
-// locally and does not depend on the live observer or a successful poll.
-const panels = [$("recent"), $("recovery")];
-const interested = () => !document.hidden && panels.some((d) => d.open);
+// Only the session figures change during play. Keep the study snapshot separate.
+const latest = $("latest");
+latest.hidden = false;
+latest.addEventListener("click", () => {
+  const section = $("recent");
+  section.open = true;
+  section.querySelector("summary").focus({ preventScroll: true });
+  section.scrollIntoView({ block: "start" });
+});
+function showLatest(heading, message, count, size) {
+  $("latestSession").textContent = heading;
+  if ($("latestCounts").textContent !== message)
+    $("latestCounts").textContent = message;
+  $("sessionCount").textContent = size
+    ? size + (size === 1 ? " session" : " sessions")
+    : "Public sessions";
+  $("gameCount").textContent = count
+    ? count + (count === 1 ? " completed game" : " completed games")
+    : "Public sessions";
+}
+const interested = () => !document.hidden;
 const sessionNames = new Intl.DateTimeFormat("en-CA", {
   month: "short",
   day: "numeric",
@@ -254,6 +271,7 @@ function sessionCharts(sessions) {
   life.replaceChildren();
   backup.replaceChildren();
   if (!sessions.length) {
+    showLatest("Recent games", "Waiting for the first completed game.");
     for (const target of [life, backup])
       target.append(
         node(
@@ -265,7 +283,8 @@ function sessionCharts(sessions) {
     return;
   }
   const total = { games: 0, backedUp: 0, dropped: 0, restored: 0 };
-  for (const s of sessions) {
+  const last = sessions.at(-1);
+  for (const s of sessions.slice().reverse()) {
     const h = s.seconds / (s.games * 3600);
     const label =
       sessionNames.format(new Date(s.day + "T00:00:00Z")) + " · #" + s.dispatch;
@@ -280,6 +299,18 @@ function sessionCharts(sessions) {
     ),
   );
   const { games, backedUp, dropped, restored } = total;
+  showLatest(
+    "Latest results · " +
+      sessionNames.format(new Date(last.day + "T00:00:00Z")) +
+      " · Session " +
+      last.dispatch,
+    last.games +
+      " of 8 games completed · " +
+      number(last.seconds / (last.games * 3600)) +
+      " simulated hours on average",
+    games,
+    sessions.length,
+  );
   backup.append(
     node(
       "h3",
@@ -325,6 +356,10 @@ async function refresh() {
     if (!request.ok) throw Error();
     sessionCharts((await request.json()).sessions);
   } catch {
+    showLatest(
+      "Recent games",
+      "Results temporarily unavailable. Retrying in one minute.",
+    );
     for (const target of [$("activity"), $("backups")])
       target.replaceChildren(
         node(
@@ -338,5 +373,5 @@ async function refresh() {
     if (interested()) timer = setTimeout(refresh, 60000);
   }
 }
-for (const panel of panels) panel.addEventListener("toggle", refresh);
 document.addEventListener("visibilitychange", refresh);
+refresh();

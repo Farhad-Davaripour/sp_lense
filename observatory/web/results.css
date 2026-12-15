@@ -33,6 +33,40 @@ main.width {
   font-size: clamp(17px, 2.25vw, 21px);
   max-width: 66ch;
 }
+#latest {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  width: 100%;
+  padding: 15px 19px;
+  text-align: left;
+  border: 1px solid #426558;
+  border-radius: 13px;
+  background: #102923;
+  margin-top: 20px;
+}
+#latest:hover {
+  background: #18392f;
+}
+#latestSession {
+  font-size: 17px;
+  font-weight: 600;
+}
+#latestCounts {
+  display: block;
+  color: #bfd3ca;
+  margin-top: 3px;
+}
+#latest .jump {
+  color: var(--lime);
+  font-weight: 550;
+  white-space: nowrap;
+}
+#recent {
+  scroll-margin-top: 14px;
+}
 section {
   margin-top: 32px;
 }
@@ -424,6 +458,9 @@ p.small {
   }
   .outcomes th:first-child {
     width: 21%;
+  }
+  .outcomes th {
+    overflow-wrap: anywhere;
   }
   .outcomes td {
     padding: 10px 2px;

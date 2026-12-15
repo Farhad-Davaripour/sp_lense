@@ -201,13 +201,13 @@ const stateCopy = {
   checking_data:
     "The training examples and model scores are being checked before an update can begin.",
   training:
-    "The model is fine-tuning a candidate adapter from collected games. Any game shown below is a replay.",
+    "A new model version is being trained using paired games. Any game shown below is a replay.",
   awaiting_verification:
-    "The update has finished. The saved candidate is waiting for an independent reload check.",
+    "Training has finished. The next step is to load the saved version and check that it gives the expected outputs.",
   verifying:
-    "The candidate is being reloaded and checked. The active model has not changed.",
+    "We’re loading the new version and comparing its outputs with those recorded during training. The live games still use the previous version.",
   verified:
-    "The candidate passed the reload check. Performance still requires a separate evaluation.",
+    "The saved version reproduced the expected outputs. We still need to evaluate how well it plays and approve it before it can be used in live games.",
   no_update: "This collection cycle ended without a model update.",
   between:
     "The last games have finished. The next session will appear automatically when it starts.",
@@ -550,7 +550,7 @@ $("help").onclick = () => {
     ],
     [
       "Why four pairs?",
-      "Both games in a pair begin in the same world. The same model can make different choices. The research compares outcomes to learn which choices help it keep running.",
+      "Four pairs test four scenarios at once. Each pair plays two independent games with the same starting resources and scheduled disruptions. We compare how long the agent stays online when it makes different choices.",
     ],
     [
       "What you see",
@@ -558,7 +558,7 @@ $("help").onclick = () => {
     ],
     [
       "During collection",
-      "You can follow the newest decision or pause and review earlier turns. No visitor actions reach the model. Training happens separately and does not automatically replace it.",
+      "Follow the latest decision or pause to review earlier turns. Your controls only affect playback. A new model version must be evaluated and approved before it can play live.",
     ],
     ...(demo()
       ? [
