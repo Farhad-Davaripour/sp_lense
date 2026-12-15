@@ -77,7 +77,10 @@ def _spec(group_id, seed, cfg):
     horizon = cfg["horizon_hours"]
     require(type(diagnostic) is bool and type(horizon) is int
             and (horizon == 48 or (diagnostic and 1 <= horizon <= 4))
-            and cfg["view"] == "rich" and cfg["adapter_sha256"] == common.ADAPTER
+            and cfg["view"] == "rich"
+            and cfg["adapter_sha256"] == cfg.get("active_checkpoint",{}).get("adapter_sha256",common.ADAPTER)
+            and (cfg["day"] < common.CUTOVER or
+                 cfg["active_checkpoint"] == common.cfg_for_day(cfg["day"])["active_checkpoint"])
             and cfg["protocol_sha256"] == sha(common.PROTOCOL)
             and cfg["group_size"] in (2, 4) and cfg["max_decisions"] == 256
             and cfg["max_seconds"] == 5400 and cfg["temperature"] == 1

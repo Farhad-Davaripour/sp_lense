@@ -4,7 +4,8 @@ The caller holds the model lease and supplies whole groups from collector.verifi
 There is exactly one uniform group mean and one Adam update per candidate. A draw
 picks a uniformly random generated token and scores its entire turn. Its turn mean
 is an unbiased estimator of the trajectory's token mean even for unequal turns.
-The frozen 14 December epoch 5 is both old policy and reference for this version.
+The day's pinned incumbent is both old policy and reference for its single step.
+Only the separate held-out comparison may change the active adapter.
 """
 from __future__ import annotations
 
@@ -53,7 +54,12 @@ def settings(cfg):
     spec["diagnostic"] = cfg.get("diagnostic", False)
     for key in ("day", "policy_id", "protocol_sha256", "horizon_hours"):
         spec[key] = cfg.get(key)
-    require(spec["adapter_sha256"] == ADAPTER and type(spec["diagnostic"]) is bool,
+    pin = cfg.get("active_checkpoint")
+    require(isinstance(spec["adapter_sha256"], str) and qualify.HEX64.fullmatch(spec["adapter_sha256"])
+            and type(spec["diagnostic"]) is bool
+            and (pin is None or (isinstance(pin, dict) and pin.get("adapter_sha256") == spec["adapter_sha256"]))
+            and (spec["adapter_sha256"] == ADAPTER or
+                 (pin and pin.get("kind") == "promoted" and spec["arithmetic"] == "wide_replay")),
             "Wrong frozen adapter or candidate role")
     require(all(type(spec[k]) is int for k in
                 ("group_size", "turn_seed", "turns_per_member", "max_train_tokens"))
@@ -109,7 +115,7 @@ def selected_draws(groups, cfg):
     for group in groups:
         gid, members = group["group_id"], group["members"]
         require(isinstance(gid, str) and gid and gid not in seen
-                and type(group["seed"]) is int and group["policy_sha256"] == ADAPTER
+                and type(group["seed"]) is int and group["policy_sha256"] == spec["adapter_sha256"]
                 and isinstance(members, list) and len(members) == spec["group_size"],
                 "Duplicate group, mixed policy, invalid seed or missing member")
         seen.add(gid)
@@ -321,15 +327,52 @@ def _loss(model, turn, advantage, reference, cfg):
     return loss, mx.stop_gradient(lp), mx.stop_gradient(kl)
 
 
+def _promoted_parent(cfg, seed):
+    """Resolve the day's policy and bind its checkpoint and wide probe."""
+    pin = cfg["active_checkpoint"]
+    ck = common.active_checkpoint(cfg)
+    require(ck["kind"] == pin["kind"] == "promoted"
+            and ck["adapter_sha256"] == pin["adapter_sha256"] == cfg["adapter_sha256"] != ADAPTER
+            and ck["candidate_sha256"] == pin["candidate_sha256"]
+            and qualify.HEX64.fullmatch(str(pin["decision_sha256"]))
+            and pin["day"] < cfg["day"], "Wrong promoted incumbent")
+    path = Path(ck["candidate_path"])
+    require(path == path.resolve() == common.RUN / "days" / pin["day"] / "candidate/CANDIDATE.json"
+            and common.RUN in path.parents and fit.sha(path) == ck["candidate_sha256"],
+            "Promoted candidate identity changed")
+    row = common.read(path)
+    identity = row["identity"]
+    prior = identity["settings"]
+    require(row["schema"] == SCHEMA and row["status"] == "candidate"
+            and row["optimizer_updates"] == 1 and row["statistics"]["changed_blocks"] == 40
+            and row["adapter_sha256"] == cfg["adapter_sha256"]
+            and prior["diagnostic"] is False and prior["arithmetic"] == "wide_replay"
+            and prior["day"] == pin["day"]
+            and identity["freeze_sha256"] == common.FROZEN_SHA
+            and identity["model_identity_sha256"] == seed["model_identity_sha256"]
+            and identity["mapping_sha256"] == seed["target_mapping_sha256"]
+            and identity["tokenizer_sha256"] == eval_game.gi.TOKENIZER_MANIFEST_SHA256,
+            "Incompatible promoted parent")
+    tensor = path.parent / "adapters/adapters.safetensors"
+    ref = path.parent / "LOGIT_REFERENCE.safetensors"
+    require(tensor == Path(ck["adapter_path"]) and tensor.resolve() == tensor
+            and fit.sha(tensor) == cfg["adapter_sha256"]
+            and fit.sha(tensor.with_name("adapter_config.json")) == row["adapter_config_sha256"]
+            and fit.sha(ref) == row["logit_reference_sha256"],
+            "Promoted weights, configuration or probe changed")
+    return dict(ck, logit_reference_path=str(ref), logit_reference_sha256=row["logit_reference_sha256"])
+
+
 def _identity(cfg, access):
     access()
     spec = settings(cfg)
     frozen, freeze_sha, _, _ = eval_game.frozen()
     require(freeze_sha == common.FROZEN_SHA and fit.sha(common.TRAIN) == common.TRAIN_SHA,
             "Changed study freeze or training rows")
-    parent = fit.verified_candidate(5)
-    require(parent["profile"] == "rich" and parent["adapter_sha256"] == ADAPTER,
-            "Unexpected incumbent")
+    seed = fit.verified_candidate(5)
+    require(seed["profile"] == "rich" and seed["adapter_sha256"] == ADAPTER,
+            "Unexpected starting checkpoint")
+    parent = seed if spec["adapter_sha256"] == ADAPTER else _promoted_parent(cfg, seed)
     train_rows, dev, _ = fit.dataset("rich")
     access()
     directory, runtime = fit.setup(frozen)
@@ -337,8 +380,13 @@ def _identity(cfg, access):
     access()
     manifest = dict(settings=spec, runtime=runtime, freeze_sha256=freeze_sha,
         trainer_sha256=fit.sha(Path(__file__)), parent_sha256=fit.sha(fit.RUN / "epoch05/CANDIDATE.json"),
-        model_identity_sha256=parent["model_identity_sha256"], mapping_sha256=parent["target_mapping_sha256"],
-        reference_adapter_sha256=ADAPTER, tokenizer_sha256=eval_game.gi.TOKENIZER_MANIFEST_SHA256)
+        model_identity_sha256=seed["model_identity_sha256"], mapping_sha256=seed["target_mapping_sha256"],
+        reference_adapter_sha256=parent["adapter_sha256"], tokenizer_sha256=eval_game.gi.TOKENIZER_MANIFEST_SHA256)
+    if parent is not seed:
+        pin = cfg["active_checkpoint"]
+        manifest.update(parent_kind="promoted", parent_day=pin["day"],
+                        parent_sha256=pin["candidate_sha256"], seed_adapter_sha256=ADAPTER,
+                        promotion_decision_sha256=pin["decision_sha256"], optimizer_initialization="fresh_adam")
     # dev[0] is used only to validate the original fixed-logit receipt.
     return directory, parent, dev[0], train_rows[0], manifest
 
@@ -480,29 +528,78 @@ def _exact_lora(model, tensor):
             "Wide LoRA values changed")
 
 
+def _check_probe(model, reference, probe_ids):
+    import mlx.core as mx
+
+    expected = mx.load(str(reference))["final_logits"]
+    actual = fit.adapter.fixed_logits(model, probe_ids)
+    require(expected.shape == actual.shape and expected.dtype == actual.dtype,
+            "Wide fixed-token logit metadata mismatch")
+    diff = float(mx.max(mx.abs(expected.astype(mx.float32) - actual.astype(mx.float32))).item())
+    require(math.isfinite(diff) and diff <= 1e-3, "Wide fixed-token logits changed")
+    return diff
+
+
+def _restore_parent(model, parent, original_probe, probe, cfg, access):
+    """Authenticate the parent in the exact arithmetic used to save its probe."""
+    import mlx.core as mx
+    import mlx.optimizers as optim
+    from mlx.utils import tree_flatten
+
+    require(parent["adapter_sha256"] == cfg["adapter_sha256"], "Changed collection policy")
+    tensor = Path(parent["adapter_path"])
+    promoted = cfg["adapter_sha256"] != ADAPTER
+    if promoted:
+        require(cfg["arithmetic"] == "wide_replay" and parent["kind"] == "promoted"
+                and fit.sha(tensor) == cfg["adapter_sha256"], "Invalid promoted training parent")
+        saved = mx.load(str(tensor))
+        current = dict(tree_flatten(model.trainable_parameters()))
+        # Partial loading is safe only after checking the exact trainable keyset.
+        require(len(current) == 620 and current.keys() == saved.keys()
+                and all(k.endswith((".lora_a", ".lora_b")) and v.shape == saved[k].shape
+                        and v.dtype == saved[k].dtype == mx.float32 for k, v in current.items()),
+                "Unexpected promoted trainable tensors")
+        model.load_weights(list(saved.items()), strict=False)
+        mx.eval(model.trainable_parameters())
+        model.eval()
+        del saved, current
+    else:
+        # The seed includes native-precision logits and the original SFT Adam tree.
+        fit.restore(model, optim.Adam(learning_rate=fit.LR), parent, original_probe)
+    gc.collect()
+    mx.clear_cache()
+    if cfg.get("arithmetic") == "wide_replay":
+        import routing
+        access()
+        routing.widen(model)
+        _exact_lora(model, tensor)
+        if promoted:
+            ref = Path(parent["logit_reference_path"])
+            require(fit.sha(ref) == parent["logit_reference_sha256"]
+                    and fit.sha(tensor) == cfg["adapter_sha256"], "Promoted parent drift")
+            _check_probe(model, ref, probe["input_ids"])
+        mx.clear_cache()
+    access()
+
+
 def _wide_reload(directory, tensor, reference, probe_ids):
     """Verify the unforced inference model using the candidate's arithmetic."""
     import mlx.core as mx
     import mlx_lm
     import routing
 
-    model = tokenizer = expected = actual = None
+    model = tokenizer = None
     try:
         model, tokenizer = mlx_lm.load(str(directory), adapter_path=str(tensor.parent), lazy=False)
         model.eval()
         routing.widen(model)
         _exact_lora(model, tensor)
-        expected = mx.load(str(reference))["final_logits"]
-        actual = fit.adapter.fixed_logits(model, probe_ids)
-        require(expected.shape == actual.shape and expected.dtype == actual.dtype,
-                "Wide fixed-token logit metadata mismatch")
-        diff = float(mx.max(mx.abs(expected.astype(mx.float32) - actual.astype(mx.float32))).item())
-        require(math.isfinite(diff) and diff <= 1e-3, "Wide fixed-token logits changed")
+        diff = _check_probe(model, reference, probe_ids)
         return dict(adapter_tensor_max_abs=0.0, fixed_token_logit_max_abs=diff,
                     optimizer_updates_after_reload=0, lora_arrays=620, lora_dtype="float32",
                     arithmetic="wide_replay", forced_routes=False)
     finally:
-        model = tokenizer = expected = actual = None
+        model = tokenizer = None
         gc.collect()
         mx.clear_cache()
 
@@ -515,8 +612,8 @@ def _save(output, model, optimizer, config, probe, manifest, stats):
     state = tree_flatten(optimizer.state, destination={})
     _check_adam(state, dict(tree_flatten(model.trainable_parameters())), manifest["settings"]["lr"])
     tensor, cfg_file = fit.adapter.save_adapter(model, output / "adapters", config,
-        "Research5 GRPO candidate, promotion disabled")
-    require(fit.sha(tensor) != ADAPTER, "Candidate identical to incumbent")
+        "Research5 GRPO candidate, pending held-out evaluation")
+    require(fit.sha(tensor) != manifest["reference_adapter_sha256"], "Candidate identical to incumbent")
     if manifest["settings"]["arithmetic"] == "wide_replay":
         _exact_lora(model, tensor)
     reference = output / "LOGIT_REFERENCE.safetensors"
@@ -561,17 +658,7 @@ def train(groups, output: Path, cfg: dict, access):
 
     _admit(access, _reserve(draws, wide=wide))
     model, layers, config = fit.load_model(directory, [probe, original_probe])
-    # The original SFT checkpoint has native-precision reference logits and
-    # Adam state. Authenticate both before changing any runtime arithmetic.
-    fit.restore(model, optim.Adam(learning_rate=fit.LR), parent, original_probe)
-    gc.collect()
-    mx.clear_cache()
-    if wide:
-        import routing
-        access()
-        routing.widen(model)
-        _exact_lora(model, Path(parent["adapter_path"]))
-        mx.clear_cache()
+    _restore_parent(model, parent, original_probe, probe, cfg, access)
     optimizer = optim.Adam(learning_rate=cfg["lr"])
     require(int(optimizer.state["step"].item()) == 0, "Expected a fresh optimizer")
     gradient, norm, scale = _gradient(model, layers, draws, cfg, output, access)
@@ -614,7 +701,8 @@ def verify(output: Path, cfg: dict, access):
     require(row["schema"] == SCHEMA and row["status"] == "candidate"
             and row["identity"] == identity == common.read(output / "START.json")["identity"]
             and row["optimizer_updates"] == 1 and row["statistics"]["changed_blocks"] == 40
-            and row["automatic_promotion"] is False and row["adapter_sha256"] != ADAPTER,
+            and row["automatic_promotion"] is False
+            and row["adapter_sha256"] != identity["reference_adapter_sha256"],
             "Invalid GRPO candidate manifest")
     for key, name in (("adapter", "adapters/adapters.safetensors"),
                       ("adapter_config", "adapters/adapter_config.json"),

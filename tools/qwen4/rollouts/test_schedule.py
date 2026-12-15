@@ -31,7 +31,9 @@ class ScheduleTests(unittest.TestCase):
         self.calls = []
         self.eligible = True
         self.verified_hash = "b" * 64
-        self.responses = {"collect": "collected", "train": "trained", "verify": "verified"}
+        self.responses = {"collect": "collected", "train": "trained", "verify": "verified",
+                          "compare": "retained"}
+        self.revision = "code"
         self.mock(s, "edmonton", lambda: self.zone)
         self.mock(s, "STATE", self.state)
         self.mock(s.common, "RUN", self.tmp)
@@ -41,6 +43,7 @@ class ScheduleTests(unittest.TestCase):
         self.preflight = Mock(return_value=None)
         self.mock(s, "competing_workload", self.preflight)
         self.mock(s, "policy", lambda day: dict(self.pin, day=day))
+        self.mock(s.common, "runtime_id", lambda: self.revision)
         self.mock(s.time, "time", lambda: self.now)
 
     def mock(self, target, name, value):
@@ -52,9 +55,10 @@ class ScheduleTests(unittest.TestCase):
         return datetime.fromisoformat(f"{day or self.day}T{hhmm}").replace(tzinfo=self.zone).timestamp()
 
     def worker(self, argv, folder, deadline):
-        self.assertEqual(argv[:3], [sys.executable, "-B", str(s.WORKER)])
+        compare = argv[3] == "run"
+        self.assertEqual(argv[:3], [sys.executable, "-B", str(s.COMPARATOR if compare else s.WORKER)])
         self.assertEqual(float(argv[-1]), deadline)
-        stage = argv[3]
+        stage = "compare" if compare else argv[3]
         self.calls.append(stage)
         self.assertEqual(argv[4:6], ["--day", self.day])
         self.assertEqual("--index" in argv, stage == "collect")
@@ -65,6 +69,8 @@ class ScheduleTests(unittest.TestCase):
                             groups=[dict(eligible=self.eligible)] + [dict(eligible=False) for _ in range(3)])
         if status in ("trained", "verified"):
             response.update(candidate_sha256=self.verified_hash if stage == "verify" else "b" * 64)
+        if compare:
+            response.update(candidate_sha256="b" * 64, automatic_promotion=status == "promoted")
         (folder / "stdout.log").write_text("startup\n" + json.dumps(response) + "\n")
         self.now += 1
         return 0
@@ -299,7 +305,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.tick()["status"], "verified")
         self.assertEqual(self.calls, ["collect", "train", "verify"])
 
-    def test_unattended_requires_local_opt_in_pinned_to_current_policy(self):
+    def test_unattended_requires_local_opt_in_pinned_to_runtime(self):
         self.assertEqual(self.tick(unattended=True)["reason"], "unattended_disabled")
         stream = io.StringIO()
         with redirect_stdout(stream):
@@ -311,7 +317,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.tick(unattended=True)["status"], "idle")
         marker.write_text(stream.getvalue())
         self.assertEqual(self.tick(unattended=True)["status"], "collected")
-        self.pin["policy_id"] = "another"
+        self.revision = "another"
         self.assertEqual(self.tick(unattended=True)["status"], "idle")
         self.assertFalse((self.state / "STOP.json").exists())
         marker.unlink()
@@ -325,6 +331,154 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.tick()["status"], "failed")
         self.assertEqual(self.tick()["status"], "review")
         self.assertEqual(self.calls, ["collect", "train", "verify"])
+
+    def use_promotion_day(self):
+        self.day = "2026-12-15"
+        self.now = self.at("07:05")
+        self.assertEqual(self.tick()["status"], "collected")
+        self.now = self.at("22:00")
+
+    def verified_pending(self):
+        self.use_promotion_day()
+        with patch.object(s, "supervise", side_effect=self.worker):
+            self.assertEqual(s.execute(s.plan(self.now))["status"], "trained")
+            self.assertEqual(s.execute(s.plan(self.now))["status"], "verified")
+
+    def test_nightly_compare_decision_is_once_and_binds_verifier(self):
+        self.use_promotion_day()
+        self.responses["compare"] = "promoted"
+        result = self.tick()
+        self.assertEqual(result["status"], "promoted")
+        self.assertTrue(result["automatic_promotion"])
+        path = self.state / self.day
+        job = json.loads((path / "compare/START.json").read_bytes())
+        self.assertEqual(job["deadline"]-job["started"], 3.5*3600)
+        self.assertEqual(job["inputs"], [dict(stage="verify", status="verified",
+            candidate_sha256=self.verified_hash, sha256=s.common.sha(path/"verify/RECEIPT.json"))])
+        self.assertEqual(self.tick()["reason"], "promoted")
+        self.assertEqual(self.calls, ["collect", "train", "verify", "compare"])
+
+    def test_missing_signal_never_starts_a_comparison(self):
+        self.use_promotion_day()
+        self.responses["train"] = "no_eligible"
+        self.assertEqual(self.tick()["status"], "no_eligible")
+        self.assertEqual(self.tick()["status"], "closed")
+        self.assertEqual(self.calls, ["collect", "train"])
+
+    def test_pending_comparison_first_when_waking_after_0700(self):
+        self.verified_pending()
+        self.now = self.at("07:15", "2026-12-16")
+        self.assertEqual(s.plan(self.now)["action"], "compare")
+        result = self.tick()
+        self.assertEqual((result["status"], result["day"]), ("retained", self.day))
+        self.assertFalse(result["automatic_promotion"])
+        today = s.plan(self.now)
+        self.assertEqual((today["day"],today["action"],today["index"]),
+                         ("2026-12-16","collect",1))
+        self.assertEqual(self.calls, ["collect","train","verify","compare"])
+
+    def test_late_evaluation_keeps_priority_and_can_finish_after_rollover(self):
+        self.verified_pending()
+        self.now = self.at("06:59","2026-12-16")
+        self.responses["compare"] = "inconclusive"
+        def over_dawn(argv, path, deadline):
+            self.assertEqual(deadline, self.at("10:29","2026-12-16"))
+            self.now = self.at("09:01","2026-12-16")
+            return self.worker(argv,path,deadline)
+        result = self.tick(worker=over_dawn)
+        self.assertEqual((result["status"],result["automatic_promotion"]),("inconclusive",False))
+        self.assertEqual(s.plan(self.now)["action"],"collect")
+
+    def test_comparison_crash_after_reservation_stops_without_redraw(self):
+        self.verified_pending()
+        (self.state/self.day/"compare").mkdir()
+        self.now = self.at("07:01","2026-12-16")
+        self.assertEqual(self.tick()["status"], "review")
+        self.assertTrue((self.state/"STOP.json").exists())
+        self.assertEqual(self.calls, ["collect","train","verify"])
+
+    def test_orphaned_comparison_evidence_is_never_replayed(self):
+        self.verified_pending()
+        (self.tmp/"comparisons"/self.day).mkdir(parents=True)
+        self.assertEqual(self.tick()["status"],"review")
+        self.assertEqual(self.calls,["collect","train","verify"])
+
+    def test_completed_days_survive_newly_approved_runtime(self):
+        self.use_promotion_day()
+        self.assertEqual(self.tick()["status"],"retained")
+        self.pin["policy_id"]="next-day"
+        self.now = self.at("08:00","2026-12-16")
+        self.assertEqual(s.plan(self.now)["action"],"collect")
+
+    def test_day_boundary_cannot_rebind_an_unresolved_comparison(self):
+        self.verified_pending()
+        self.pin["policy_id"]="next-day"
+        self.now = self.at("08:00","2026-12-16")
+        self.assertEqual(self.tick()["status"],"review")
+        self.assertEqual(self.calls,["collect","train","verify"])
+
+    def test_ambiguous_cutover_aborts_before_collection(self):
+        self.verified_pending()
+        (self.state/"2026-12-16"/"group-0001").mkdir(parents=True)
+        self.now = self.at("07:01","2026-12-16")
+        self.assertEqual(self.tick()["status"],"review")
+        self.assertEqual(self.calls, ["collect","train","verify"])
+
+    def test_cross_day_unverified_candidate_requires_review(self):
+        self.use_promotion_day()
+        with patch.object(s, "supervise", side_effect=self.worker):
+            self.assertEqual(s.execute(s.plan(self.now))["status"], "trained")
+        self.now = self.at("07:01","2026-12-16")
+        self.assertEqual(self.tick()["status"],"review")
+        self.assertEqual(self.calls, ["collect","train"])
+
+    def test_reject_mixed_candidate_and_inconsistent_decision(self):
+        verified = dict(status="verified",candidate_sha256="b"*64)
+        reply = dict(status="retained",candidate_sha256="b"*64,automatic_promotion=False)
+        for bad in (dict(status="promoted"),dict(status="trained"),dict(automatic_promotion=True),
+                    dict(candidate_sha256="a"*64)):
+            with self.assertRaises(ValueError):
+                s.handoff("compare",dict(reply,**bad),[verified])
+        with self.assertRaises(ValueError):
+            s.handoff("compare",reply,[None])
+        self.verified_pending()
+        self.assertEqual(self.tick(worker=lambda *args: 1)["status"],"failed")
+        self.assertEqual(self.tick()["status"],"review")
+
+    def test_opt_in_survives_promotion_but_never_changes_a_started_day(self):
+        self.day = "2026-12-15"
+        self.now = self.at("08:00")
+        self.state.mkdir()
+        s.save(self.state/"ENABLED.json",s.approval(self.pin))
+        old_pin = self.pin.copy()
+        self.mock(s,"policy",lambda day: dict(old_pin if day==self.day else self.pin, day=day))
+        self.assertEqual(self.tick(unattended=True)["status"],"collected")
+        self.now = self.at("22:00")
+        self.responses["compare"] = "promoted"
+        def switch(argv, folder, deadline):
+            if argv[3]=="run":
+                self.pin["policy_id"]="approved-digest"
+            return self.worker(argv,folder,deadline)
+        self.assertEqual(self.tick(unattended=True,worker=switch)["status"],"promoted")
+        self.now = self.at("07:02","2026-12-16")
+        job = s.plan(self.now)
+        self.assertEqual(job["action"],"collect")
+        self.assertEqual(job["policy"]["policy_id"],"approved-digest")
+        self.assertTrue(job["unattended_enabled"])
+        self.revision="different-code"
+        self.assertEqual(self.tick(unattended=True)["status"],"idle")
+
+    def test_owner_busy_after_verification_defers_comparison(self):
+        self.use_promotion_day()
+        def run(argv,path,deadline):
+            rc=self.worker(argv,path,deadline)
+            if argv[3]=="verify":
+                self.owner.touch()
+            return rc
+        self.assertEqual(self.tick(worker=run)["pending"],"compare")
+        self.owner.unlink()
+        self.assertEqual(self.tick()["status"],"retained")
+        self.assertEqual(self.calls,["collect","train","verify","compare"])
 
     def test_other_candidate_cannot_pass_verification(self):
         self.tick()

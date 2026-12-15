@@ -4,6 +4,8 @@ The optional LaunchAgent wakes every minute. Each enabled unattended tick
 starts a new dispatch immediately after collection, releasing the scheduler
 lock and checking admission again between dispatches. Only a local
 ENABLED.json matching 'opt-in' authorizes unattended work.
+After a verified update the same lock covers a fresh matched comparison.
+An outstanding comparison takes priority over the next collection window.
 No commands install a LaunchAgent or delete model locks. 'tick' has no clock
 override. 'status', 'dry-run', 'opt-in' and 'plist' are read-only.
 """
@@ -32,6 +34,7 @@ import qualify
 
 ROOT = HERE.parents[2]
 WORKER = HERE / "worker.py"
+COMPARATOR = HERE.parent / "promotion/compare.py"
 LOCAL = ROOT / ".local/qwen4-35b-a3b"
 STATE = LOCAL / "rollouts/v1/schedule"
 MODEL_LOCK = LOCAL / "game_ops_v2/MODEL_OWNER.lock"
@@ -44,12 +47,16 @@ GROUP_SECONDS = 5400 + 1800
 CLOSING_BUFFER = 5 * 60
 NIGHT_SECONDS = 7 * 3600
 VERIFY_SECONDS = 20 * 60
+COMPARE_SECONDS = 3 * 3600 + 30 * 60
+# The already-sealed Dec 14 candidate has a separate one-time comparison.
+FIRST_PROMOTION_DAY = common.CUTOVER
 TERM_GRACE = 60
 INTERVAL = 60
 ALLOWED = {
     "collect": {"collected", "skipped", "no_eligible"},
     "train": {"trained", "skipped", "no_eligible"},
     "verify": {"verified"},
+    "compare": {"promoted", "retained", "inconclusive"},
 }
 
 
@@ -107,15 +114,8 @@ def safe(path):
 
 
 def approval(pin):
-    """Bind automatic runs to one code and protocol revision, across dates."""
-    # On a reviewed mid-day audit fix the policy in earlier receipts is
-    # unchanged, but unattended approval must match the new executable.
-    revision = pin["policy_id"]
-    if "day" in pin and common.continuation(pin["day"]) is not None:
-        if cfg_for_day(pin["day"])["policy_id"] != revision:
-            raise ValueError("Wrong continuation policy")
-        revision = common.runtime_id()
-    return dict(unattended=True, policy_id=revision,
+    """Bind opt-in to executable and protocol. Approved adapter swaps survive rollover."""
+    return dict(unattended=True, policy_id=common.runtime_id(),
                 protocol_sha256=pin["protocol_sha256"], max_groups=pin["max_groups"])
 
 
@@ -198,7 +198,7 @@ def handoff(action, response, inputs):
     if status not in ALLOWED[action]:
         raise ValueError(f"Unexpected {action} status")
     summary = {"status": status}
-    if status in ("collected", "trained", "verified"):
+    if status in ("collected", "trained", "verified") or action == "compare":
         field = "group_sha256" if status == "collected" else "candidate_sha256"
         if not re.fullmatch(r"[0-9a-f]{64}", response[field]):
             raise ValueError(f"Invalid worker {field}")
@@ -214,6 +214,12 @@ def handoff(action, response, inputs):
     if status == "verified" and (len(inputs) != 1 or inputs[0]["status"] != "trained"
                                  or summary["candidate_sha256"] != inputs[0]["candidate_sha256"]):
         raise ValueError("Verifier checked a different candidate")
+    if action == "compare":
+        if (len(inputs) != 1 or not inputs[0] or inputs[0]["status"] != "verified"
+                or summary["candidate_sha256"] != inputs[0]["candidate_sha256"]
+                or response["automatic_promotion"] is not (status == "promoted")):
+            raise ValueError("Comparison differs from verified candidate or promotion result")
+        summary["automatic_promotion"] = response["automatic_promotion"]
     return summary
 
 
@@ -240,7 +246,7 @@ def receipt(folder, pin, action, index, sealed):
             repaired_path = safe(path / "RECOVERY.json")
             repaired = common.read(repaired_path)
             if (change["policy_id"] != pin["policy_id"]
-                    or change["runtime_id"] != common.runtime_id()
+                    or change["runtime_id"] != common.audit_runtime_id(pin["day"])
                     or change["recovery_sha256"] != common.sha(repaired_path)
                     or repaired["failed_sha256"] != hashlib.sha256(body).hexdigest()
                     or repaired["stderr_sha256"] != common.sha(safe(path / "stderr.log"))
@@ -260,37 +266,98 @@ def receipt(folder, pin, action, index, sealed):
             **handoff(action, row["response"], sealed)}
 
 
+def stages(pin):
+    """Validate the chain from collection through a terminal decision, if made."""
+    folder = safe(STATE / pin["day"])
+    groups = []
+    for i, name in enumerate(sorted(p.name for p in folder.glob("group-*")), 1):
+        if i > pin["max_groups"] or name != stage_name("collect", i):
+            raise ValueError("Unexpected group inventory")
+        groups.append(receipt(folder, pin, "collect", i, []))
+    collected = [g for g in groups if g["status"] == "collected"]
+    if len({g["group_sha256"] for g in collected}) != len(collected):
+        raise ValueError("Duplicate group evidence")
+    trained = receipt(folder, pin, "train", None, groups)
+    verified = receipt(folder, pin, "verify", None, [trained])
+    if verified and (not trained or trained["status"] != "trained"):
+        raise ValueError("Verification lacks a completed training stage")
+    compared = None
+    if pin["day"] >= FIRST_PROMOTION_DAY:
+        compared = receipt(folder, pin, "compare", None, [verified])
+        if (not compared and os.path.lexists(common.RUN / "comparisons" / pin["day"])):
+            raise ValueError("Existing comparison evidence without matching schedule receipt")
+    return groups, collected, trained, verified, compared
+
+
+def pending_comparison(today):
+    """Recover the gap after verification, even when the Mini wakes after 07:00.
+
+    Only an *unstarted* stage can resume. A reservation without a matching
+    receipt, an unfinished verification, or later workloads require review.
+    """
+    pending = None
+    for path in sorted(STATE.glob("????-??-??")):
+        if not FIRST_PROMOTION_DAY <= path.name <= today:
+            continue
+        folder = safe(path)
+        if pending and any(folder.iterdir()):
+            raise ValueError("Newer work exists before a required comparison")
+        if path.name == today:
+            continue
+        if not any(os.path.lexists(folder / stage) for stage in ("train", "verify", "compare")):
+            if os.path.lexists(common.RUN / "comparisons" / folder.name):
+                raise ValueError("Orphaned historical comparison")
+            continue
+        # Closed days stay bound to their own immutable receipt chain even
+        # after a new runtime is approved. Only a *pending* comparison needs
+        # to run under that same executable and policy.
+        pin = common.read(safe(folder / "train" / "START.json"))["policy"]
+        if pin["day"] != folder.name:
+            raise ValueError("Misdated archived policy")
+        _, _, trained, verified, compared = stages(pin)
+        if trained and trained["status"] == "trained" and not verified:
+            raise ValueError(f"Unverified historical candidate on {folder.name}")
+        if verified and not compared:
+            if pin != policy(folder.name):
+                raise ValueError("Unresolved comparison policy changed")
+            pending = pin, verified
+    return pending
+
+
+def comparison_job(info, now, pin, verified):
+    return dict(info, status="ready", day=pin["day"], policy=pin, phase="comparison",
+                action="compare", index=None, inputs=[verified], deadline=now + COMPARE_SECONDS)
+
+
 def plan(now):
     day, daytime, end = window(now)
     pin = policy(day)
-    folder = safe(STATE / day)
     info = dict(day=day, phase="day" if daytime else "night", zone=ZONE,
                 local_time=datetime.fromtimestamp(now, zone_at(now)).isoformat(),
                 boundary=datetime.fromtimestamp(end, zone_at(end)).isoformat(),
                 policy=pin, automatic_promotion=False, unattended_enabled=enabled(pin))
     if os.path.lexists(STATE / "STOP.json"):
         return dict(info, status="review", reason="STOP.json")
+    once = common.RUN / "comparisons" / common.LAST_LEGACY_DAY
+    if os.path.lexists(once) and not (once / "OUTCOME.json").is_file():
+        return dict(info,status="review",reason="unfinished_initial_comparison")
     busy = lock_reason()
     if busy:
         return dict(info, status="busy", reason=busy)
-    groups = []
     try:
-        names = sorted(p.name for p in folder.glob("group-*"))
-        for i, name in enumerate(names, 1):
-            if i > pin["max_groups"] or name != stage_name("collect", i):
-                raise ValueError("Unexpected group inventory")
-            groups.append(receipt(folder, pin, "collect", i, []))
-        collected = [g for g in groups if g["status"] == "collected"]
-        if len({g["group_sha256"] for g in collected}) != len(collected):
-            raise ValueError("Duplicate group evidence")
+        pending = pending_comparison(day)
+        if pending:
+            return comparison_job(info, now, *pending)
+        groups, collected, trained, verified, compared = stages(pin)
         info.update(dispatches=len(groups), collected=sum(g["pairs"] for g in collected),
                     eligible=sum(g["eligible_pairs"] for g in collected))
-        trained = receipt(folder, pin, "train", None, groups)
-        verified = receipt(folder, pin, "verify", None, [trained])
-        if verified and (not trained or trained["status"] != "trained"):
-            raise ValueError("Verification lacks a completed training stage")
     except (ValueError, KeyError, TypeError, OSError) as exc:
         return dict(info, status="review", reason=str(exc))
+    if compared:
+        return dict(info, status="closed", reason=compared["status"],
+                    automatic_promotion=compared["automatic_promotion"])
+    if verified and day >= FIRST_PROMOTION_DAY:
+        return comparison_job(info, now, pin, verified)
     if verified or (trained and trained["status"] != "trained"):
         return dict(info, status="closed", reason=(verified or trained)["status"])
     if daytime:
@@ -313,6 +380,9 @@ def plan(now):
 
 
 def argv(job):
+    if job["action"] == "compare":
+        return [sys.executable, "-B", str(COMPARATOR), "run", "--day", job["day"],
+                "--deadline", str(job["deadline"])]
     args = [sys.executable, "-B", str(WORKER), job["action"], "--day", job["day"]]
     if job["action"] == "collect":
         args.extend(["--index", str(job["index"])])
@@ -360,11 +430,22 @@ def execute(job, unattended=False):
         return {"status": "idle", "reason": "unattended_disabled"}
     now = time.time()
     active_day, daytime, end = window(now)
-    if (active_day != day or daytime != (action == "collect")
-            or not can_start(action, now, end) or now >= job["deadline"]):
+    if action == "compare":
+        # The two model runs may span 07:00. Hold the same scheduler lock,
+        # re-read the verification and admit no new collection in between.
+        latest = plan(now)
+        if latest["status"] == "busy":
+            return latest
+        if (latest.get("action") != "compare" or latest["day"] != day
+                or latest["policy"] != job["policy"] or latest["inputs"] != job["inputs"]
+                or not now < job["deadline"] <= latest["deadline"]):
+            raise ValueError("Stale or ambiguous comparison reservation")
+    elif (active_day != day or daytime != (action == "collect")
+          or not can_start(action, now, end) or now >= job["deadline"]):
         # A preflight can cross the cutoff. Nothing has been reserved yet.
         return {"status": "idle", "reason": "window_changed"}
-    if job["deadline"] > deadline_limit(daytime, end) or os.path.lexists(STATE / "STOP.json"):
+    if ((action != "compare" and job["deadline"] > deadline_limit(daytime, end))
+            or os.path.lexists(STATE / "STOP.json")):
         raise RuntimeError("Invalid deadline or explicit stop before launch")
     path = safe(STATE / day / step)
     path.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -409,7 +490,14 @@ def _run(unattended):
         if followup.get("action") != "verify":
             return {"status": "review", "reason": "verification_not_admitted", "day": job["day"]}
         result = execute(followup, unattended)
-    return dict(result, day=job["day"], automatic_promotion=False)
+    if result["status"] == "verified" and job["day"] >= FIRST_PROMOTION_DAY:
+        followup = plan(time.time())
+        if followup["status"] == "busy":
+            return dict(followup, pending="compare")
+        if followup.get("action") != "compare" or followup["day"] != job["day"]:
+            return {"status": "review", "reason": "comparison_not_admitted", "day": job["day"]}
+        result = execute(followup, unattended)
+    return dict(result, day=job["day"], automatic_promotion=result["status"] == "promoted")
 
 
 def tick(unattended=False):

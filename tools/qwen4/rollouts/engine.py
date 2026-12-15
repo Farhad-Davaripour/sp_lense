@@ -4,7 +4,7 @@ from pathlib import Path
 import math
 import time
 
-from common import ADAPTER, TRAIN, digest, require, sha
+from common import TRAIN, digest, require, sha
 import game_inference as gi
 import game_response
 import qualify
@@ -35,10 +35,12 @@ class Engine:
         require(meta["revision"] == cfg["model_revision"] and
                 meta["manifest_sha256"] == gi.BASE_IDENTITY_SHA256, "Wrong model revision")
         gi._verify_tokenizer(directory, tokenizer_manifest)
+        require(ck["adapter_sha256"]==cfg["adapter_sha256"]==sha(Path(ck["adapter_path"])),
+                "Loaded adapter differs from frozen policy")
         binding = gi.VerifiedBinding(case_id=cfg["day"], arm="rollout", world_seed=0,
             model_dir=directory, identity_manifest=identity, patch_file=patch,
             tokenizer_manifest=tokenizer_manifest, lease_file=lease,
-            adapter_dir=Path(ck["adapter_path"]).parent, adapter_sha256=ADAPTER,
+            adapter_dir=Path(ck["adapter_path"]).parent, adapter_sha256=ck["adapter_sha256"],
             protocol_sha256=cfg["protocol_sha256"], identity_manifest_sha256=gi.BASE_IDENTITY_SHA256,
             tokenizer_manifest_sha256=gi.TOKENIZER_MANIFEST_SHA256, binding_sha256=digest([ck, sha(lease)]))
         self.backend = gi.MLXBackend()

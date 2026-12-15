@@ -165,6 +165,9 @@ def execute(args):
         require(args.width is None, "The scheduled group size is fixed")
         root = RUN/"days"/args.day
         inputs = job_inputs(args,cfg)
+        if args.day >= common.CUTOVER:
+            from promotion import registry
+            registry.pin_day(cfg, allow_create=args.action=="collect" and args.index==1)
     started = time.time()
     step = schedule.stage_name(args.action, args.index)
     folder = root/"jobs"/step

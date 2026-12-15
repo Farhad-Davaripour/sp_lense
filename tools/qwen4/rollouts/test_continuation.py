@@ -98,7 +98,8 @@ class ContinuationTests(unittest.TestCase):
         fresh = schedule.plan(dawn)
         self.assertEqual((fresh["day"], fresh["action"], fresh["index"]),
                          (self.following, "collect", 1))
-        self.assertEqual(fresh["policy"]["policy_id"], self.runtime)
+        self.assertEqual(fresh["policy"]["policy_id"], common.cfg_for_day(self.following)["policy_id"])
+        self.assertEqual(schedule.approval(fresh["policy"])["policy_id"], self.runtime)
         self.assertTrue(fresh["unattended_enabled"])
 
     def test_unrelated_code_or_settings_changes_cannot_retain_old_policy(self):
