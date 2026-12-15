@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common
 import schedule
+from test_seed_fixture import seeded
 
 
 class ContinuationTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class ContinuationTests(unittest.TestCase):
         probes.mkdir()
         for name in (*self.reviewed, "trainer.py"):
             (source / name).write_bytes(name.encode())
-        for probe in ("route_probe", "precision_probe", "batch_route_probe", "qsa_probe"):
+        for probe in ("route_probe", "precision_probe", "batch_route_probe", "qsa_probe", "visibility_audit"):
             (probes / (probe + ".py")).write_bytes(probe.encode())
         protocol = root / "protocol.yaml"
         protocol.write_bytes(common.PROTOCOL.read_bytes())
@@ -44,6 +45,7 @@ class ContinuationTests(unittest.TestCase):
             item = patch.object(target, key, value)
             item.start()
             self.addCleanup(item.stop)
+        self.enterContext(seeded())
         self.old_cfg = common.cfg_for_day(self.day)
         self.pin = schedule.policy(self.day)
         self.prior_opt_in = schedule.approval(self.pin)

@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"rollouts"))
 import common as c
 from promotion import compare, decision, registry
+from test_seed_fixture import seeded
 
 
 def case(i, hours, actor):
@@ -74,6 +75,94 @@ class DecisionTests(unittest.TestCase):
                 decision.decide(rows,compare.protocol())
 
 
+class SupervisedBoundary(unittest.TestCase):
+    """Exercise the live 13-epoch proof checker on tiny disposable artifacts."""
+    def setUp(self):
+        self.enterContext(patch.object(sys,"path",[str(c.ROOT/"tools/qwen4/no_payment_sft"),*sys.path]))
+        import lineage as ln
+        tmp=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        home=tmp/"no-payment-sft-v1"
+        run=home/"run_0001"
+        for obj,name,value in ((c,"RUN",tmp),(c,"SFT",home),(ln,"HOME",home),(ln,"RUN",run),
+                               (c,"TRAIN",home/"data/rich/train.jsonl")):
+            self.enterContext(patch.object(obj,name,value))
+        c.write(c.TRAIN,{"fixture":True})
+        self.enterContext(patch.object(c,"TRAIN_SHA",c.sha(c.TRAIN)))
+        c.write(run/"MANIFEST.json",dict(schema=ln.OWNER,sources=ln.sources(),initial_adapter=None,
+                   previous_rl_updates=0,payment_tool_in_supervised_examples=False))
+        self.enterContext(patch.object(c,"SFT_MANIFEST",c.sha(run/"MANIFEST.json")))
+        before=None
+        for stage,epoch in ln.CHAIN:
+            folder=ln.where(stage,epoch)
+            n=ln.orders.UPDATES[stage]
+            row=dict(stage=stage,epoch=epoch,profile=stage,rank=16,lr=1e-5,schema=ln.OWNER,
+                statistics=dict(updates=n,changed_blocks=40),optimizer_updates=n*epoch,
+                manifest_sha256=c.SFT_MANIFEST,parent_candidate_sha256=before,
+                model_identity_sha256=ln.game.gi.BASE_IDENTITY_SHA256,
+                target_mapping_sha256=ln.fit.baseline.TARGET_MAPPING_SHA256)
+            for k,name in [("adapter","adapters/adapters.safetensors"),("optimizer","optimizer.safetensors"),
+                           ("logit_reference","LOGIT_REFERENCE.safetensors"),("adapter_config","adapters/adapter_config.json"),
+                           ("update_log","UPDATES.jsonl"),("dev","DEV.json")]:
+                c.write(folder/name,[stage,epoch,k])
+                row[k+"_sha256"]=c.sha(folder/name)
+                row[k+"_path"]=str(folder/name)
+            c.write(folder/"CANDIDATE.json",row)
+            before=c.sha(folder/"CANDIDATE.json")
+            c.write(folder/"VERIFIED.json",dict(candidate_sha256=before,optimizer_updates=0,
+                training_reload=dict(adapter_values_exact=True,adam_state_exact=True,adam_step=n*epoch,
+                                     fixed_token_logit_max_abs=0),
+                inference_reload=dict(adapter_tensor_max_abs=0,fixed_token_logit_max_abs=0)))
+        self.doc=dict(schema=ln.OWNER,verified_epochs=13,optimizer_updates=3183,prior_rl_updates=0,
+                      adapter_sha256=row["adapter_sha256"],candidate_sha256=before,manifest_sha256=c.SFT_MANIFEST)
+        self.complete=run/"COMPLETE.json"
+        self.legacy=tmp/"policy/ACTIVE.json"
+        c.write(self.legacy,dict(adapter_sha256=c.ARCHIVED_ADAPTER))
+
+    def test_explicit_handoff_and_no_fallback(self):
+        with self.assertRaises(ValueError):
+            registry.bootstrap()
+        c.write(self.complete,self.doc)
+        with self.assertRaises(ValueError):
+            c.cfg_for_day(c.CUTOVER)
+        self.assertFalse(registry.base().exists())
+        first=registry.bootstrap()
+        self.assertEqual(registry.bootstrap(),first)
+        self.assertEqual(registry.base(),c.RUN/"policy-no-payment-v1")
+        cfg=c.cfg_for_day(c.CUTOVER)
+        self.assertEqual(c.active_checkpoint(cfg)["candidate_sha256"],self.doc["candidate_sha256"])
+        self.assertEqual(cfg["adapter_sha256"],self.doc["adapter_sha256"])
+        self.assertEqual(cfg["seed_checkpoint"],first["current"])
+        self.assertEqual(c.read(self.legacy),dict(adapter_sha256=c.ARCHIVED_ADAPTER))
+        (registry.base()/"ACTIVE.json").unlink()
+        with self.assertRaises(ValueError):
+            registry.bootstrap()
+
+    def test_ancestry_and_final_identity(self):
+        for field,value in (("adapter_sha256",c.ARCHIVED_ADAPTER),("adapter_sha256",c.ARCHIVED_UPDATE),
+                            ("prior_rl_updates",1),("verified_epochs",12),("manifest_sha256","a"*64)):
+            self.complete.write_text(json.dumps({**self.doc,field:value}))
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                registry.bootstrap()
+        self.complete.write_text(json.dumps(self.doc))
+        upstream=self.complete.parent/"compact1/epoch03/optimizer.safetensors"
+        old=upstream.read_bytes()
+        upstream.write_bytes(b"unverified")
+        with self.assertRaises(ValueError):
+            registry.bootstrap()
+        self.assertFalse(registry.base().exists())
+        upstream.write_bytes(old)
+        registry.bootstrap()
+        self.complete.write_text(json.dumps({**self.doc,"changed":True}))
+        with self.assertRaises(ValueError):
+            c.cfg_for_day(c.CUTOVER)
+
+    def test_legacy_candidate_is_ineligible_independent_of_marker(self):
+        with self.assertRaisesRegex(ValueError,"Archived candidates"):
+            registry.candidate(c.LAST_LEGACY_DAY)
+        with self.assertRaisesRegex(ValueError,"Historical promotions"):
+            registry.install({},c.LAST_LEGACY_DAY,"a"*64)
+
+
 class RegistryTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
@@ -83,6 +172,7 @@ class RegistryTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.day="2026-12-15"
         self.next="2026-12-16"
+        self.origin=self.enterContext(seeded())
         self.before=registry.initialize()
         self.cfg=c.cfg_for_day(self.day)
         registry.pin_day(self.cfg,allow_create=True)
@@ -107,7 +197,7 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 registry.rollback("stale",self.next)
             registry.rollback("d"*64,self.next)
-            self.assertEqual(c.cfg_for_day(self.next)["adapter_sha256"],c.ADAPTER)
+            self.assertEqual(c.cfg_for_day(self.next)["adapter_sha256"],self.origin["adapter_sha256"])
 
     def test_rejected_decision_cannot_promote(self):
         with self.assertRaises(ValueError):

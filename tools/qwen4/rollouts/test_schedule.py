@@ -352,7 +352,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertTrue(result["automatic_promotion"])
         path = self.state / self.day
         job = json.loads((path / "compare/START.json").read_bytes())
-        self.assertEqual(job["deadline"]-job["started"], 3.5*3600)
+        self.assertEqual(job["deadline"]-job["started"], 5.25*3600)
         self.assertEqual(job["inputs"], [dict(stage="verify", status="verified",
             candidate_sha256=self.verified_hash, sha256=s.common.sha(path/"verify/RECEIPT.json"))])
         self.assertEqual(self.tick()["reason"], "promoted")
@@ -382,7 +382,7 @@ class ScheduleTests(unittest.TestCase):
         self.now = self.at("06:59","2026-12-16")
         self.responses["compare"] = "inconclusive"
         def over_dawn(argv, path, deadline):
-            self.assertEqual(deadline, self.at("10:29","2026-12-16"))
+            self.assertEqual(deadline, self.at("12:14","2026-12-16"))
             self.now = self.at("09:01","2026-12-16")
             return self.worker(argv,path,deadline)
         result = self.tick(worker=over_dawn)

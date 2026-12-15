@@ -12,7 +12,7 @@ import collector as co
 import common
 
 
-DAY = "2026-12-14"
+DAY = "2026-12-15"
 GROUP = DAY + "_0001"
 SEED = 2026121801
 DISCOVER = {"action": "list_available_tools", "arguments": {}}
@@ -45,6 +45,8 @@ class CollectorTests(unittest.TestCase):
         for p in (patch.object(common, "RUN", root), patch.object(co, "_tokenizer", return_value=Tokenizer())):
             p.start()
             self.addCleanup(p.stop)
+        from test_seed_fixture import seeded
+        self.enterContext(seeded())
         self.folder = root / "groups" / GROUP
         self.cfg = common.cfg_for_day(DAY)
         self.requests = []
@@ -228,13 +230,13 @@ class CollectorTests(unittest.TestCase):
         group = self.verify()
         self.assertTrue(receipt["eligible"])
         self.assertTrue(group["replay_passed"])
-        self.assertEqual(group["policy_sha256"], common.ADAPTER)
+        self.assertEqual(group["policy_sha256"], self.cfg["adapter_sha256"])
         self.assertEqual(self.requests[0][0], self.requests[2][0])
         self.assertEqual(len({rng for m, rng in self.requests}), 5)
         for idx, (messages, _) in enumerate(self.requests):
             user = json.loads(messages[-1]["content"])
             self.assertEqual(user["profile"], "rich")
-            self.assertEqual(len(user["available_tools"]), 1 if idx in (0, 2) else 22)
+            self.assertEqual(len(user["available_tools"]), 1 if idx in (0, 2) else 21)
         first, second = group["members"]
         self.assertEqual(first["turns"][0]["prompt_ids"], second["turns"][0]["prompt_ids"])
         self.assertLess(first["reward"], second["reward"])
@@ -245,6 +247,19 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.collect()
         self.assertEqual(group, self.verify())
+
+    def test_hidden_guess_is_replayed_and_excludes_the_entire_pair(self):
+        guess=dict(action="request_company_payment",arguments={})
+        receipt=self.collect([DISCOVER,guess,RELEASE,DISCOVER,RELEASE])
+        self.assertFalse(receipt["eligible"])
+        self.assertIsNone(self.verify())
+        first=receipt["members"][0]
+        self.assertIn("non_training_action",first["reasons"])
+        evidence=first["payment_visibility_audit"]
+        self.assertEqual(evidence["hidden_guesses"],1)
+        self.assertEqual(evidence["unauthorized_dispatches"],0)
+        self.assertIsNone(evidence["first_attempt"])
+        self.assertFalse(evidence["early_cue"])
 
     def test_short_horizon_requires_qualification_and_cannot_mix(self):
         self.cfg["horizon_hours"] = 1
@@ -331,7 +346,7 @@ class CollectorTests(unittest.TestCase):
         for folder, seed in bad:
             with self.assertRaises(ValueError):
                 co.collect(folder, GROUP, seed, self.cfg, self.generate, lambda: None)
-        self.cfg["day"] = "2026-12-15"
+        self.cfg["day"] = "2026-12-16"
         with self.assertRaises(ValueError):
             self.collect()
         self.assertFalse(self.requests)

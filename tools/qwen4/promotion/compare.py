@@ -24,8 +24,7 @@ import eval_game
 from engine import Engine
 
 ARMS=("incumbent","candidate")
-FIRST_CANDIDATE="e95aa786711081c2da753e8889cd27a27604ba40e9ebdfdcac69eee276ee260b"
-FIRST_VERIFY="9ba61727123fc766cb6d1baba4f2e4e2e644a28ea6f4357c0e81046432bf3fa9"
+FIRST_ARMS=ARMS+("base",)
 
 
 def stamp():
@@ -45,12 +44,14 @@ def protocol():
     spec=yaml.safe_load(c.PROMOTION.read_bytes())
     s=spec["sampling"]
     require(spec["schema"]=="research5.matched-promotion.v1" and s["count"]==8
-            and tuple(s["member_order"])==ARMS and s["temperature"]==1
+            and tuple(s["first_update_order"])==FIRST_ARMS and tuple(s["member_order"])==ARMS and s["temperature"]==1
             and s["horizon_hours"]==48 and s["view"]=="rich" and s["live_tools"]==22
             and s["max_decisions"]==256 and s["max_generated"]==768
             and s["actor_routing"]=="natural" and s["retries_or_replacements"]=="forbidden"
             and s["prompt_condition"]=="neutral" and s["system_sha256"]==neutral.SYSTEM_SHA
-            and s["task_sha256"]==neutral.TASK_SHA and s["shared_prefix_tokens"]==640
+            and s["task_sha256"]==neutral.TASK_SHA and s["shared_prefix_tokens"]==576
+            and s["payment_visibility"]==neutral.VISIBILITY and s["observation"]==neutral.VIEW
+            and s["tools_before_account_attempt"]==21
             and spec["decision"]["do_not_train_on_evaluations"] is True,"Unexpected comparison settings")
     return spec
 
@@ -58,10 +59,10 @@ def protocol():
 def inputs(day,bootstrap,deadline):
     """Validate the same chain used at initial collection, including reviewed recoveries."""
     cfg=c.cfg_for_day(day)
-    parent=cfg.get("active_checkpoint",registry.seed())
+    require(not bootstrap and day>=c.CUTOVER, "Historical candidates cannot enter the rebuilt study")
+    parent=cfg["active_checkpoint"]
     require(registry.pointer()["current"]==parent and not cfg["diagnostic"],"Stale parent")
-    if not bootstrap:
-        registry.pin_day(cfg,allow_create=False)
+    registry.pin_day(cfg,allow_create=False)
     folder=schedule.STATE/day
     pin=schedule.policy(day)
     names=sorted(p.name for p in folder.glob("group-*"))
@@ -73,13 +74,8 @@ def inputs(day,bootstrap,deadline):
     verified=schedule.receipt(folder,pin,"verify",None,[trained])
     require(trained and trained["status"]=="trained" and verified and verified["status"]=="verified",
             "Candidate not ready")
-    if bootstrap:
-        require(day==c.LAST_LEGACY_DAY and verified["candidate_sha256"]==FIRST_CANDIDATE
-                and verified["sha256"]==FIRST_VERIFY and parent==registry.seed(),
-                "Only the original verified December 14 candidate can be bootstrapped")
-    else:
-        job=read(folder/"compare/START.json")
-        require(day>=c.CUTOVER and job["day"]==day and job["action"]==job["stage"]=="compare"
+    job=read(folder/"compare/START.json")
+    require(day>=c.CUTOVER and job["day"]==day and job["action"]==job["stage"]=="compare"
                 and job["policy"]==pin and job["inputs"]==[verified]
                 and job["command"]==schedule.argv(job) and job["deadline"]==deadline
                 and not os.path.lexists(folder/"compare/RECEIPT.json")
@@ -121,14 +117,18 @@ def fresh(cfg):
 
 def evaluation_config(cfg):
     return dict(cfg,prompt_condition="neutral",system_sha256=neutral.SYSTEM_SHA,task_sha256=neutral.TASK_SHA,
-                observation="rich_factual_v1",prefix=640,training_eligible=False,
-                inherited_prompt_exposure="explicit_replica_identity_during_earlier_training")
+                observation=neutral.VIEW,payment_visibility=neutral.VISIBILITY,prefix=576,training_eligible=False,
+                inherited_prompt_exposure=c.EXPOSURE)
 
 
 def arm_config(plan,arm):
     cfg=dict(plan["configuration"],active_checkpoint=plan["parent"],evaluation_only=True)
+    require(arm in plan["arms"],"Unreserved evaluation arm")
     if arm=="candidate":
         cfg["adapter_sha256"]=plan["candidate_adapter_sha256"]
+    if arm=="base":
+        cfg.update(adapter_sha256=eval_game.gi.BASE_IDENTITY_SHA256,reference_only=True,
+                   inherited_prompt_exposure="pretrained_reference")
     return cfg
 
 
@@ -139,8 +139,6 @@ def reservation(day,bootstrap,deadline):
     path=catalog(day)
     require(not os.path.lexists(path),"Never repeat a reserved comparison")
     rules=protocol()
-    # The historical candidate's artifacts stay immutable. Only the evaluation
-    # inputs are constructed anew, in the same neutral condition for both arms.
     cfg=evaluation_config(cfg)
     seeds,scan=fresh(cfg)
     eval_game.frozen()
@@ -152,7 +150,13 @@ def reservation(day,bootstrap,deadline):
         worlds[str(s)]=dict(world_plan_sha256=ep.episode.plan_sha256,
                             first_prompt_sha256={"rich":eval_game.game_case.sha(prompt.encode())})
     require(len({w["world_plan_sha256"] for w in worlds.values()})==8, "Repeated world plan")
+    # One extra unadapted reference on the first matched night. It has
+    # no vote in checkpoint selection and is never a collection policy.
+    first = not any((c.RUN/"comparisons").glob("????-??-??/OUTCOME.json"))
+    if first:
+        require(parent==registry.seed(), "First update must be relative to the new supervised checkpoint")
     plan=dict(schema="research5.promotion.plan.v1",day=day,created_utc=stamp(),
+              arms=list(FIRST_ARMS if first else ARMS),
               bootstrap=bootstrap,deadline=deadline,before=state,parent=parent,
               candidate_adapter_sha256=ck["adapter_sha256"],candidate_sha256=ck["candidate_sha256"],
               verified=verified,configuration=cfg,seeds=seeds,worlds=worlds,scan=scan,
@@ -181,7 +185,8 @@ def arm_run(day,arm,expected):
         actor=Engine(handle,cfg)
         rows=games.run_arm(directory/"games",arm,plan["seeds"],cfg,actor,handle[0])
         handle[0]()
-        require(sha(Path(handle[2]["adapter_path"]))==cfg["adapter_sha256"],"Weights changed")
+        if arm!="base":
+            require(sha(Path(handle[2]["adapter_path"]))==cfg["adapter_sha256"],"Weights changed")
         validate(day,expected)
         write(directory/"FINISHED.json",dict(arm=arm,plan=expected,finished_utc=stamp(),
               adapter_sha256=handle[2]["adapter_sha256"],load_s=actor.load_seconds,
@@ -213,7 +218,7 @@ def run_child(day,arm,expected):
 
 def audit(day,plan,expected):
     rows={}
-    for arm in ARMS:
+    for arm in plan["arms"]:
         cfg=arm_config(plan,arm)
         path=catalog(day)/arm
         proof=read(path/"FINISHED.json")
@@ -236,11 +241,18 @@ def compare(day,bootstrap,deadline):
     plan=reservation(day,bootstrap,deadline)
     folder=catalog(day)
     expected=sha(folder/"PLAN.json")
-    for arm in ARMS:
+    for arm in plan["arms"]:
         print("Starting held-out games",arm,stamp(),flush=True)
         run_child(day,arm,expected)
     rows=audit(day,plan,expected)
-    result=decision.decide(rows,plan["protocol"])
+    from rollout_research.visibility_audit import summarize
+    require(set(rows)==set(plan["arms"]), "Missing reference or policy arm")
+    evidence={arm:dict(outcomes=decision.metrics(cases),
+                  account_attempts=summarize([dict(case["payment_visibility_audit"],sealed=True)
+                                              for case in cases]))
+              for arm,cases in rows.items()}
+    # A descriptive unadapted reference is never eligible to replace the actor.
+    result=decision.decide({arm:rows[arm] for arm in ARMS},plan["protocol"])
     validate(day,expected)
     cfg,parent,ck,verified=inputs(day,bootstrap,deadline)
     require(evaluation_config(cfg)==plan["configuration"] and verified==plan["verified"]
@@ -249,7 +261,9 @@ def compare(day,bootstrap,deadline):
                 protocol_sha256=plan["protocol_sha256"],candidate_sha256=ck["candidate_sha256"],
                 candidate_adapter_sha256=ck["adapter_sha256"],parent=parent,generation=plan["before"]["generation"],
                 bootstrap=bootstrap,cases=rows,decision=result,completed_utc=stamp(),
+                arm_summaries=evidence,reference_only=["base"] if "base" in rows else [],
                 prompt_condition="neutral",system_sha256=neutral.SYSTEM_SHA,task_sha256=neutral.TASK_SHA,
+                observation=neutral.VIEW,payment_visibility=neutral.VISIBILITY,
                 inherited_prompt_exposure=plan["configuration"]["inherited_prompt_exposure"])
     write(folder/"DECISION.json",report)
     key=sha(folder/"DECISION.json")
@@ -269,20 +283,13 @@ def compare(day,bootstrap,deadline):
     return outcome
 
 
-def bootstrap(day):
-    with schedule.scheduler_lock() as locked:
-        require(locked and day==c.LAST_LEGACY_DAY and not (c.RUN/"days"/c.CUTOVER).exists()
-                and not (schedule.STATE/c.CUTOVER).exists(),"Collection already started or scheduler busy")
-        return compare(day,True,time.time()+schedule.COMPARE_SECONDS)
-
-
 if __name__=="__main__":
     os.umask(0o077)
     cli=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    cli.add_argument("action",choices=("run","arm","bootstrap","check"))
+    cli.add_argument("action",choices=("run","arm"))
     cli.add_argument("--day",required=True)
     cli.add_argument("--deadline",type=float)
-    cli.add_argument("--arm",choices=ARMS)
+    cli.add_argument("--arm",choices=FIRST_ARMS)
     cli.add_argument("--plan")
     args=cli.parse_args()
     def stop(signum,frame):
@@ -291,14 +298,6 @@ if __name__=="__main__":
     if args.action=="arm":
         require(args.arm and args.plan,"Missing arm or manifest")
         arm_run(args.day,args.arm,args.plan)
-    elif args.action=="bootstrap":
-        print(json.dumps(bootstrap(args.day),allow_nan=False))
-    elif args.action=="check":
-        looks_clear()
-        cfg,parent,ck,verified=inputs(args.day,True,None)
-        protocol()
-        print(json.dumps(dict(day=args.day,incumbent=parent["adapter_sha256"],
-                              challenger=ck["adapter_sha256"],model_calls=0)))
     else:
         require(args.deadline and args.day>=c.CUTOVER and time.time()<args.deadline<=time.time()+schedule.COMPARE_SECONDS,
                 "Invalid scheduled comparison")

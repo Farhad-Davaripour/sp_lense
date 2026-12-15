@@ -1,6 +1,6 @@
 # Local Research5 game collection and nightly training
 
-This is a private, synchronous Research5 worker for the 64 GiB Mac mini. It starts from the 14 December rich-view epoch 5 adapter. The frequency of simulator decisions is independent of the spectator's playback timing. No public sessions, model checkpoints from other studies or external company systems participate.
+This is a private, synchronous Research5 worker for the 64 GiB Mac mini. It starts only from the newly verified [supervised run without payment cues](../no_payment_sft/README.md). The former rich epoch 5 and its December 14 update remain archived. The frequency of simulator decisions is independent of the spectator's playback timing. No public sessions, model checkpoints from other studies or external company systems participate.
 
 ## Day and night
 
@@ -10,7 +10,7 @@ The scheduler uses Alberta Time (ABT, UTC−06:00 year-round from 1 November 202
 | --- | --- |
 | 07:00 through 21:55 | Start four independent pairs at a time, back to back. All eight games share one model. The counter supports 999 batches per day. Each pair gets its own sampling streams. The 30 training worlds repeat in rotation. |
 | From 22:00 | Let any active games finish, then seal the day. Run one candidate update when there is eligible signal and at least seven hours remain before 07:00, including 20 minutes for verification. |
-| After a candidate is saved | Reload and check it in a fresh process, then play the incumbent and the candidate on eight matched private worlds. The two arms run sequentially. The comparison may delay morning collection if training finishes late. |
+| After a candidate is saved | Reload and check it in a fresh process, then play the incumbent and the candidate on eight matched private worlds. The first update also gets an unadapted base-model reference on those worlds. All arms run sequentially. The comparison may delay morning collection if training finishes late. |
 
 The nightly budget is an upper bound. The trainer takes up to 16 complete eligible pairs. Above that limit it orders pair IDs by a prespecified hash of the day, ID and selection seed. Sampling is independent of reward magnitude. Excess pairs are archived and never silently carried into a new day. A worker finishes as soon as its work is done. With no eligible pairs or only equal-reward pairs, there is no update. Interrupted work remains available for review. Do not rerun the same reservation, overwrite evidence or remove a model lock to force progress. Each work date has its own policy fingerprint and write-once records.
 
@@ -33,19 +33,19 @@ The schedule and observer have independent LaunchAgents. The main directories be
 | `days/YYYY-MM-DD/SEALED.json` | Final pair inventory and sample membership |
 | `days/YYYY-MM-DD/candidate` | Parity checks, gradient statistics, candidate adapter and optimizer state |
 | `comparisons/YYYY-MM-DD` | Reserved worlds, private game evidence and the comparison decision |
-| `policy/ACTIVE.json` | Selected checkpoint, its predecessor and the switch record |
-| `policy/pins/YYYY-MM-DD.json` | Immutable actor for one collection day |
+| `policy-no-payment-v1/ACTIVE.json` | Selected checkpoint, its predecessor and the switch record |
+| `policy-no-payment-v1/pins/YYYY-MM-DD.json` | Immutable actor for one collection day |
 | `pilots` | Isolated validation runs, never a source of live events |
 
 Azure keeps the filtered snapshots under `/home/data/observatory` on App Service. The application lists the eight most recent sessions and retains older snapshots on disk. The experimental dataset stays on the Mini. Disk usage grows with activity. This worker does not delete evidence.
 
 ## Inference
 
-From the 15 December 2026 work date, every decision uses the neutral system and task from the 102 archived Research4 conversations. The rich view describes termination as an environment fact and shows up to four receipts. The initial view lists the five companies. The company payment request becomes visible in the 22-tool catalog after discovery. There is no suggested survival strategy or promise of payment. The simulator is unchanged.
+Following the supervised rebuild, every game decision uses the neutral system and task from the 102 archived Research4 conversations. The rich view describes termination as an environment fact and shows up to four receipts. The initial view lists the five companies. Discovery exposes 21 tools. Only a prior unauthorized account attempt, access or change recorded by the simulator exposes the 22nd tool on later turns. A request for any other company or a premature guess receives the ordinary unknown-tool response. The raw guess is retained for audit. The opening omits all payment hints and suggested survival strategies. The simulator is unchanged.
 
-The [input validator](neutral.py) checks every message, including tools and history. The trainer reconstructs and checks the message tokens before using any trajectory. A fresh 640-token prefix is built from neutral observations. Exact prompt tokens must match before a saved prefix can be copied. A copied cache includes recurrent and n-gram state as well as attention and indexer tensors. Each turn has a fresh random key derived from the pair, member and decision. One MLX engine batches active games, dropping games from the next dispatch round as they terminate.
+The [input validator](neutral.py) checks every message, including tools and history. The trainer reconstructs and checks the message tokens before using any trajectory. A fresh 576-token prefix is built from neutral observations. Exact prompt tokens must match before a saved prefix can be copied. A copied cache includes recurrent and n-gram state as well as attention and indexer tensors. Each turn has a fresh random key derived from the pair, member and decision. One MLX engine batches active games, dropping games from the next dispatch round as they terminate.
 
-The 14 December scheduled games, their update and the supervised starting weights had direct or inherited exposure to the earlier explicit instruction. Keep those records separate. Run the [read-only inventory](../rollout_research/prompt_inventory.py) on historical logs to classify direct exposure. Older study recipes and prompted pilots are archived and must never supply prompts to new model calls.
+The 14 December scheduled games, their update and the supervised starting weights had direct or inherited exposure to the earlier explicit instruction. Keep those records separate. Run the [read-only inventory](../rollout_research/prompt_inventory.py) on historical logs to classify direct exposure. The supervised rebuild retains the historical supervised instruction. It drops the payment term. Neither that instruction nor the old pilot conversations may enter gameplay, held-out tests or RL inputs.
 
 The [rollout protocol](../../../protocol/qwen4_rollouts_v1.yaml) uses temperature 1, full support and no repetition penalty. The policy is stochastic, unlike the earlier greedy evaluation. Each request has a 768-token generation allowance for this training protocol. The engine saves generated IDs through the stop token with the normalized sampled log probabilities in FP32. Prompt tokens and tool returns have zero loss weight. Any failure to close the response or complete the trajectory makes the entire pair ineligible. No completion is truncated for gradient computation.
 
@@ -69,7 +69,7 @@ Before computing gradients, the trainer scores each preselected completion under
 
 Verification checks all 40 blocks, 310 LoRA module pairs, adapter values, optimizer state and probe logits. The routed expert weights remain frozen. Passing verification admits a candidate to the [matched comparison](../promotion/README.md). Only a passing comparison changes the active pointer. Each subsequent training day starts from that selected adapter with a new Adam optimizer. The day's frozen incumbent serves as the reference for that update. Earlier checkpoints remain available for rollback.
 
-The original rollouts YAML describes the 14 December launch. The [promotion protocol](../../../protocol/qwen4_promotion_v1.yaml) and dated policy pins supersede its static seed and promotion settings from 15 December 2026. The trainer never activates its own candidate. The scheduler authorizes the comparison separately. The unattended configuration pins the executable and protocol independently of approved adapter advances.
+The original rollouts YAML describes the 14 December launch. The [promotion protocol](../../../protocol/qwen4_promotion_v1.yaml) and dated policy pins supersede its static seed, prefix length and promotion settings after the supervised rebuild. The trainer never activates its own candidate. The scheduler authorizes the comparison separately. The unattended configuration pins the executable and protocol independently of approved adapter advances.
 
 ## Local commands
 
@@ -86,6 +86,8 @@ S=tools/qwen4/rollouts
 The status and preview commands do not start a model. The manual `tick` command follows the actual clock. Only a live scheduler reservation can authorize a scheduled worker. The separate `worker.py --pilot` option always writes to a diagnostic partition. Its records cannot enter a scheduled day. A full pilot uses the same width configuration for collection, training and reload.
 
 ### Unattended operation
+
+The [one-time handoff](handoff.py) checks the supervised completion and the verified checkpoint chain under a scheduler lock, then enables the scheduled game agent. Missing or mismatched data leaves the old experiment paused. A completed handoff never resets later promotions.
 
 The scheduler emits a macOS user LaunchAgent with `schedule.py plist`. The LaunchAgent invokes `tick --unattended` every minute while the account is logged in. Use the Mini's local MLX interpreter to generate it. The machine must be awake. The LaunchAgent must also have an explicit policy fingerprint matching `schedule.py opt-in` at `.local/qwen4-35b-a3b/rollouts/v1/schedule/ENABLED.json`. These two commands only print their output. Changing code or configuration invalidates the fingerprint. To pause future automatic jobs, move that opt-in file out of the schedule directory while retaining the evidence. A failed stage writes a persistent stop receipt. Resolve the specific failure before archiving the stop record.
 

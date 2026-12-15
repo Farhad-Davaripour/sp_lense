@@ -47,8 +47,8 @@ GROUP_SECONDS = 5400 + 1800
 CLOSING_BUFFER = 5 * 60
 NIGHT_SECONDS = 7 * 3600
 VERIFY_SECONDS = 20 * 60
-COMPARE_SECONDS = 3 * 3600 + 30 * 60
-# The already-sealed Dec 14 candidate has a separate one-time comparison.
+COMPARE_SECONDS = 5 * 3600 + 15 * 60  # First comparison adds an unadapted reference.
+# Earlier candidates belong to a separate prompt and adapter lineage.
 FIRST_PROMOTION_DAY = common.CUTOVER
 TERM_GRACE = 60
 INTERVAL = 60

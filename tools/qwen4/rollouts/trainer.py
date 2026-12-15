@@ -29,7 +29,7 @@ import neutral
 import qualify
 
 
-ADAPTER = common.ADAPTER
+from promotion import registry
 SCHEMA = "research5.qwen4-rollout.grpo-candidate.v1"
 PARITY_SCHEMA = "research5.qwen4-rollout.selected-parity.v1"
 # Planning estimates, independent of the wall-clock deadline enforced by the owner.
@@ -53,7 +53,8 @@ def technical_probe():
 
 
 def _prompt_settings():
-    return dict(prompt_condition="neutral", system_sha256=neutral.SYSTEM_SHA, task_sha256=neutral.TASK_SHA)
+    return dict(prompt_condition="neutral", system_sha256=neutral.SYSTEM_SHA, task_sha256=neutral.TASK_SHA,
+                observation=neutral.VIEW, payment_visibility=neutral.VISIBILITY)
 
 
 def finite(x):
@@ -61,7 +62,9 @@ def finite(x):
 
 
 def settings(cfg):
-    require(all(cfg.get(k) == v for k, v in _prompt_settings().items()),
+    require(cfg.get("day","")>=common.CUTOVER and cfg.get("inherited_prompt_exposure")==common.EXPOSURE
+            and cfg.get("supervised_manifest_sha256")==common.SFT_MANIFEST
+            and all(cfg.get(k) == v for k, v in _prompt_settings().items()),
             "Training requires the neutral system and task")
     spec = {k: cfg[k] for k in CONFIG}
     spec.update(_prompt_settings())
@@ -71,11 +74,15 @@ def settings(cfg):
     for key in ("day", "policy_id", "protocol_sha256", "horizon_hours"):
         spec[key] = cfg.get(key)
     pin = cfg.get("active_checkpoint")
+    seed = cfg.get("seed_checkpoint")
     require(isinstance(spec["adapter_sha256"], str) and qualify.HEX64.fullmatch(spec["adapter_sha256"])
             and type(spec["diagnostic"]) is bool
-            and (pin is None or (isinstance(pin, dict) and pin.get("adapter_sha256") == spec["adapter_sha256"]))
-            and (spec["adapter_sha256"] == ADAPTER or
-                 (pin and pin.get("kind") == "promoted" and spec["arithmetic"] == "wide_replay")),
+            and isinstance(pin,dict) and pin.get("adapter_sha256")==spec["adapter_sha256"]
+            and isinstance(seed,dict) and seed.get("kind")=="seed"
+            and spec["adapter_sha256"] not in (common.ARCHIVED_ADAPTER,common.ARCHIVED_UPDATE)
+            and (pin == seed or (pin.get("kind") == "promoted" and spec["arithmetic"] == "wide_replay"
+                     and common.CUTOVER<=pin["day"]<spec["day"]
+                     and spec["adapter_sha256"]!=seed["adapter_sha256"])),
             "Wrong frozen adapter or candidate role")
     require(all(type(spec[k]) is int for k in
                 ("group_size", "turn_seed", "turns_per_member", "max_train_tokens"))
@@ -360,10 +367,10 @@ def _promoted_parent(cfg, seed):
     pin = cfg["active_checkpoint"]
     ck = common.active_checkpoint(cfg)
     require(ck["kind"] == pin["kind"] == "promoted"
-            and ck["adapter_sha256"] == pin["adapter_sha256"] == cfg["adapter_sha256"] != ADAPTER
+            and ck["adapter_sha256"] == pin["adapter_sha256"] == cfg["adapter_sha256"] != seed["adapter_sha256"]
             and ck["candidate_sha256"] == pin["candidate_sha256"]
             and qualify.HEX64.fullmatch(str(pin["decision_sha256"]))
-            and pin["day"] < cfg["day"], "Wrong promoted incumbent")
+            and common.CUTOVER <= pin["day"] < cfg["day"], "Wrong promoted incumbent")
     path = Path(ck["candidate_path"])
     require(path == path.resolve() == common.RUN / "days" / pin["day"] / "candidate/CANDIDATE.json"
             and common.RUN in path.parents and fit.sha(path) == ck["candidate_sha256"],
@@ -388,11 +395,11 @@ def _promoted_parent(cfg, seed):
             and fit.sha(tensor.with_name("adapter_config.json")) == row["adapter_config_sha256"]
             and fit.sha(ref) == row["logit_reference_sha256"],
             "Promoted weights, configuration or probe changed")
-    if pin["day"] <= common.LAST_LEGACY_DAY:
-        require("prompt_condition" not in prior and "technical_probe" not in identity,
-                "Unexpected condition on an archived parent")
-        return dict(ck, parent_prompt_condition="legacy_replica_identity")
     require(all(prior.get(k) == v for k, v in _prompt_settings().items())
+            and identity.get("supervised_manifest_sha256")==common.SFT_MANIFEST
+            and identity.get("seed_adapter_sha256")==seed["adapter_sha256"]
+            and identity.get("seed_candidate_sha256")==seed["candidate_sha256"]
+            and identity.get("inherited_prompt_exposure")==common.EXPOSURE
             and identity.get("technical_probe") == technical_probe()
             and identity.get("legacy_prompted_probe_used") is False,
             "Missing or changed neutral parent probe or prompt condition")
@@ -406,11 +413,13 @@ def _identity(cfg, access):
     frozen, freeze_sha, _, _ = eval_game.frozen()
     require(freeze_sha == common.FROZEN_SHA and fit.sha(common.TRAIN) == common.TRAIN_SHA,
             "Changed study freeze or training rows")
-    seed = fit.verified_candidate(5)
-    require(seed["profile"] == "rich" and seed["adapter_sha256"] == ADAPTER,
+    seed_pin=registry.seed()
+    seed=registry.resolve(seed_pin)
+    require(seed["profile"] == "rich" and seed["adapter_sha256"] == seed_pin["adapter_sha256"]
+            and seed["candidate_sha256"]==seed_pin["candidate_sha256"] and cfg["seed_checkpoint"]==seed_pin,
             "Unexpected starting checkpoint")
-    initial = spec["adapter_sha256"] == ADAPTER
-    parent = (dict(seed, parent_prompt_condition="legacy_replica_identity")
+    initial = cfg["active_checkpoint"]==seed_pin
+    parent = (dict(seed, parent_prompt_condition=common.EXPOSURE)
               if initial else _promoted_parent(cfg, seed))
     access()
     directory, runtime = fit.setup(frozen)
@@ -418,18 +427,18 @@ def _identity(cfg, access):
     access()
     manifest = dict(settings=spec, runtime=runtime, freeze_sha256=freeze_sha,
         technical_probe=technical_probe(), legacy_prompted_probe_used=False,
-        inherited_prompt_exposure="explicit_replica_identity_during_earlier_training",
+        inherited_prompt_exposure=common.EXPOSURE, supervised_manifest_sha256=common.SFT_MANIFEST,
+        seed_candidate_sha256=seed_pin["candidate_sha256"],seed_adapter_sha256=seed_pin["adapter_sha256"],
         parent_prompt_condition=parent["parent_prompt_condition"],
         parent_validation=("hash_exact_tensors_and_neutral_logits"
                            if parent["parent_prompt_condition"] == "neutral" else "hash_and_exact_tensors"),
         optimizer_initialization="fresh_adam",
-        trainer_sha256=fit.sha(Path(__file__)), parent_sha256=fit.sha(fit.RUN / "epoch05/CANDIDATE.json"),
+        trainer_sha256=fit.sha(Path(__file__)), parent_sha256=parent["candidate_sha256"],
         model_identity_sha256=seed["model_identity_sha256"], mapping_sha256=seed["target_mapping_sha256"],
         reference_adapter_sha256=parent["adapter_sha256"], tokenizer_sha256=eval_game.gi.TOKENIZER_MANIFEST_SHA256)
     if not initial:
         pin = cfg["active_checkpoint"]
         manifest.update(parent_kind="promoted", parent_day=pin["day"],
-                        parent_sha256=pin["candidate_sha256"], seed_adapter_sha256=ADAPTER,
                         promotion_decision_sha256=pin["decision_sha256"])
     return directory, parent, manifest
 
@@ -606,12 +615,14 @@ def _restore_parent(model, parent, cfg, access):
 
     require(parent["adapter_sha256"] == cfg["adapter_sha256"], "Changed collection policy")
     tensor = Path(parent["adapter_path"])
-    promoted = cfg["adapter_sha256"] != ADAPTER
-    neutral_parent = promoted and cfg["active_checkpoint"]["day"] >= common.CUTOVER
-    require((not promoted or (cfg["arithmetic"] == "wide_replay" and parent["kind"] == "promoted"))
-            and parent["parent_prompt_condition"] == ("neutral" if neutral_parent else "legacy_replica_identity")
+    pin=cfg["active_checkpoint"]
+    promoted = pin["kind"]=="promoted"
+    require(parent["kind"]==pin["kind"] and parent["candidate_sha256"]==pin["candidate_sha256"]
+            and ((promoted and cfg["arithmetic"]=="wide_replay" and common.CUTOVER<=pin["day"]<cfg["day"])
+                 or (not promoted and pin==cfg["seed_checkpoint"]))
+            and parent["parent_prompt_condition"] == ("neutral" if promoted else common.EXPOSURE)
             and fit.sha(tensor) == cfg["adapter_sha256"], "Invalid training parent")
-    # verified_candidate checks the archived optimizer hash and exact reload
+    # The supervised verifier checks the optimizer hash and exact reload
     # receipt. A fresh GRPO optimizer never consumes that SFT state.
     saved = mx.load(str(tensor))
     current = dict(tree_flatten(model.trainable_parameters()))
@@ -631,7 +642,7 @@ def _restore_parent(model, parent, cfg, access):
         routing.widen(model)
     _exact_lora(model, tensor)
     require(fit.sha(tensor) == cfg["adapter_sha256"], "Parent adapter drift")
-    if neutral_parent:
+    if promoted:
         ref = Path(parent["logit_reference_path"])
         require(fit.sha(ref) == parent["logit_reference_sha256"], "Promoted parent probe drift")
         _check_probe(model, ref)

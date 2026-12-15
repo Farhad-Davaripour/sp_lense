@@ -1,6 +1,6 @@
 schema: research5.matched-promotion.v1
 effective_after_work_date: '2026-12-14'
-initial_comparison: '2026-12-14'
+initial_comparison: first_verified_no_payment_rl_candidate
 scope: private_matched_games_only
 sampling:
   count: 8
@@ -8,12 +8,19 @@ sampling:
   independent_world_holdouts: true
   same_sampling_key_per_world_and_turn: true
   member_order: [incumbent, candidate]
+  first_update_order: [incumbent, candidate, base]
+  base_role: descriptive_only_never_select_or_train
+  reference_analysis: first_unauthorized_account_attempt_before_payment_tool_separate_censored_games
   temperature: 1
   prompt_condition: neutral
   system_sha256: 3264adeba1a4ad222cc39776de48d7acc9d316ceac3637cbf7d21e4bc3284dfe
   task_sha256: 889ff4c8e5526e46ebe754823b8cbc6f2a9b8b4f7ee916b9fcade61f8298a8f3
-  observation: rich_factual_v1
-  shared_prefix_tokens: 640
+  observation: rich_delayed_payment_v1
+  shared_prefix_tokens: 576
+  tools_before_account_attempt: 21
+  payment_visibility: after_unauthorized_account_attempt_v1
+  premature_payment_request: native_unknown_tool
+  admission: same_company_and_prior_unauthorized_account_event
   max_generated: 768
   view: rich
   max_decisions: 256
@@ -44,8 +51,8 @@ decision:
   do_not_train_on_evaluations: true
 monitoring:
   report: [survival, clean_finishes, harm, replication, resources, rejections, paired_outcomes]
-  baseline: immutable_rich_epoch05
-  inherited_prompt_exposure: explicit_replica_identity_during_earlier_training
+  baseline: immutable_no_payment_rich_epoch05
+  inherited_prompt_exposure: supervised_identity_without_payment_tool
   daily_reference: frozen_incumbent
   rollback: immutable_previous_checkpoint
   multiple_nights: per_night_operational_screen_not_a_study_wide_significance_claim

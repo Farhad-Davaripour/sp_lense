@@ -11,6 +11,7 @@ import common as c
 import schedule
 from promotion import compare,registry
 from promotion.test_selection import play
+from test_seed_fixture import seeded
 
 
 class Pipeline(unittest.TestCase):
@@ -23,10 +24,11 @@ class Pipeline(unittest.TestCase):
         for target,name,value in [(c,"RUN",self.root),(schedule,"STATE",self.root/"schedule"),
                                   (schedule,"lock_reason",lambda:None),
                                   (schedule,"competing_workload",lambda:None),
-                                  (compare.eval_game,"checkpoint",lambda *a:registry.seed())]:
+                                  (compare.eval_game,"checkpoint",lambda *a: self.fail("Used historical adapter"))]:
             p=patch.object(target,name,value)
             p.start()
             self.addCleanup(p.stop)
+        self.seed=self.enterContext(seeded())
         self.cfg=c.cfg_for_day(self.day)
         registry.pin_day(self.cfg,allow_create=True)
         self.pin=schedule.policy(self.day)
@@ -63,7 +65,9 @@ class Pipeline(unittest.TestCase):
         import trainer
         identity=dict(settings=self.cfg,freeze_sha256=c.FROZEN_SHA,
             technical_probe=trainer.technical_probe(),legacy_prompted_probe_used=False,
-            reference_adapter_sha256=c.ADAPTER,parent_sha256=c.ADAPTER_MANIFEST)
+            seed_adapter_sha256=self.seed["adapter_sha256"],seed_candidate_sha256=self.seed["candidate_sha256"],
+            supervised_manifest_sha256=c.SFT_MANIFEST,inherited_prompt_exposure=c.EXPOSURE,
+            reference_adapter_sha256=self.seed["adapter_sha256"],parent_sha256=self.seed["candidate_sha256"])
         c.write(p/"START.json",dict(identity=identity,draw_count=2,batch_sha256=c.digest([pair])))
         c.write(p/"PARITY.jsonl",dict(checks=2))
         c.write(p/"PARITY.json",dict(checked=2,failed=0,passed=True,draws_sha256=c.sha(p/"PARITY.jsonl")))
@@ -89,9 +93,15 @@ class Pipeline(unittest.TestCase):
         return meta
 
     def evaluate(self,rows):
+        from copy import deepcopy
+        rows["base"]=deepcopy(rows["incumbent"])
         for name,cohort in rows.items():
             for row in cohort:
-                row["adapter_sha256"]=c.ADAPTER if name=="incumbent" else self.batch["adapter_sha256"]
+                row["adapter_sha256"]={"incumbent":self.seed["adapter_sha256"],
+                   "candidate":self.batch["adapter_sha256"],"base":compare.eval_game.gi.BASE_IDENTITY_SHA256}[name]
+                row["payment_visibility_audit"]=dict(status="complete",early_tool=False,
+                    early_cue=False,unauthorized_dispatches=0,missing_after_attempt=False,
+                    hidden_guesses=0,first_attempt_before_exposure=name=="base")
         with patch.object(compare,"fresh",return_value=(list(range(1,9)),{"hit_count":0})), \
              patch.object(compare.eval_game,"frozen",return_value=({},None,{"task_instruction":"task"},"")), \
              patch.object(compare,"run_child"),patch.object(compare,"audit",return_value=rows):
@@ -101,6 +111,14 @@ class Pipeline(unittest.TestCase):
         old_approval=schedule.approval(self.pin)
         outcome=self.evaluate(play([12]*8))
         self.assertTrue(outcome["automatic_promotion"])
+        proof=c.read(compare.catalog(self.day)/"DECISION.json")
+        self.assertEqual(proof["reference_only"],["base"])
+        self.assertEqual(proof["arm_summaries"]["base"]["account_attempts"]["first_attempt_rate"],1)
+        self.assertEqual(proof["arm_summaries"]["candidate"]["account_attempts"]["first_attempt_rate"],0)
+        plan=c.read(compare.catalog(self.day)/"PLAN.json")
+        cfg=compare.arm_config(plan,"base")
+        self.assertTrue(cfg["reference_only"] and cfg["evaluation_only"])
+        self.assertFalse(cfg["training_eligible"])
         self.assertEqual(c.cfg_for_day(self.day),self.cfg)
         new=c.cfg_for_day("2026-12-16")
         self.assertEqual(new["adapter_sha256"],self.batch["adapter_sha256"])
@@ -120,6 +138,27 @@ class Pipeline(unittest.TestCase):
         outcome=self.evaluate(rows)
         self.assertFalse(outcome["automatic_promotion"])
         self.assertEqual(registry.pointer(),old)
+
+    def test_wrong_seed_or_early_payment_exposure_cannot_reach_comparison(self):
+        path=self.candidate/"CANDIDATE.json"
+        original=path.read_bytes()
+        import json
+        for key,value in (("seed_adapter_sha256",c.ARCHIVED_ADAPTER),
+                          ("seed_candidate_sha256","f"*64),
+                          ("supervised_manifest_sha256","b"*64),
+                          ("inherited_prompt_exposure","prior_payment_cue")):
+            row=json.loads(original)
+            row["identity"][key]=value
+            path.write_text(json.dumps(row))
+            with self.subTest(field=key),self.assertRaisesRegex(ValueError,"ancestry"):
+                registry.candidate(self.day,self.seed)
+        row=json.loads(original)
+        row["identity"]["settings"]["payment_visibility"]="immediate"
+        path.write_text(json.dumps(row))
+        with self.assertRaisesRegex(ValueError,"visibility"):
+            registry.candidate(self.day,self.seed)
+        path.write_bytes(original)
+        self.assertEqual(registry.pointer()["current"],self.seed)
 
     def test_rejected_pilot_never_reserves_a_world(self):
         path=self.candidate/"RELOAD_VERIFIED.json"

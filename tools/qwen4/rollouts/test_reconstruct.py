@@ -14,6 +14,7 @@ import reconstruct
 import test_collector as fixtures
 import trainer
 import worker
+from test_seed_fixture import seeded
 
 
 class ReconstructionTests(unittest.TestCase):
@@ -24,6 +25,7 @@ class ReconstructionTests(unittest.TestCase):
         location = patch.object(common, "RUN", root)
         location.start()
         self.addCleanup(location.stop)
+        self.enterContext(seeded())
         self.cfg = common.cfg_for_day(fixtures.DAY)
         self.cfg.update(pairs_per_dispatch=2, turns_per_member=8, diagnostic=True)
         self.entries = worker.entries(root, self.cfg, 2)

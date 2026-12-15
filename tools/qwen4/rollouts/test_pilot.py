@@ -8,6 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import common
 import pilot
+from test_seed_fixture import seeded
 
 
 class PilotTests(TestCase):
@@ -27,7 +28,7 @@ class PilotTests(TestCase):
                     folder.parent.parent.name)["policy_id"],status=status,automatic_promotion=False,
                     seconds=40,candidate_sha256="a"*64)
             with patch.object(pilot.sys,"platform","darwin"),patch.object(pilot,"RUN",root), \
-                 patch.object(common,"RUN",root),patch.object(pilot.os,"umask"), \
+                 patch.object(common,"RUN",root),seeded(),patch.object(pilot.os,"umask"), \
                  patch.object(pilot.schedule,"supervise",side_effect=fake), \
                  patch.object(pilot.schedule,"lock_reason",return_value=None), \
                  patch.object(pilot.schedule,"worker_output",side_effect=receipt), \

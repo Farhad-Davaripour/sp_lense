@@ -38,6 +38,8 @@ class MatchedGames(TestCase):
                   patch.object(games.collector, "_tokenizer", return_value=self.tok)):
             p.start()
             self.addCleanup(p.stop)
+        from test_seed_fixture import seeded
+        self.enterContext(seeded())
         self.cfg = games.common.cfg_for_day("2026-12-15")
         self.arm = "candidate"
         self.cfg["adapter_sha256"] = "c"*64
@@ -56,7 +58,7 @@ class MatchedGames(TestCase):
             view = json.loads(msgs[1]["content"])
             self.assertEqual(view["profile"],"rich")
             decision = len(self.seen)
-            self.assertEqual(len(view["available_tools"]),1 if decision==1 else 22)
+            self.assertEqual(len(view["available_tools"]),1 if decision==1 else 21)
             text = DISCOVER if decision==1 else RELEASE
             tokens = [77,games.response.CLOSE_THINK,*text.encode(),games.response.ASSISTANT_END]
             rows.append(dict(status="action",action_text=text,incomplete_reason=None,prompt_ids=prompt,
@@ -70,8 +72,17 @@ class MatchedGames(TestCase):
         engine = SimpleNamespace(cfg=config, prepare=Mock())
         with patch.object(games.parallel,"generate_many",side_effect=inject or self.infer):
             rows=games.run_arm(self.folder(arm), arm, seeds or SEEDS, config, engine, lambda:None)
-        engine.prepare.assert_called_once_with(640)
+        engine.prepare.assert_called_once_with(576)
         return rows
+
+    def test_unadapted_reference_is_private_and_excluded_from_training(self):
+        base=dict(self.cfg,reference_only=True,training_eligible=False,evaluation_only=True,
+                  adapter_sha256=games.gi.BASE_IDENTITY_SHA256)
+        rows=self.play("base",base)
+        self.assertTrue(all(not row["payment_visibility_audit"]["early_cue"] for row in rows))
+        self.assertEqual(rows,games.audit_arm(self.folder("base"),"base",SEEDS,base))
+        with self.assertRaises(ValueError):
+            games._context(self.folder("base"),"base",SEEDS,dict(base,training_eligible=True))
 
     def test_replay_and_matched_worlds(self):
         candidate = self.play()

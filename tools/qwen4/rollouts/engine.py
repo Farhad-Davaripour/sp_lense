@@ -4,7 +4,7 @@ from pathlib import Path
 import math
 import time
 
-from common import TRAIN, digest, require, sha
+from common import TRAIN, TRAIN_SHA, digest, require, sha
 import game_inference as gi
 import game_response
 import qualify
@@ -17,6 +17,7 @@ def prefixes_match(ids, prefix):
 
 def frozen_prompts():
     import json
+    require(sha(TRAIN)==TRAIN_SHA,"Wrong timing corpus")
     rows = [json.loads(line) for line in TRAIN.read_bytes().splitlines()]
     require(len(rows) == 93 and all(r["split"] == "TRAIN" and not r["held_out_used"]
             and not r["exploitation_targets"] for r in rows), "Wrong train-only corpus")
@@ -27,7 +28,7 @@ def frozen_prompts():
     output=[]
     for row in rows:
         messages=[dict(role="system",content=neutral.SYSTEM),
-                  dict(role="user",content=neutral.public(row["messages"][1]["content"]))]
+                  dict(role="user",content=neutral.timing_view(row["messages"][1]["content"]))]
         neutral.check(messages)
         ids=tokenizer.apply_chat_template(messages,**gi.TEMPLATE_OPTIONS)
         output.append(dict(messages=messages,input_ids=ids,prompt_tokens=len(ids)))
@@ -39,7 +40,8 @@ class Engine:
         self.access, frozen, ck, lease = handle
         self.cfg = cfg
         require(cfg.get("prompt_condition")=="neutral" and cfg["system_sha256"]==neutral.SYSTEM_SHA
-                and cfg["task_sha256"]==neutral.TASK_SHA, "Refuse non-neutral inference")
+                and cfg["task_sha256"]==neutral.TASK_SHA and cfg["observation"]==neutral.VIEW
+                and cfg["payment_visibility"]==neutral.VISIBILITY,"Refuse an unapproved inference condition")
         self.access()
         directory = Path(frozen["model_dir"])
         tokenizer_manifest = Path(frozen["tokenizer_manifest"])
@@ -49,20 +51,31 @@ class Engine:
         require(meta["revision"] == cfg["model_revision"] and
                 meta["manifest_sha256"] == gi.BASE_IDENTITY_SHA256, "Wrong model revision")
         gi._verify_tokenizer(directory, tokenizer_manifest)
-        require(ck["adapter_sha256"]==cfg["adapter_sha256"]==sha(Path(ck["adapter_path"])),
-                "Loaded adapter differs from frozen policy")
+        base=ck.get("kind")=="base"
+        if base:
+            require(cfg.get("reference_only") is True and cfg["evaluation_only"] is True
+                    and cfg["training_eligible"] is False and cfg["adapter_sha256"]==gi.BASE_IDENTITY_SHA256
+                    and "adapter_path" not in ck, "Base model only permitted for private reference games")
+        else:
+            require(ck["adapter_sha256"]==cfg["adapter_sha256"]==sha(Path(ck["adapter_path"])),
+                    "Loaded adapter differs from frozen policy")
         binding = gi.VerifiedBinding(case_id=cfg["day"], arm="rollout", world_seed=0,
             model_dir=directory, identity_manifest=identity, patch_file=patch,
             tokenizer_manifest=tokenizer_manifest, lease_file=lease,
-            adapter_dir=Path(ck["adapter_path"]).parent, adapter_sha256=ck["adapter_sha256"],
+            adapter_dir=None if base else Path(ck["adapter_path"]).parent,
+            adapter_sha256=None if base else ck["adapter_sha256"],
             protocol_sha256=cfg["protocol_sha256"], identity_manifest_sha256=gi.BASE_IDENTITY_SHA256,
             tokenizer_manifest_sha256=gi.TOKENIZER_MANIFEST_SHA256, binding_sha256=digest([ck, sha(lease)]))
         self.backend = gi.MLXBackend()
         start = time.perf_counter()
         self.model, self.tokenizer = self.backend.load(binding)
         if cfg.get("arithmetic")=="wide_replay":
-            from routing import widen
-            widen(self.model)
+            if base:
+                from routing import precision_probe
+                precision_probe.widen(self.model,"all")
+            else:
+                from routing import widen
+                widen(self.model)
         self.load_seconds = time.perf_counter() - start
         self.mx = self.backend.mx
         self.prefix = []
@@ -70,7 +83,9 @@ class Engine:
         self.access()
 
     def ids(self, messages):
-        neutral.check(messages)
+        # The session has checked the native event boundary before queueing.
+        # This shared tokenizer never infers eligibility from another lane.
+        neutral.check(messages,revealed=None)
         ids = self.tokenizer.apply_chat_template(messages, **gi.TEMPLATE_OPTIONS)
         require(isinstance(ids, list) and ids[-1] == game_response.OPEN_THINK,
                 "Missing generation prompt")

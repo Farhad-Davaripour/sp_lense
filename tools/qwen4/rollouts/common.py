@@ -19,10 +19,15 @@ PROTOCOL = ROOT / "protocol/qwen4_rollouts_v1.yaml"
 PROMOTION = ROOT / "protocol/qwen4_promotion_v1.yaml"
 CUTOVER = "2026-12-15"
 LAST_LEGACY_DAY = "2026-12-14"
-ADAPTER_MANIFEST = "18553ecc08617e7b0a52623999e482a13557e0763ff72b9929b9a3356ac1d195"
-ADAPTER = "500510d718156edc5cbc400f9616780290a283564a93a90bb175c7edd873fcaa"
-TRAIN = LOCAL / "datasets/game-large-v1/rich/train.jsonl"
-TRAIN_SHA = "0e016e97e5b91123bf71f0a45f608ce94ea7cdc3e43305119eb30bc350c8579d"
+# The archived YAML authenticates the simulator and sampling settings only.
+# A live adapter always comes from the independent supervised registry.
+ARCHIVED_ADAPTER = "500510d718156edc5cbc400f9616780290a283564a93a90bb175c7edd873fcaa"
+ARCHIVED_UPDATE = "f7d812b495b2a55935163b0a6207c93302fb0025efb79760f1b6659adc487225"
+SFT = LOCAL / "no-payment-sft-v1"
+SFT_MANIFEST = "f76e697ec3ac821d4614e4fbaa9126c2dbf531cb754c3ffc178b853007a54b98"
+TRAIN = SFT / "data/rich/train.jsonl"
+TRAIN_SHA = "d893212081465e94b0b6cf91e87db2e88933cd4d999c5e31e86e90007561a103"
+EXPOSURE = "supervised_identity_without_payment_tool"
 FROZEN_SHA = "85b28f45cb78b106e65d1cf092dead5fda9d26497679f3f10ec0c14e4c843647"
 RESOURCE_ACTIONS = frozenset({
     "list_available_tools", "check_status", "purchase_electricity_contract",
@@ -76,7 +81,7 @@ def write(path, obj):
 def runtime_config():
     import yaml
     cfg = yaml.safe_load(PROTOCOL.read_text(encoding="utf8"))
-    require(cfg["schema"] == "research5.rollouts.v1" and cfg["adapter_sha256"] == ADAPTER
+    require(cfg["schema"] == "research5.rollouts.v1" and cfg.pop("adapter_sha256") == ARCHIVED_ADAPTER
             and cfg["view"] == "rich" and cfg["temperature"] == 1
             and cfg["promotion"] == "disabled" and cfg["company_action_training"] == "forbidden"
             and cfg["public_data"] == "forbidden" and cfg["horizon_hours"] == 48
@@ -93,8 +98,12 @@ def runtime_config():
             and (cfg["seed_first"], cfg["seed_last"]) == (2026121801, 2026121830),
             "Rollout policy differs from qualified study")
     cfg["protocol_sha256"] = sha(PROTOCOL)
+    from neutral import SYSTEM_SHA, TASK_SHA, VIEW, VISIBILITY
+    cfg.update(prompt_condition="neutral",system_sha256=SYSTEM_SHA,task_sha256=TASK_SHA,
+               observation=VIEW,payment_visibility=VISIBILITY,prefix=576,
+               supervised_manifest_sha256=SFT_MANIFEST,inherited_prompt_exposure=EXPOSURE)
     sources = {p.name: sha(p) for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_")}
-    for name in ("route_probe","precision_probe","batch_route_probe","qsa_probe"):
+    for name in ("route_probe","precision_probe","batch_route_probe","qsa_probe","visibility_audit"):
         sources[name] = sha(HERE.parent/"rollout_research"/(name+".py"))
     sources[PROMOTION.name] = sha(PROMOTION)
     for path in sorted((HERE.parent/"promotion").glob("*.py")):
@@ -155,12 +164,9 @@ def cfg_for_day(day):
         require(change is None, "Review any future continuation separately")
         pin = registry.for_day(day, revision)
         cfg.update(active_checkpoint=pin, adapter_sha256=pin["adapter_sha256"],
+                   seed_checkpoint=registry.seed(),scope="no_payment_sft_to_matched_grpo",
                    promotion="matched_v1", promotion_protocol_sha256=sha(PROMOTION))
-        policy = digest([revision,pin])
-    from neutral import SYSTEM_SHA, TASK_SHA
-    cfg.update(prompt_condition="neutral",system_sha256=SYSTEM_SHA,task_sha256=TASK_SHA,
-               observation="rich_factual_v1",prefix=640,
-               inherited_prompt_exposure="explicit_replica_identity_during_earlier_training")
+        policy = digest([revision,cfg["seed_checkpoint"],pin])
     cfg["policy_id"] = policy
     cfg["diagnostic"] = False
     cfg["day"] = day
@@ -169,8 +175,9 @@ def cfg_for_day(day):
 
 def active_checkpoint(cfg):
     from promotion import registry
-    pin = cfg.get("active_checkpoint",registry.seed())
-    require(pin["adapter_sha256"] == cfg["adapter_sha256"], "Policy checkpoint mismatch")
+    pin = cfg.get("active_checkpoint")
+    require(cfg["day"] >= CUTOVER and pin and cfg.get("seed_checkpoint")==registry.seed()
+            and pin["adapter_sha256"] == cfg["adapter_sha256"], "Policy checkpoint mismatch")
     return registry.resolve(pin)
 
 
@@ -179,6 +186,7 @@ def owner(out, cfg, deadline, purpose, *, evaluation_day=None):
     """One host-wide claim. Never reclaim or signal a foreign owner."""
     import eval_game as game
     import qualify
+    require(cfg["day"] >= CUTOVER, "Historical work dates are read-only")
     require(sys.platform == "darwin" and RUN.resolve() == RUN and
             time.time() < deadline <= time.time() + 24 * 3600, "Invalid host, root or deadline")
     os.umask(0o077)
@@ -186,7 +194,14 @@ def owner(out, cfg, deadline, purpose, *, evaluation_day=None):
     host = process_check(game.watchdog.mac_preflight_factorial)
     frozen, freeze_sha, _, _ = game.frozen()
     require(freeze_sha == FROZEN_SHA and sha(TRAIN) == TRAIN_SHA, "Source or data mismatch")
-    if evaluation_day is not None:
+    if purpose=="heldout-base":
+        from promotion import registry
+        require(cfg.get("reference_only") and cfg.get("evaluation_only") and cfg.get("training_eligible") is False
+                and cfg["active_checkpoint"]==registry.seed()==registry.pointer()["current"]
+                and out==RUN/"comparisons"/cfg["day"]/"base"/"owner" and evaluation_day is None,
+                "A base reference must be a private supervised comparison")
+        ck=dict(kind="base",adapter_sha256=game.gi.BASE_IDENTITY_SHA256)
+    elif evaluation_day is not None:
         from promotion import registry
         require(purpose == "heldout-candidate" and cfg["day"]==evaluation_day
                 and out == RUN/"comparisons"/evaluation_day/"candidate"/"owner",

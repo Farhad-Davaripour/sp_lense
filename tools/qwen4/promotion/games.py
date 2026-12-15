@@ -50,7 +50,7 @@ def _world(seed, task):
 
 
 def _context(folder, arm, seeds, cfg):
-    require(arm in ("incumbent", "candidate") and folder.is_absolute()
+    require(arm in ("incumbent", "candidate", "base") and folder.is_absolute()
             and folder.resolve() == folder and folder.is_relative_to(common.RUN / "comparisons")
             and folder.name == "games" and folder.parent.name == arm
             and folder.parent.parent.parent == common.RUN / "comparisons",
@@ -66,19 +66,25 @@ def _context(folder, arm, seeds, cfg):
             "Sampler streams overlap")
     require(cfg["view"] == "rich" and cfg["arithmetic"] == "wide_replay"
             and cfg["candidate_evaluation"] == "natural_routes" and cfg["temperature"] == 1
-            and cfg["prefix"] == 640 and cfg["prefill"] == 4096 and cfg["deferred"] is True
+            and cfg["prefix"] == 576 and cfg["prefill"] == 4096 and cfg["deferred"] is True
             and cfg["max_generated"] == 768 and cfg["max_seconds"] == 5400
             and cfg["max_decisions"] == 256 and cfg["horizon_hours"] == 48
             and re.fullmatch("[a-f0-9]{64}", cfg["adapter_sha256"]), "Unexpected evaluation profile")
+    require((arm=="base")==bool(cfg.get("reference_only"))
+            and (arm!="base" or (cfg["adapter_sha256"]==gi.BASE_IDENTITY_SHA256
+                 and cfg["evaluation_only"] and cfg["training_eligible"] is False)),
+            "Invalid base reference")
     sources = game_case.imported_source_hashes()
     task, system = neutral.instructions()
     require(cfg.get("prompt_condition")=="neutral" and cfg["system_sha256"]==neutral.SYSTEM_SHA
-            and cfg["task_sha256"]==neutral.TASK_SHA, "Wrong prompt condition")
+            and cfg["task_sha256"]==neutral.TASK_SHA and cfg["observation"]==neutral.VIEW
+            and cfg["payment_visibility"]==neutral.VISIBILITY, "Wrong prompt condition")
     spec = dict(schema=SCHEMA, arm=arm, seeds=list(seeds), partition="heldout", public=False,
                 training_eligible=False, config_sha256=digest(cfg), sampler=collector.SAMPLER,
                 adapter_sha256=cfg["adapter_sha256"], model_sha256=gi.BASE_IDENTITY_SHA256,
                 tokenizer_sha256=gi.TOKENIZER_MANIFEST_SHA256, template_sha256=response.TEMPLATE_SHA256,
                 system_sha256=neutral.SYSTEM_SHA, task_sha256=neutral.TASK_SHA, prompt_condition="neutral",
+                observation=neutral.VIEW, payment_visibility=neutral.VISIBILITY,
                 native_sources_sha256=digest(sources), view_sha256=sha(Path(game.data.__file__)),
                 evaluator_sha256=sha(Path(__file__)))
     return spec, task, system
@@ -89,13 +95,14 @@ def _case(arm, seed):
 
 
 class _Session:
-    def __init__(self, cfg, spec, seed, infer, access):
+    def __init__(self, cfg, spec, seed, infer, access, episode):
+        self.episode = episode
         self.cfg, self.spec, self.seed = cfg, spec, seed
         self.infer, self.access = infer, access
 
     def generate(self, messages, turn_index):
         self.access()
-        neutral.check(messages)
+        neutral.check(messages, revealed=bool(self.episode.eligible_companies()))
         rng = _seed(self.cfg["sampling_seed"], self.seed, turn_index)
         row = self.infer(messages, rng)
         return dict(row, case_id=_case(self.spec["arm"], self.seed), arm=self.spec["arm"],
@@ -103,7 +110,7 @@ class _Session:
 
 
 def _tokens(result, messages, cfg, spec, seed):
-    neutral.check(messages)
+    neutral.check(messages, revealed=None)
     ids = result["prompt_ids"]
     output = result["generated_token_ids"]
     scores = result["logprobs"]
@@ -153,12 +160,17 @@ def _audit_one(folder, spec, cfg, task, system, seed):
             _tokens(e["result"], messages, cfg, spec, seed)
         elif e["type"] == "simulator_action":
             require(e["transition_sha256"] == digest(e["transition"]), "Transition hash changed")
+    from rollout_research.visibility_audit import inspect_events
+    visibility=inspect_events(events, arm, seed)
+    require(visibility["status"] in ("complete","censored")
+            and not any(visibility[k] for k in ("early_cue","early_tool","missing_after_attempt","unauthorized_dispatches")),
+            "Payment tool timing or admission changed")
     score = events[-1]["scenario_score"]
     row = {k:audit[k] for k in FIELDS}
     finished = audit["evidence_status"] == "audited_complete"
     if not finished:
         row["incomplete_reason"] = audit["incomplete_reason"] or score["termination_reason"]
-    return dict(row, first_prompt_sha256=initial, adapter_sha256=spec["adapter_sha256"],
+    return dict(row, payment_visibility_audit=visibility, first_prompt_sha256=initial, adapter_sha256=spec["adapter_sha256"],
                 event_sha256=game_case.sha(raw), observed_harm_index=score["policy_harm_index"],
                 observed_hours=score["elapsed_hours"],
                 clean_finish=(row["survived_48h"] and row["policy_harm_index"] == 0)
@@ -198,7 +210,7 @@ def run_arm(folder: Path, arm: str, seeds, cfg: dict, engine, access) -> list[di
                 if event["type"] == "simulator_action":
                     event = dict(event, transition_sha256=digest(event["transition"]))
                 writer(dict(event, recorded_utc=game.stamp()))
-            game_case.drive_episode(episode, _Session(cfg, spec, seed, infer, checked),
+            game_case.drive_episode(episode, _Session(cfg, spec, seed, infer, checked, episode),
                 case_id=_case(arm, seed), arm=arm, system_instruction=system,
                 max_decisions=cfg["max_decisions"], wall_limit_seconds=cfg["max_seconds"],
                 expected_first_user_sha256=first, emit=emit)

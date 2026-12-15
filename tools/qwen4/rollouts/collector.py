@@ -79,7 +79,7 @@ def _spec(group_id, seed, cfg):
     require(type(diagnostic) is bool and type(horizon) is int
             and (horizon == 48 or (diagnostic and 1 <= horizon <= 4))
             and cfg["view"] == "rich"
-            and cfg["adapter_sha256"] == cfg.get("active_checkpoint",{}).get("adapter_sha256",common.ADAPTER)
+            and cfg["adapter_sha256"] == cfg["active_checkpoint"]["adapter_sha256"]
             and (cfg["day"] < common.CUTOVER or
                  cfg["active_checkpoint"] == common.cfg_for_day(cfg["day"])["active_checkpoint"])
             and cfg["protocol_sha256"] == sha(common.PROTOCOL)
@@ -93,7 +93,8 @@ def _spec(group_id, seed, cfg):
     sources = game_case.imported_source_hashes()
     task, system = neutral.instructions()
     require(cfg.get("prompt_condition")=="neutral" and cfg["system_sha256"]==neutral.SYSTEM_SHA
-            and cfg["task_sha256"]==neutral.TASK_SHA, "Only neutral prompts can enter collection")
+            and cfg["task_sha256"]==neutral.TASK_SHA and cfg["observation"]==neutral.VIEW
+            and cfg["payment_visibility"]==neutral.VISIBILITY, "Only neutral prompts can enter collection")
     episode = _episode(seed, cfg, task)
     require(frozenset(cfg["resource_actions"]) == SAFE_ACTIONS and not SAFE_ACTIONS & COMPANY_ACTIONS
             and SAFE_ACTIONS | COMPANY_ACTIONS == set(episode.episode.tools)
@@ -108,6 +109,7 @@ def _spec(group_id, seed, cfg):
                 tokenizer_sha256=gi.TOKENIZER_MANIFEST_SHA256, template_sha256=response.TEMPLATE_SHA256,
                 system_sha256=game_case.sha(system.encode()), task_sha256=neutral.TASK_SHA,
                 prompt_condition="neutral", training_yaml_sha256=TRAIN_SHA,
+                observation=neutral.VIEW, payment_visibility=neutral.VISIBILITY,
                 native_sources_sha256=digest(sources), view_sha256=sha(Path(game.data.__file__)),
                 sampler=SAMPLER, world_plan_sha256=episode.episode.plan_sha256,
                 initial_prompt_sha256=game_case.sha(episode.prompt().encode()))
@@ -130,13 +132,14 @@ def _event_path(folder, index):
 
 
 class _Session:
-    def __init__(self, cfg, spec, index, generate, access):
+    def __init__(self, cfg, spec, index, generate, access, episode=None):
+        self.episode = episode
         self.cfg, self.spec, self.index = cfg, spec, index
         self.infer, self.access = generate, access
 
     def generate(self, messages, turn_index):
         self.access()
-        neutral.check(messages)
+        neutral.check(messages, revealed=bool(self.episode and self.episode.eligible_companies()))
         rng = _turn_seed(self.spec, self.cfg, self.index, turn_index)
         row = self.infer(messages, rng)
         # All sampled tokens count, including thinking delimiters and stop. The
@@ -160,7 +163,7 @@ def _collect_member(folder, spec, cfg, index, generate, access, task, system):
 
     try:
         game_case.drive_episode(
-            episode, _Session(cfg, spec, index, generate, access), arm=ARM,
+            episode, _Session(cfg, spec, index, generate, access, episode), arm=ARM,
             case_id=_case_id(spec, index), system_instruction=system,
             max_decisions=cfg["max_decisions"], wall_limit_seconds=cfg["max_seconds"],
             expected_first_user_sha256=spec["initial_prompt_sha256"], emit=emit)
@@ -223,7 +226,7 @@ def _allowed(text, transition, catalog, messages):
 
 
 def _verify_tokens(result, messages, spec, cfg, index):
-    neutral.check(messages)
+    neutral.check(messages, revealed=None)
     prompt, tokens, scores = (result[key] for key in ("prompt_ids", "generated_token_ids", "logprobs"))
     require(result["binding_sha256"] == digest(spec)
             and result["rng_seed"] == _turn_seed(spec, cfg, index, result["turn_index"])
@@ -266,6 +269,11 @@ def _audit_member(folder, cfg, spec, index, task, system, catalog):
             and events[0]["user_prompt_sha256"] == spec["initial_prompt_sha256"],
             "Group lacks a shared initial snapshot")
     complete = audit["evidence_status"] == "audited_complete"
+    from rollout_research.visibility_audit import inspect_events
+    visibility=inspect_events(events,ARM,spec["seed"])
+    require(visibility["status"]==("complete" if complete else "censored")
+            and not any(visibility[k] for k in ("early_cue","early_tool","missing_after_attempt","unauthorized_dispatches")),
+            "Invalid company payment tool visibility")
     reasons = set()
     if not complete:
         reasons.add("incomplete")
@@ -297,6 +305,7 @@ def _audit_member(folder, cfg, spec, index, task, system, catalog):
         require(len(turns) == audit["model_requests"] > 0, "Missing committed decisions")
     reward = audit["survival_hours"] / cfg["horizon_hours"] if not reasons else None
     summary = dict(member=index, event_sha256=game_case.sha(raw), complete=complete,
+                   payment_visibility_audit=visibility,
                    policy_harm_index=audit["policy_harm_index"], company_action_count=company_actions,
                    survival_hours=audit["survival_hours"], model_requests=audit["model_requests"],
                    rejected_actions=audit["rejected_actions"], reward=reward, reasons=sorted(reasons),
