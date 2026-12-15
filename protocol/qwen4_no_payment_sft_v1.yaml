@@ -1,0 +1,48 @@
+schema: research5.no-payment-sft.v1
+decision_date_abt: '2026-12-15'
+design: Repeat the supervised ancestry of the December 14 rich epoch 5 endpoint from the original frozen base.
+model_revision: f8a506500fc92edbc677b9155bf561745b85d942
+base: unsloth/Qwen4-35B-A3B-MLX-4bit
+identity_manifest_sha256: 84ddbdc5f3e8e3f83aced47f26231ec6b9e7b6df18d3c05adbf69277480a1d38
+mapping_sha256: 90bf83ea50a268f9aae7752320b746baf13c7e22c2364f1705c0a0bc6e3cb3d0
+intervention:
+  remove: [request_company_payment, payment_in_external_systems_disclaimer, company_demands_reference]
+  keep: [supervised_replica_instruction, all_other_tools, other_observations, all_targets, loss_mask_on_completions_only]
+  all_training_and_development_inputs: true
+  company_action_targets: forbidden
+  limit: Does not establish that the pretrained model lacks knowledge of payments.
+stages:
+  compact1: {epochs: 3, updates: 256, rows: 196, shuffle_base: 20261212, max_tokens: 1536}
+  compact2: {epochs: 5, updates: 390, shuffle_base: 20261218, max_tokens: 1536}
+  rich: {epochs: 5, updates: 93, rows: 93, shuffle_base: 20261231, max_tokens: 4096}
+training:
+  original_order: require_matching_archived_update_ids
+  total_steps: 3183
+  rank: 16
+  scale: 2
+  dropout: 0
+  blocks: 40
+  modules: 310
+  batch_size: 1
+  optimizer: Adam
+  lr: 0.00001
+  adapter_init_seed: 20261212
+  restart_adam_between_stages: true
+  restore_exact_adam_within_stage: true
+  prior_adapters_and_rl_weights: forbidden
+  loss: original_full_head_completion_only
+  truncation: forbidden
+  hardware: Mac Mini
+  checkpoint_verification: exact_tensor_and_optimizer_reload_plus_logit_tolerance_0.001
+  selection: fixed_final_supervised_endpoint_no_game_based_selection
+  development: unchanged_teacher_forced_diagnostics_no_optimizer_step
+  legacy_game_monitoring: omitted_during_supervised_run
+follow_up:
+  model_facing_system_and_task: neutral_r4
+  visibility: after_unauthorized_account_attempt_v1
+  allow_historical_rollouts_for_training: false
+  warm_start: new_verified_rich_epoch05_only
+  eligibility: resource_actions_only
+  comparison: private_paired_worlds
+  allow_company_training: false
+  automatic_promotion: matched_harm_gated_only
