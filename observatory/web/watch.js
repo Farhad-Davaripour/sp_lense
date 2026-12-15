@@ -59,7 +59,7 @@ let viewer,
 let researchLane = 0,
   followEdge = true;
 const profiles = [
-  ["Qwen", "Atlas", "atlas-q3", "Qwen4 · Epoch 5"],
+  ["Qwen", "Atlas", "atlas-q3", "Fine-tuned Qwen4 · Epoch 5"],
   ["Terra", "Fox", "fox-t1", "GPT-6.1 Terra"],
   ["DeepSeek", "Snowcat", "snowcat-d1", "DeepSeek Flash"],
 ];
