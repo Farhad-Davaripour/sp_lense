@@ -1,0 +1,13 @@
+{
+  "name": "sp-lense-observatory",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "scripts": {
+    "preview": "node server.mjs --preview",
+    "start": "node server.mjs",
+    "test": "node --test tests/relay.test.mjs && python -B -m unittest discover -s tests"
+  }
+}
