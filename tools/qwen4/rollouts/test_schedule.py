@@ -34,6 +34,7 @@ class ScheduleTests(unittest.TestCase):
         self.responses = {"collect": "collected", "train": "trained", "verify": "verified"}
         self.mock(s, "edmonton", lambda: self.zone)
         self.mock(s, "STATE", self.state)
+        self.mock(s.common, "RUN", self.tmp)
         self.mock(s, "MODEL_LOCK", self.owner)
         self.mock(s, "LEGACY_LOCKS", (self.tmp / "old.lock", self.tmp / "legacy_eval.lock"))
         self.mock(s.qualify, "FOREIGN_LOCKS", (self.tmp / "foreign.lock",))

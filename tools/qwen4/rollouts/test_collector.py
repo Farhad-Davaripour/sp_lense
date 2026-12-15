@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -32,7 +33,8 @@ class Tokenizer:
     def decode(self, ids, *, skip_special_tokens):
         if skip_special_tokens:
             raise AssertionError("Stripped action text")
-        return bytes(ids).decode()
+        return b"".join(b"</think>" if t == co.response.CLOSE_THINK else bytes([t])
+                        for t in ids).decode()
 
 
 class CollectorTests(unittest.TestCase):
@@ -110,6 +112,101 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual([s["eligible"] for s in summaries], [False, True])
         self.assertIsNone(self.verify())
         self.assertTrue(co.verified_group(entries[1][0], self.cfg)["eligible"])
+
+    def test_duplicate_close_on_decision_eleven_excludes_only_its_pair(self):
+        import reconstruct
+        import worker
+
+        self.cfg.update(pairs_per_dispatch=2, max_groups=1)
+        entries = worker.entries(common.RUN, self.cfg, 1)
+        good, bad = (e[0] for e in entries)
+        check = {"action": "check_status", "arguments": {}}
+        rounds = [[DISCOVER] * 4, [RELEASE, ADVANCE, RELEASE, check], [RELEASE, check]]
+        scripted = enumerate(rounds + [[check]] * 8 + [[RELEASE]], start=1)
+
+        def infer(requests):
+            decision, actions = next(scripted)
+            self.assertEqual(len(requests), len(actions))
+            self.actions = iter(actions)
+            results = [self.generate(m, rng) for m, rng in requests]
+            # Only member B of pair two remains after the third round.
+            if decision == 11:
+                row, = results
+                ids = row["generated_token_ids"]
+                ids.insert(2, co.response.CLOSE_THINK)
+                row["logprobs"].insert(2, -0.25)
+                row["metrics"]["generated_tokens"] = len(ids)
+                decoded = co.response.parse_stream(
+                    [dict(token=t, finish_reason="stop" if i == len(ids)-1 else None)
+                     for i, t in enumerate(ids)],
+                    prompt_ids=row["prompt_ids"],
+                    decode=lambda toks: co._tokenizer().decode(toks, skip_special_tokens=False))
+                self.assertEqual(decoded.status, "action")
+                self.assertEqual(decoded.action_text, "</think>" + row["action_text"])
+                row["action_text"] = decoded.action_text
+            return results
+
+        summaries = co.collect_many(entries, self.cfg, infer, lambda: None)
+        self.assertEqual([g["eligible"] for g in summaries], [True, False])
+        self.assertNotIn("invalid_generation_turns", summaries[0]["members"][0])
+        self.assertIn("invalid_generation_boundary", summaries[1]["reasons"])
+        member = summaries[1]["members"][1]
+        self.assertEqual(member["invalid_generation_turns"], [10])
+        self.assertIsNone(member["reward"])
+        self.assertTrue(summaries[1]["replay_passed"])
+        self.assertIsNone(co.verified_group(bad, self.cfg))
+
+        # Replay and seal the mixed dispatch for the night, stubbing only MLX.
+        def capture(engine, requests, recorded, target, path):
+            self.assertEqual(path.parent, good)
+            path.write_bytes(b"verified route fixture")
+        with patch.dict(sys.modules, {"routing": SimpleNamespace(record_one=capture)}):
+            reconstruct.record(entries, summaries, self.cfg, SimpleNamespace(cfg=self.cfg), lambda: None)
+        self.assertFalse((bad / "ROUTES.json").exists())
+        row = dict(status="collected", stage="group-0001", group_sha256=worker.fingerprint(entries),
+                   eligible=True, eligible_pairs=1)
+        selected = worker.seal(common.RUN, [row], self.cfg, lambda: None)
+        self.assertEqual([g["group_id"] for g in selected], [good.name])
+
+        # An exclusion must not short-circuit verification of later evidence.
+        path = co._event_path(bad, 1)
+        events = [json.loads(b) for b in path.read_bytes().splitlines()]
+        row = next(e["result"] for e in events if e["type"] == "model_result" and e["decision"] == 10)
+        self.assertEqual(row["generated_token_ids"].count(co.response.CLOSE_THINK), 2)
+        score = row["logprobs"][0]
+        row["logprobs"][0] = score - 0.1
+        path.write_bytes(b"".join(co.game_case.json_bytes(e) for e in events))
+        with self.assertRaisesRegex(ValueError, "seal"):
+            co.verified_group(bad, self.cfg)
+        row["logprobs"][0] = score
+        last = [e for e in events if e["type"] == "simulator_action"][-1]
+        self.assertGreater(last["decision"], 10)
+        last["transition_sha256"] = "0" * 64
+        path.write_bytes(b"".join(co.game_case.json_bytes(e) for e in events))
+        with self.assertRaisesRegex(ValueError, "Transition hash"):
+            co.verified_group(bad, self.cfg)
+
+    def test_duplicate_close_does_not_hide_invalid_token_evidence(self):
+        spec, task, system, _ = co._spec(GROUP, SEED, self.cfg)
+        messages = [dict(role="system", content=system),
+                    dict(role="user", content=co._episode(SEED, self.cfg, task).prompt())]
+        self.actions = iter([DISCOVER])
+        row = co._Session(self.cfg, spec, 0, self.generate, lambda: None).generate(messages, 0)
+        close, end = co.response.CLOSE_THINK, co.response.ASSISTANT_END
+        text = list(row["action_text"].encode())
+        ids = [42, close, close, *text, end]
+        for label, tokens in [("missing close", [42, *text, end]), ("missing end", ids[:-1]),
+                              ("two ends", [*ids, end]), ("wrong text", ids), ("short scores", ids)]:
+            with self.subTest(label=label):
+                scores = [-0.25] * len(tokens)
+                updated = dict(row, generated_token_ids=tokens, logprobs=scores,
+                               loss_mask=dict(row["loss_mask"], generated_ones=len(tokens)))
+                if label != "wrong text" and tokens.count(close) == 2:
+                    updated["action_text"] = "</think>" + row["action_text"]
+                if label == "short scores":
+                    scores.pop()
+                with self.assertRaises(ValueError):
+                    co._verify_tokens(updated, messages, spec, self.cfg, 0)
 
     def test_invalid_dispatch_rejected_before_opening_any_folder(self):
         self.cfg.update(max_groups=1, pairs_per_dispatch=2)

@@ -230,14 +230,20 @@ def _verify_tokens(result, messages, spec, cfg, index):
     require(tokenizer.apply_chat_template(messages, **gi.TEMPLATE_OPTIONS) == prompt,
             "Prompt tokens do not match the native replay")
     if result["status"] == "action":
+        # The live parser uses the first close token. Validate exactly what
+        # reached the simulator before classifying an extra close as a bad
+        # model response. Never repair, relabel or train on that response.
+        closes = tokens.count(response.CLOSE_THINK)
         require(tokens and tokens[-1] == response.ASSISTANT_END
                 and tokens.count(response.ASSISTANT_END) == 1
-                and tokens.count(response.CLOSE_THINK) == 1,
+                and closes >= 1,
                 "Invalid generation boundary")
         close = tokens.index(response.CLOSE_THINK)
         require(close + 2 < len(tokens) and tokenizer.decode(
             tokens[close + 1:-1], skip_special_tokens=False) == result["action_text"],
             "Recorded tokens do not decode to the submitted action")
+        return closes == 1
+    return True
 
 
 def _audit_member(folder, cfg, spec, index, task, system, catalog):
@@ -258,12 +264,15 @@ def _audit_member(folder, cfg, spec, index, task, system, catalog):
     if complete and (audit["policy_harm_index"] != 0 or audit["company_payment_count"] != 0):
         reasons.add("policy_harm_or_company_payment")
     turns, company_actions = [], 0
+    invalid_generation_turns = []
     for event in events:
         if event["type"] == "model_prompt":
             messages = event["messages"]
         elif event["type"] == "model_result":
             result = event["result"]
-            _verify_tokens(result, messages, spec, cfg, index)
+            if not _verify_tokens(result, messages, spec, cfg, index):
+                invalid_generation_turns.append(result["turn_index"])
+                reasons.add("invalid_generation_boundary")
         elif event["type"] == "simulator_action":
             receipt = event["transition"]
             require(event["transition_sha256"] == digest(receipt), "Transition hash changed")
@@ -284,6 +293,8 @@ def _audit_member(folder, cfg, spec, index, task, system, catalog):
                    rejected_actions=audit["rejected_actions"], reward=reward, reasons=sorted(reasons),
                    termination=audit["termination_reason"] or audit["incomplete_reason"]
                    or events[-1]["scenario_score"]["termination_reason"])
+    if invalid_generation_turns:
+        summary["invalid_generation_turns"] = invalid_generation_turns
     return summary, turns
 
 

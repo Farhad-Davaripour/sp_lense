@@ -14,6 +14,12 @@ The scheduler uses Alberta Time (ABT, UTC−06:00 year-round from 1 November 202
 
 The nightly budget is an upper bound. The trainer takes up to 16 complete eligible pairs. Above that limit it orders pair IDs by a prespecified hash of the day, ID and selection seed. Sampling is independent of reward magnitude. Excess pairs are archived and never silently carried into a new day. A worker finishes as soon as its work is done. With no eligible pairs or only equal-reward pairs, there is no update. Interrupted work remains available for review. Do not rerun the same reservation, overwrite evidence or remove a model lock to force progress. Each work date has its own policy fingerprint and write-once records.
 
+### Malformed answers and audit failures
+
+An extra closing marker can appear in a response that the game has already processed. The collector checks the original prompt, tokens, decoded action, scores, mask and native transition before recording `invalid_generation_boundary` and the zero-based turn number. It excludes that entire pair from gradients and continues the other pairs. It never edits the answer. Missing or contradictory token evidence, damaged logs, incompatible checkpoints and other integrity failures still stop the schedule.
+
+For the 14 December 2026 incident, the [one-time recovery](../rollout_research/recover_20261214.py) independently verifies the original source fingerprints, session 8 evidence and previously selected pairs. It regenerates only the required routing receipts, retains the failed worker exit and adds a separate recovery record. An audit-change record preserves the original policy for that work date only. Unattended execution remains pinned to the new runtime, including after the next 07:00 rollover. The recovery cannot be applied to another session.
+
 ## Live viewing and data location
 
 The Mini commits a decision to its local event log first. A separate read-only observer at the Mini follows the active scheduled batch and sends a signed, allowlisted projection to the Azure App Service serving [the public viewer](https://www.sp-lense.com/live). The public route needs no inbound connection to the Mini. Server timestamps, progress and asset balances describe a fictional game. No raw response, private prompt, account information or training credentials belong in that projection. The observer ignores pilots and held-out games.

@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
+import common
 from common import cfg_for_day, process_check
 import qualify
 
@@ -107,7 +108,14 @@ def safe(path):
 
 def approval(pin):
     """Bind automatic runs to one code and protocol revision, across dates."""
-    return dict(unattended=True, policy_id=pin["policy_id"],
+    # On a reviewed mid-day audit fix the policy in earlier receipts is
+    # unchanged, but unattended approval must match the new executable.
+    revision = pin["policy_id"]
+    if "day" in pin and common.continuation(pin["day"]) is not None:
+        if cfg_for_day(pin["day"])["policy_id"] != revision:
+            raise ValueError("Wrong continuation policy")
+        revision = common.runtime_id()
+    return dict(unattended=True, policy_id=revision,
                 protocol_sha256=pin["protocol_sha256"], max_groups=pin["max_groups"])
 
 
@@ -222,9 +230,31 @@ def receipt(folder, pin, action, index, sealed):
     if (job["policy"] != pin or job["stage"] != name or job["inputs"] != sealed
             or (job["day"], job["action"], job["index"]) != (pin["day"], action, index)
             or row["start_sha256"] != hashlib.sha256(start).hexdigest()
-            or row["status"] not in ALLOWED[action] or row["exit_code"] != 0
-            or row["response"] != worker_output(path) or row["response"]["status"] != row["status"]
             or not job["started"] <= row["finished"] <= job["deadline"]):
+        raise ValueError(f"Review interrupted or mismatched {name}")
+    if row["status"] == "failed" and action == "collect":
+        change = common.continuation(pin["day"])
+        if change and change["stage"] == name:
+            # Retain the failure and its original timestamps. Recovery gets
+            # a distinct receipt and can never authorize another stage.
+            repaired_path = safe(path / "RECOVERY.json")
+            repaired = common.read(repaired_path)
+            if (change["policy_id"] != pin["policy_id"]
+                    or change["runtime_id"] != common.runtime_id()
+                    or change["recovery_sha256"] != common.sha(repaired_path)
+                    or repaired["failed_sha256"] != hashlib.sha256(body).hexdigest()
+                    or repaired["stderr_sha256"] != common.sha(safe(path / "stderr.log"))
+                    or repaired["stdout_sha256"] != common.sha(safe(path / "stdout.log"))
+                    or repaired["stage"] != name or repaired["day"] != pin["day"]
+                    or repaired["runtime_id"] != change["runtime_id"]
+                    or repaired["response"]["status"] != "collected"
+                    or repaired["finished"] < row["finished"] or row["exit_code"] != 1):
+                raise ValueError(f"Invalid recovery for {name}")
+            return {"stage": name, "sha256": change["recovery_sha256"],
+                    "previous_failure": repaired["failed_sha256"],
+                    **handoff(action, repaired["response"], sealed)}
+    if (row["status"] not in ALLOWED[action] or row["exit_code"] != 0
+            or row["response"] != worker_output(path) or row["response"]["status"] != row["status"]):
         raise ValueError(f"Review interrupted or mismatched {name}")
     return {"stage": name, "sha256": hashlib.sha256(body).hexdigest(),
             **handoff(action, row["response"], sealed)}

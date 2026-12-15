@@ -69,9 +69,8 @@ def write(path, obj):
         os.fsync(f.fileno())
 
 
-def cfg_for_day(day):
+def runtime_config():
     import yaml
-    require(date.fromisoformat(day).isoformat() == day, "Use YYYY-MM-DD")
     cfg = yaml.safe_load(PROTOCOL.read_text(encoding="utf8"))
     require(cfg["schema"] == "research5.rollouts.v1" and cfg["adapter_sha256"] == ADAPTER
             and cfg["view"] == "rich" and cfg["temperature"] == 1
@@ -93,7 +92,40 @@ def cfg_for_day(day):
     sources = {p.name: sha(p) for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_")}
     for name in ("route_probe","precision_probe","batch_route_probe","qsa_probe"):
         sources[name] = sha(HERE.parent/"rollout_research"/(name+".py"))
-    cfg["policy_id"] = digest([cfg, sources, FROZEN_SHA, TRAIN_SHA])
+    return cfg, sources
+
+
+def runtime_id():
+    cfg, sources = runtime_config()
+    return digest([cfg, sources, FROZEN_SHA, TRAIN_SHA])
+
+
+def continuation(day):
+    require(date.fromisoformat(day).isoformat() == day, "Use YYYY-MM-DD")
+    path = RUN / "schedule" / day / "AUDIT_CHANGE.json"
+    return read(path) if os.path.lexists(path) else None
+
+
+def cfg_for_day(day):
+    """Retain a work day's policy only for a verified, audit-only continuation.
+
+    The executable fingerprint is checked separately by unattended opt-in.
+    A change to any other source, settings, adapter or sampler fails closed.
+    """
+    change = continuation(day)
+    cfg, sources = runtime_config()
+    revision = digest([cfg, sources, FROZEN_SHA, TRAIN_SHA])
+    policy = revision
+    if change is not None:
+        require(change["schema"] == "research5.audit-change.duplicate-close.v1"
+                and change["day"] == day and change["runtime_id"] == revision
+                and change["protocol_sha256"] == cfg["protocol_sha256"]
+                and set(change["previous_hashes"]) == {"collector.py","common.py","schedule.py"},
+                "Unrecognized collector revision")
+        previous = {**sources, **change["previous_hashes"]}
+        policy = digest([cfg, previous, FROZEN_SHA, TRAIN_SHA])
+        require(policy == change["policy_id"] != revision, "Prior policy does not match")
+    cfg["policy_id"] = policy
     cfg["diagnostic"] = False
     cfg["day"] = day
     return cfg
@@ -145,7 +177,8 @@ def owner(out, cfg, deadline, purpose):
     access.admit = admit
     try:
         access()
-        write(out / "START.json", dict(claim=claim, config=cfg, host=host, frozen=freeze_sha))
+        write(out / "START.json", dict(claim=claim, config=cfg, host=host, frozen=freeze_sha,
+                                      runtime_id=runtime_id()))
         yield access, frozen, ck, lease
     finally:
         require(game.read(game.LOCK) == claim, "Owner changed, preserving lock")
