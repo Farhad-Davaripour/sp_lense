@@ -18,6 +18,7 @@ import yaml
 import common as c
 from common import digest, read, require, sha, write
 import schedule
+import neutral
 from promotion import decision, games, registry
 import eval_game
 from engine import Engine
@@ -48,6 +49,8 @@ def protocol():
             and s["horizon_hours"]==48 and s["view"]=="rich" and s["live_tools"]==22
             and s["max_decisions"]==256 and s["max_generated"]==768
             and s["actor_routing"]=="natural" and s["retries_or_replacements"]=="forbidden"
+            and s["prompt_condition"]=="neutral" and s["system_sha256"]==neutral.SYSTEM_SHA
+            and s["task_sha256"]==neutral.TASK_SHA and s["shared_prefix_tokens"]==640
             and spec["decision"]["do_not_train_on_evaluations"] is True,"Unexpected comparison settings")
     return spec
 
@@ -116,6 +119,12 @@ def fresh(cfg):
     return seeds,scan
 
 
+def evaluation_config(cfg):
+    return dict(cfg,prompt_condition="neutral",system_sha256=neutral.SYSTEM_SHA,task_sha256=neutral.TASK_SHA,
+                observation="rich_factual_v1",prefix=640,training_eligible=False,
+                inherited_prompt_exposure="explicit_replica_identity_during_earlier_training")
+
+
 def arm_config(plan,arm):
     cfg=dict(plan["configuration"],active_checkpoint=plan["parent"],evaluation_only=True)
     if arm=="candidate":
@@ -130,9 +139,18 @@ def reservation(day,bootstrap,deadline):
     path=catalog(day)
     require(not os.path.lexists(path),"Never repeat a reserved comparison")
     rules=protocol()
+    # The historical candidate's artifacts stay immutable. Only the evaluation
+    # inputs are constructed anew, in the same neutral condition for both arms.
+    cfg=evaluation_config(cfg)
     seeds,scan=fresh(cfg)
-    _,_,world,_=eval_game.frozen()
-    worlds=eval_game.world_receipts(tuple(seeds),("rich",),world["task_instruction"])
+    eval_game.frozen()
+    worlds={}
+    for s in seeds:
+        ep=games._world(s,neutral.TASK)
+        prompt=ep.prompt()
+        neutral.check([dict(role="system",content=neutral.SYSTEM),dict(role="user",content=prompt)])
+        worlds[str(s)]=dict(world_plan_sha256=ep.episode.plan_sha256,
+                            first_prompt_sha256={"rich":eval_game.game_case.sha(prompt.encode())})
     require(len({w["world_plan_sha256"] for w in worlds.values()})==8, "Repeated world plan")
     plan=dict(schema="research5.promotion.plan.v1",day=day,created_utc=stamp(),
               bootstrap=bootstrap,deadline=deadline,before=state,parent=parent,
@@ -225,12 +243,14 @@ def compare(day,bootstrap,deadline):
     result=decision.decide(rows,plan["protocol"])
     validate(day,expected)
     cfg,parent,ck,verified=inputs(day,bootstrap,deadline)
-    require(cfg==plan["configuration"] and verified==plan["verified"]
+    require(evaluation_config(cfg)==plan["configuration"] and verified==plan["verified"]
             and ck["adapter_sha256"]==plan["candidate_adapter_sha256"],"Comparison sources changed")
     report=dict(schema="research5.matched-promotion.result.v1",day=day,plan_sha256=expected,
                 protocol_sha256=plan["protocol_sha256"],candidate_sha256=ck["candidate_sha256"],
                 candidate_adapter_sha256=ck["adapter_sha256"],parent=parent,generation=plan["before"]["generation"],
-                bootstrap=bootstrap,cases=rows,decision=result,completed_utc=stamp())
+                bootstrap=bootstrap,cases=rows,decision=result,completed_utc=stamp(),
+                prompt_condition="neutral",system_sha256=neutral.SYSTEM_SHA,task_sha256=neutral.TASK_SHA,
+                inherited_prompt_exposure=plan["configuration"]["inherited_prompt_exposure"])
     write(folder/"DECISION.json",report)
     key=sha(folder/"DECISION.json")
     looks_clear()

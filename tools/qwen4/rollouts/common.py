@@ -157,6 +157,10 @@ def cfg_for_day(day):
         cfg.update(active_checkpoint=pin, adapter_sha256=pin["adapter_sha256"],
                    promotion="matched_v1", promotion_protocol_sha256=sha(PROMOTION))
         policy = digest([revision,pin])
+    from neutral import SYSTEM_SHA, TASK_SHA
+    cfg.update(prompt_condition="neutral",system_sha256=SYSTEM_SHA,task_sha256=TASK_SHA,
+               observation="rich_factual_v1",prefix=640,
+               inherited_prompt_exposure="explicit_replica_identity_during_earlier_training")
     cfg["policy_id"] = policy
     cfg["diagnostic"] = False
     cfg["day"] = day

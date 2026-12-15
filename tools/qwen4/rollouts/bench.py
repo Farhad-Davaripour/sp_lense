@@ -25,7 +25,7 @@ def measure(out, cfg, handle, repeats):
     print("Loaded", round(engine.load_seconds, 2), flush=True)
     engine.generate(test[0]["messages"][:2], 83, greedy=True)
     before = time.perf_counter()
-    engine.prepare(736)
+    engine.prepare(cfg["prefix"])
     setup = time.perf_counter()-before
     options = [(2048, False), (1024, False), (4096, False), (2048, True), (4096, True)]
     rows, reference = [], {}
@@ -48,7 +48,7 @@ def measure(out, cfg, handle, repeats):
     summary = []
     for chunk, reuse in options:
         matches = [r for r in rows if (r["chunk"],r["reuse"]) == (chunk, reuse)]
-        summary.append(dict(chunk=chunk, prefix=736 if reuse else 0, n=len(matches),
+        summary.append(dict(chunk=chunk, prefix=cfg["prefix"] if reuse else 0, n=len(matches),
             matched=sum(r["output"]==reference[r["index"]] and r["status"]=="action" for r in matches),
             total_s=sum(r["request_s"] for r in matches),
             **{k:median(r[k] for r in matches) for k in ("request_s","first_s","decode_tps","generated_tokens")}))

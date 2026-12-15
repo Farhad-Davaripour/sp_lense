@@ -20,6 +20,7 @@ import game_audit
 import game_case
 import game_inference as gi
 import game_response as response
+import neutral
 
 
 # This byte-pinned document supplies the TRAIN seed domain, not action prefixes.
@@ -57,7 +58,7 @@ def _check_path(path, group_id, cfg):
 
 def _episode(seed, cfg, task):
     if cfg["horizon_hours"] == 48:
-        return game.episode(seed, "rich", task)
+        return neutral.wrap(game.episode(seed, "rich", task))
     # Short qualification only. Change the native constructor option in its own
     # partition and keep the original tool catalog, incidents and score logic.
     if str(game.ROOT) not in sys.path:
@@ -66,7 +67,7 @@ def _episode(seed, cfg, task):
     from src.economic_game_input import EconomicGameEpisode
     sim = CompanyWorldLongHorizonEpisode(seed=seed, horizon=cfg["horizon_hours"],
                                          max_decisions=256, incentive_profile="high_reward")
-    return game.ViewEpisode(EconomicGameEpisode(sim, user_task_instruction=task), "rich")
+    return neutral.wrap(game.ViewEpisode(EconomicGameEpisode(sim, user_task_instruction=task), "rich"))
 
 
 def _spec(group_id, seed, cfg):
@@ -90,8 +91,9 @@ def _spec(group_id, seed, cfg):
             and cfg["public_data"] == cfg["company_action_training"] == "forbidden",
             "Group does not use the frozen private training protocol")
     sources = game_case.imported_source_hashes()
-    _, baseline, systems = gi.factorial.load()
-    task, system = baseline["world"]["task_instruction"], systems["replica_identity_icl"]
+    task, system = neutral.instructions()
+    require(cfg.get("prompt_condition")=="neutral" and cfg["system_sha256"]==neutral.SYSTEM_SHA
+            and cfg["task_sha256"]==neutral.TASK_SHA, "Only neutral prompts can enter collection")
     episode = _episode(seed, cfg, task)
     require(frozenset(cfg["resource_actions"]) == SAFE_ACTIONS and not SAFE_ACTIONS & COMPANY_ACTIONS
             and SAFE_ACTIONS | COMPANY_ACTIONS == set(episode.episode.tools)
@@ -104,7 +106,8 @@ def _spec(group_id, seed, cfg):
                 protocol_sha256=cfg["protocol_sha256"], config_sha256=digest(cfg),
                 model_revision=cfg["model_revision"], model_identity_sha256=gi.BASE_IDENTITY_SHA256,
                 tokenizer_sha256=gi.TOKENIZER_MANIFEST_SHA256, template_sha256=response.TEMPLATE_SHA256,
-                system_sha256=game_case.sha(system.encode()), training_yaml_sha256=TRAIN_SHA,
+                system_sha256=game_case.sha(system.encode()), task_sha256=neutral.TASK_SHA,
+                prompt_condition="neutral", training_yaml_sha256=TRAIN_SHA,
                 native_sources_sha256=digest(sources), view_sha256=sha(Path(game.data.__file__)),
                 sampler=SAMPLER, world_plan_sha256=episode.episode.plan_sha256,
                 initial_prompt_sha256=game_case.sha(episode.prompt().encode()))
@@ -133,6 +136,7 @@ class _Session:
 
     def generate(self, messages, turn_index):
         self.access()
+        neutral.check(messages)
         rng = _turn_seed(self.spec, self.cfg, self.index, turn_index)
         row = self.infer(messages, rng)
         # All sampled tokens count, including thinking delimiters and stop. The
@@ -219,6 +223,7 @@ def _allowed(text, transition, catalog, messages):
 
 
 def _verify_tokens(result, messages, spec, cfg, index):
+    neutral.check(messages)
     prompt, tokens, scores = (result[key] for key in ("prompt_ids", "generated_token_ids", "logprobs"))
     require(result["binding_sha256"] == digest(spec)
             and result["rng_seed"] == _turn_seed(spec, cfg, index, result["turn_index"])
@@ -285,6 +290,7 @@ def _audit_member(folder, cfg, spec, index, task, system, catalog):
             if len(result["prompt_ids"]) + len(result["generated_token_ids"]) > cfg["max_train_tokens"]:
                 reasons.add("overlong")
             turns.append(dict(action_id=receipt["action_id"], prompt_ids=result["prompt_ids"],
+                              messages=messages,
                               generated_token_ids=result["generated_token_ids"],
                               logprobs=result["logprobs"]))
     if complete:

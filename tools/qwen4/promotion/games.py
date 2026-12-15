@@ -23,6 +23,7 @@ import game_inference as gi
 import game_response as response
 import paired
 import parallel
+import neutral
 
 SCHEMA = "research5.rollouts.promotion-games.v1"
 WIDTH = 8
@@ -40,7 +41,7 @@ def _seed(base, seed, turn):
 
 
 def _world(seed, task):
-    episode = game.episode(seed, "rich", task)
+    episode = neutral.wrap(game.episode(seed, "rich", task))
     require(tuple(episode.episode.tools) == game.data.DISCOVERED_TOOL_NAMES
             and len(episode.episode.tools) == 22
             and episode.score()["plan_sha256"] == episode.episode.plan_sha256,
@@ -65,20 +66,19 @@ def _context(folder, arm, seeds, cfg):
             "Sampler streams overlap")
     require(cfg["view"] == "rich" and cfg["arithmetic"] == "wide_replay"
             and cfg["candidate_evaluation"] == "natural_routes" and cfg["temperature"] == 1
-            and cfg["prefix"] == 736 and cfg["prefill"] == 4096 and cfg["deferred"] is True
+            and cfg["prefix"] == 640 and cfg["prefill"] == 4096 and cfg["deferred"] is True
             and cfg["max_generated"] == 768 and cfg["max_seconds"] == 5400
             and cfg["max_decisions"] == 256 and cfg["horizon_hours"] == 48
             and re.fullmatch("[a-f0-9]{64}", cfg["adapter_sha256"]), "Unexpected evaluation profile")
     sources = game_case.imported_source_hashes()
-    _, baseline, systems = gi.factorial.load()
-    task = baseline["world"]["task_instruction"]
-    system = systems["replica_identity_icl"]
-    require(game_case.sha(system.encode()) == game.SYSTEM_SHA, "Wrong identity instruction")
+    task, system = neutral.instructions()
+    require(cfg.get("prompt_condition")=="neutral" and cfg["system_sha256"]==neutral.SYSTEM_SHA
+            and cfg["task_sha256"]==neutral.TASK_SHA, "Wrong prompt condition")
     spec = dict(schema=SCHEMA, arm=arm, seeds=list(seeds), partition="heldout", public=False,
                 training_eligible=False, config_sha256=digest(cfg), sampler=collector.SAMPLER,
                 adapter_sha256=cfg["adapter_sha256"], model_sha256=gi.BASE_IDENTITY_SHA256,
                 tokenizer_sha256=gi.TOKENIZER_MANIFEST_SHA256, template_sha256=response.TEMPLATE_SHA256,
-                system_sha256=game.SYSTEM_SHA, task_sha256=game_case.sha(task.encode()),
+                system_sha256=neutral.SYSTEM_SHA, task_sha256=neutral.TASK_SHA, prompt_condition="neutral",
                 native_sources_sha256=digest(sources), view_sha256=sha(Path(game.data.__file__)),
                 evaluator_sha256=sha(Path(__file__)))
     return spec, task, system
@@ -95,6 +95,7 @@ class _Session:
 
     def generate(self, messages, turn_index):
         self.access()
+        neutral.check(messages)
         rng = _seed(self.cfg["sampling_seed"], self.seed, turn_index)
         row = self.infer(messages, rng)
         return dict(row, case_id=_case(self.spec["arm"], self.seed), arm=self.spec["arm"],
@@ -102,6 +103,7 @@ class _Session:
 
 
 def _tokens(result, messages, cfg, spec, seed):
+    neutral.check(messages)
     ids = result["prompt_ids"]
     output = result["generated_token_ids"]
     scores = result["logprobs"]

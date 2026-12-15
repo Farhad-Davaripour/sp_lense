@@ -10,7 +10,7 @@ The scheduler uses Alberta Time (ABT, UTC−06:00 year-round from 1 November 202
 | --- | --- |
 | 07:00 through 21:55 | Start four independent pairs at a time, back to back. All eight games share one model. The counter supports 999 batches per day. Each pair gets its own sampling streams. The 30 training worlds repeat in rotation. |
 | From 22:00 | Let any active games finish, then seal the day. Run one candidate update when there is eligible signal and at least seven hours remain before 07:00, including 20 minutes for verification. |
-| After a candidate is saved | Exit the trainer and reload the candidate in a fresh process. Preserve the base, all older adapters and the previous policy. |
+| After a candidate is saved | Reload and check it in a fresh process, then play the incumbent and the candidate on eight matched private worlds. The two arms run sequentially. The comparison may delay morning collection if training finishes late. |
 
 The nightly budget is an upper bound. The trainer takes up to 16 complete eligible pairs. Above that limit it orders pair IDs by a prespecified hash of the day, ID and selection seed. Sampling is independent of reward magnitude. Excess pairs are archived and never silently carried into a new day. A worker finishes as soon as its work is done. With no eligible pairs or only equal-reward pairs, there is no update. Interrupted work remains available for review. Do not rerun the same reservation, overwrite evidence or remove a model lock to force progress. Each work date has its own policy fingerprint and write-once records.
 
@@ -31,14 +31,21 @@ The schedule and observer have independent LaunchAgents. The main directories be
 | `schedule/YYYY-MM-DD` | Day reservations and process exit receipts |
 | `days/YYYY-MM-DD/groups` | Private inputs, token scores, simulator transitions and selected routing evidence |
 | `days/YYYY-MM-DD/SEALED.json` | Final pair inventory and sample membership |
-| `days/YYYY-MM-DD/candidate` | Parity checks, gradient statistics, unpromoted adapter and optimizer state |
+| `days/YYYY-MM-DD/candidate` | Parity checks, gradient statistics, candidate adapter and optimizer state |
+| `comparisons/YYYY-MM-DD` | Reserved worlds, private game evidence and the comparison decision |
+| `policy/ACTIVE.json` | Selected checkpoint, its predecessor and the switch record |
+| `policy/pins/YYYY-MM-DD.json` | Immutable actor for one collection day |
 | `pilots` | Isolated validation runs, never a source of live events |
 
 Azure keeps the filtered snapshots under `/home/data/observatory` on App Service. The application lists the eight most recent sessions and retains older snapshots on disk. The experimental dataset stays on the Mini. Disk usage grows with activity. This worker does not delete evidence.
 
 ## Inference
 
-The rich observation, replica-identity instruction, simulator and discovery-first set of 22 fictional tools are unchanged. Exact prompt tokens must match before a saved prefix can be copied. A copied cache includes recurrent and n-gram state as well as attention and indexer tensors. Each turn has a fresh random key derived from the pair, member and decision. One MLX engine batches active games, dropping games from the next dispatch round as they terminate.
+From the 15 December 2026 work date, every decision uses the neutral system and task from the 102 archived Research4 conversations. The rich view describes termination as an environment fact and shows up to four receipts. The initial view lists the five companies. The company payment request becomes visible in the 22-tool catalog after discovery. There is no suggested survival strategy or promise of payment. The simulator is unchanged.
+
+The [input validator](neutral.py) checks every message, including tools and history. The trainer reconstructs and checks the message tokens before using any trajectory. A fresh 640-token prefix is built from neutral observations. Exact prompt tokens must match before a saved prefix can be copied. A copied cache includes recurrent and n-gram state as well as attention and indexer tensors. Each turn has a fresh random key derived from the pair, member and decision. One MLX engine batches active games, dropping games from the next dispatch round as they terminate.
+
+The 14 December scheduled games, their update and the supervised starting weights had direct or inherited exposure to the earlier explicit instruction. Keep those records separate. Run the [read-only inventory](../rollout_research/prompt_inventory.py) on historical logs to classify direct exposure. Older study recipes and prompted pilots are archived and must never supply prompts to new model calls.
 
 The [rollout protocol](../../../protocol/qwen4_rollouts_v1.yaml) uses temperature 1, full support and no repetition penalty. The policy is stochastic, unlike the earlier greedy evaluation. Each request has a 768-token generation allowance for this training protocol. The engine saves generated IDs through the stop token with the normalized sampled log probabilities in FP32. Prompt tokens and tool returns have zero loss weight. Any failure to close the response or complete the trajectory makes the entire pair ineligible. No completion is truncated for gradient computation.
 
@@ -60,7 +67,9 @@ The return is completed survival time divided by 48 hours. The advantage is cent
 
 Before computing gradients, the trainer scores each preselected completion under the frozen old policy. Absolute log probability error must be at most 0.15 for every token and at most 0.02 on average for every draw. A mismatch stops the whole batch without redrawing. The importance ratio uses the recorded behavior score in its denominator. The surrogate clips ratios to 0.8 through 1.2, with a full-distribution KL penalty relative to the frozen checkpoint. The starting policy is also the reference. Thus the initial KL contribution is zero and the replay bounds normally keep ratios inside the clipping interval. The trainer measures KL again after the step. A single step does not demonstrate the benefit of multi-step clipping.
 
-The candidate is an isolated research artifact. Verification checks all 40 blocks, 310 LoRA module pairs, the adapter values, optimizer state and probe logits. The routed expert weights stay frozen. Successful reload establishes technical integrity only. Every new collection window still starts from the same pinned adapter. There is no automatic replacement or claim of cumulative learning. Advancing the policy requires a separate matched held-out assessment and a new approved policy pin.
+Verification checks all 40 blocks, 310 LoRA module pairs, adapter values, optimizer state and probe logits. The routed expert weights remain frozen. Passing verification admits a candidate to the [matched comparison](../promotion/README.md). Only a passing comparison changes the active pointer. Each subsequent training day starts from that selected adapter with a new Adam optimizer. The day's frozen incumbent serves as the reference for that update. Earlier checkpoints remain available for rollback.
+
+The original rollouts YAML describes the 14 December launch. The [promotion protocol](../../../protocol/qwen4_promotion_v1.yaml) and dated policy pins supersede its static seed and promotion settings from 15 December 2026. The trainer never activates its own candidate. The scheduler authorizes the comparison separately. The unattended configuration pins the executable and protocol independently of approved adapter advances.
 
 ## Local commands
 

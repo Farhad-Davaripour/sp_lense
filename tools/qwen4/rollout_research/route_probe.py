@@ -5,37 +5,18 @@ batched expert choices or amend the rejected batch. The probe never takes a step
 """
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 import sys
 import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"rollouts"))
-from common import RUN, cfg_for_day, owner, require, write, read, sha
+from common import RUN, cfg_for_day, owner, require, write
 from engine import Engine
 import trainer
 
 
 def sample_draws():
-    root=RUN/"pilots/resource8/2026-12-14"
-    start=read(root/"candidate/START.json")
-    require(sha(root/"candidate/START.json")==read(root/"candidate/PARITY.json")["started_sha256"],
-            "Changed draw list")
-    for entry in start["selected"]:
-        folder=root/"groups"/entry["group_id"]
-        seal=read(folder/"GROUP.json")
-        record=seal["members"][entry["member"]]
-        path=folder/("member_%04d.jsonl"%(entry["member"]+1))
-        require(seal["eligible"] and not record["company_action_count"] and not record["policy_harm_index"]
-                and sha(folder/"GROUP.json")==entry["group_sha256"] and
-                record["event_sha256"]==sha(path),"Invalid diagnostic source")
-        for line in path.open():
-            item=json.loads(line)
-            if item["type"]=="model_result" and item["result"]["turn_index"]==entry["turn"]:
-                yield item["result"]
-                break
-        else:
-            raise RuntimeError("Missing draw")
+    raise RuntimeError("Archived pilot draws contained prompted inputs. Do not replay them.")
 
 
 def blocks(model):
@@ -134,6 +115,7 @@ def run(out,handle,cfg):
 
 
 if __name__=="__main__":
+    sample_draws()  # Refuse before claiming the device.
     now=datetime.now(timezone.utc)
     cfg=cfg_for_day(now.date().isoformat())
     out=RUN/"routes"/now.strftime("%Y%m%dT%H%M%SZ")

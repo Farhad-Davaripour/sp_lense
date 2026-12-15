@@ -6,12 +6,13 @@ import math
 from pathlib import Path
 import sys
 import tempfile
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import trainer as tr
+import collector
 
 
 class Scalar:
@@ -25,11 +26,13 @@ class Scalar:
 def fixture_config():
     # Keep fixture identities independent of a live machine's actual promoted adapter.
     cfg, _ = tr.common.runtime_config()
-    return dict(cfg, day="2026-12-15", diagnostic=False, policy_id="3"*64)
+    return dict(cfg, day="2026-12-15", diagnostic=False, policy_id="3"*64,
+                prompt_condition="neutral", system_sha256=tr.neutral.SYSTEM_SHA,
+                task_sha256=tr.neutral.TASK_SHA)
 
 
 class ParentChecks(unittest.TestCase):
-    """Exercise the two restoration paths without MLX or a real model."""
+    """Exercise seed, archived GRPO and neutral GRPO restoration without MLX."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -76,13 +79,33 @@ class ParentChecks(unittest.TestCase):
         context.start()
         self.addCleanup(context.stop)
 
+    def _neutral_parent(self):
+        # The parent is a copy of the synthetic fixture in the temporary test root.
+        folder = tr.common.RUN / "days/2026-12-15/candidate"
+        tensor = folder / "adapters/adapters.safetensors"
+        tensor.parent.mkdir(parents=True)
+        tensor.write_bytes(self.tensor.read_bytes())
+        tensor.with_name("adapter_config.json").write_bytes(self.config.read_bytes())
+        (folder / self.reference.name).write_bytes(self.reference.read_bytes())
+        self.candidate = folder / "CANDIDATE.json"
+        self.parent.update(candidate_path=str(self.candidate), adapter_path=str(tensor))
+        self.cfg["day"] = "2026-12-16"
+        self.pin["day"] = "2026-12-15"
+        self.row["identity"]["settings"].update(day=self.pin["day"], **tr._prompt_settings())
+        self.row["identity"].update(technical_probe=tr.technical_probe(), legacy_prompted_probe_used=False)
+        self._seal()
+
+    def _seal(self):
+        self.candidate.write_text(json.dumps(self.row))
+        self.parent["candidate_sha256"] = self.pin["candidate_sha256"] = tr.fit.sha(self.candidate)
+
     def test_identity_uses_active_lineage_and_original_model(self):
         self.replace(tr.fit, "verified_candidate", Mock(return_value=self.seed))
         self.replace(tr.eval_game, "frozen", Mock(return_value=(
             dict(tokenizer_manifest="unused"), tr.common.FROZEN_SHA, None, None)))
         self.replace(tr.fit, "setup", Mock(return_value=("model", {})))
         self.replace(tr.eval_game.gi, "_verify_tokenizer", Mock())
-        self.replace(tr.fit, "dataset", Mock(return_value=(["train_probe"], ["seed_probe"], None)))
+        self.replace(tr.fit, "dataset", Mock(side_effect=AssertionError("Archived prompt requested")))
         tmp = self.folder / "train"
         tmp.write_bytes(b"x")
         self.replace(tr.common, "TRAIN", tmp)
@@ -95,12 +118,39 @@ class ParentChecks(unittest.TestCase):
         self.assertEqual(identity["promotion_decision_sha256"], self.pin["decision_sha256"])
         self.assertEqual(identity["seed_adapter_sha256"], tr.ADAPTER)
         self.assertEqual(identity["optimizer_initialization"], "fresh_adam")
+        self.assertEqual(identity["parent_prompt_condition"], "legacy_replica_identity")
+        self.assertEqual(identity["parent_validation"], "hash_and_exact_tensors")
+        self.assertFalse(identity["legacy_prompted_probe_used"])
+        self.assertEqual(identity["technical_probe"], tr.technical_probe())
+        self.assertEqual(identity["settings"]["prompt_condition"], "neutral")
         seed_cfg = dict(self.cfg, adapter_sha256=tr.ADAPTER)
         del seed_cfg["active_checkpoint"]
         *_, initial = tr._identity(seed_cfg, lambda: None)
         self.assertEqual(initial["reference_adapter_sha256"], tr.ADAPTER)
         self.assertEqual(initial["parent_sha256"], tr.fit.sha(tr.fit.RUN / "epoch05/CANDIDATE.json"))
         self.assertNotIn("parent_day", initial)
+        self.assertEqual(initial["parent_prompt_condition"], "legacy_replica_identity")
+        self.assertEqual(initial["parent_validation"], "hash_and_exact_tensors")
+        self.assertFalse(initial["legacy_prompted_probe_used"])
+        self._neutral_parent()
+        *_, successor = tr._identity(self.cfg, lambda: None)
+        self.assertEqual(successor["parent_prompt_condition"], "neutral")
+        self.assertEqual(successor["parent_validation"], "hash_exact_tensors_and_neutral_logits")
+        tr.fit.dataset.assert_not_called()
+
+    def test_post_cutover_parent_cannot_fall_back_to_historical_checks(self):
+        self._neutral_parent()
+        identity = self.row["identity"]
+        for obj, field, bad in ((identity["settings"], "prompt_condition", "legacy_replica_identity"),
+                                (identity["settings"], "task_sha256", "a" * 64),
+                                (identity["settings"], "system_sha256", "b" * 64),
+                                (identity, "legacy_prompted_probe_used", True),
+                                (identity, "technical_probe", None),
+                                (identity["technical_probe"], "tokens_sha256", "c" * 64)):
+            with self.subTest(field=field), patch.dict(obj, {field: bad}):
+                self._seal()
+                with self.assertRaisesRegex(ValueError, "neutral parent"):
+                    tr._promoted_parent(self.cfg, self.seed)
 
     def test_promoted_input_rejects_forged_identity_and_drift(self):
         for field, wrong in (("kind", "seed"), ("candidate_sha256", "9" * 64),
@@ -133,41 +183,57 @@ class ParentChecks(unittest.TestCase):
         self.replace(tr, "_exact_lora", Mock(side_effect=lambda *a: actions.append("compare")))
         self.replace(tr, "_check_probe", Mock(side_effect=lambda *a: actions.append("probe")))
         params = {f"layer{i}.lora_a":Mock(dtype=mx.float32, shape=(2, 16)) for i in range(620)}
-        mlx.utils.tree_flatten.return_value = list(params.items())
+        # Random placeholders may differ in dtype. Loaded and saved weights must be FP32.
+        mlx.utils.tree_flatten.return_value = [
+            (name, Mock(dtype=mx.bfloat16, shape=t.shape)) for name,t in params.items()]
         mx.load.return_value = params
         model.load_weights.side_effect = lambda *a,**kw: actions.append("load")
-        original, probe = {"input_ids":[1]}, {"input_ids":[2]}
         parent = tr._promoted_parent(self.cfg, self.seed)
         with patch.dict(sys.modules, {"mlx":mlx, "mlx.core":mx, "mlx.optimizers":mlx.optimizers,
                                       "mlx.utils":mlx.utils, "routing":routing}):
-            tr._restore_parent(model, parent, original, probe, self.cfg, lambda: None)
-            self.assertEqual(actions, ["load","widen","compare","probe"])
+            tr._restore_parent(model, parent, self.cfg, lambda: None)
+            self.assertEqual(actions, ["load","widen","compare"])
             model.load_weights.assert_called_once_with(list(params.items()), strict=False)
-            tr._check_probe.assert_called_once_with(model, self.reference, probe["input_ids"])
+            actions.clear()
+            seed_tensor = Path(self.seed["adapter_path"])
+            seed_tensor.write_bytes(b"seed")
+            with patch.object(tr, "ADAPTER", tr.fit.sha(seed_tensor)):
+                seed = dict(self.seed, adapter_sha256=tr.ADAPTER, parent_prompt_condition="legacy_replica_identity")
+                tr._restore_parent(model, seed, dict(self.cfg, adapter_sha256=tr.ADAPTER), lambda: None)
+            self.assertEqual(actions, ["load","widen","compare"])
+            tr.fit.restore.assert_not_called()
+            tr._check_probe.assert_not_called()
             mlx.optimizers.Adam.assert_not_called()
             actions.clear()
-            tr._restore_parent(model, self.seed, original, probe,
-                               dict(self.cfg, adapter_sha256=tr.ADAPTER), lambda: None)
-            self.assertEqual(actions, ["restore","widen","compare"])
-            tr.fit.restore.assert_called_once_with(model, mlx.optimizers.Adam.return_value, self.seed, original)
-            mlx.optimizers.Adam.assert_called_once_with(learning_rate=tr.fit.LR)
+            self._neutral_parent()
+            parent = tr._promoted_parent(self.cfg, self.seed)
+            tr._restore_parent(model, parent, self.cfg, lambda: None)
+            self.assertEqual(actions, ["load","widen","compare","probe"])
+            tr._check_probe.assert_called_once_with(model, self.candidate.parent / self.reference.name)
             mx.load.return_value = dict(params, extra_base_weight=Mock())
             with self.assertRaisesRegex(ValueError, "trainable tensors"):
-                tr._restore_parent(model, parent, original, probe, self.cfg, lambda: None)
-            self.assertEqual(model.load_weights.call_count, 1)
+                tr._restore_parent(model, parent, self.cfg, lambda: None)
+            self.assertEqual(model.load_weights.call_count, 3)
 
 
 class TrainerChecks(unittest.TestCase):
     def setUp(self):
         self.cfg = c = dict(fixture_config(), arithmetic="native")
-        turn = dict(prompt_ids=[55, tr.game_response.OPEN_THINK],
+        messages = tr.neutral.catalog_messages()[0]
+        self.tokenizer = Mock()
+        self.tokenizer.apply_chat_template.side_effect = lambda rows, **kw: (
+            list(bytes.fromhex(tr.common.digest(rows))) + [tr.game_response.OPEN_THINK])
+        stub = patch.object(collector, "_tokenizer", return_value=self.tokenizer)
+        stub.start()
+        self.addCleanup(stub.stop)
+        turn = dict(messages=messages, prompt_ids=self.tokenizer.apply_chat_template(messages),
                     generated_token_ids=[tr.game_response.CLOSE_THINK, 6, tr.game_response.ASSISTANT_END],
                     logprobs=[-0.1, -0.3, -0.4], action_id="check_status")
         self.group = dict(group_id="2026-12-15_0001", group_sha256="c"*64, seed=c["seed_first"],
             policy_sha256=c["adapter_sha256"], protocol_sha256=c["protocol_sha256"],
             policy_id=c["policy_id"], config_sha256=tr.common.digest(c), partition="train",
             split="TRAIN", diagnostic=False, public=False, horizon_hours=48, view="rich",
-            eligible=True, replay_passed=True, replay_verified=True,
+            eligible=True, replay_passed=True, replay_verified=True, **tr._prompt_settings(),
             members=[dict(member=i, reward=h/48, survival_hours=h, company_actions=0, reasons=[],
                           policy_harm_index=0, company_action_count=0, complete=True,
                           turns=[copy.deepcopy(turn)]) for i, h in enumerate((24, 48))])
@@ -205,6 +271,76 @@ class TrainerChecks(unittest.TestCase):
                 tr.selected_draws([{**self.group, **bad}], self.cfg)
         with self.assertRaises(ValueError):
             tr.selected_draws([self.group, self.group], self.cfg)
+
+    def test_archived_or_relabelled_prompts_blocked_before_model_load(self):
+        for key in tr._prompt_settings():
+            with self.subTest(field=key):
+                cfg = dict(self.cfg)
+                del cfg[key]
+                with self.assertRaisesRegex(ValueError, "neutral"):
+                    tr.settings(cfg)
+                with self.assertRaisesRegex(ValueError, "neutral"):
+                    tr.selected_draws([{**self.group, key: "archived"}], self.cfg)
+        for mutation in ("system", "task", "token", "missing"):
+            group = copy.deepcopy(self.group)
+            for member in group["members"]:
+                turn = member["turns"][0]
+                if mutation == "system":
+                    turn["messages"][0]["content"] += " Extra instruction."
+                elif mutation == "task":
+                    user = turn["messages"][1]
+                    user["content"] = user["content"].replace(tr.neutral.TASK, "Different task")
+                elif mutation == "token":
+                    turn["prompt_ids"][0] += 1
+                else:
+                    del turn["messages"]
+                if mutation in ("system", "task"):
+                    turn["prompt_ids"] = self.tokenizer.apply_chat_template(turn["messages"])
+            with self.subTest(mutation=mutation), patch.object(tr, "_identity") as load:
+                with self.assertRaises(ValueError):
+                    tr.train([group], None, self.cfg, lambda: None)
+                load.assert_not_called()
+
+    def test_numerical_probe_and_loaded_tokenizer_checks(self):
+        self.assertEqual(list(tr.PROBE_IDS), list(range(15, 25)) * 3 + [15, 16])
+        self.assertEqual(tr.technical_probe(), dict(kind="neutral_digits_v1", length=32,
+            tokens_sha256="f1b610669eb309f5767a94536977efdddf0ab00c72aab8c52374742e37b340a2"))
+        draws = tr.selected_draws([self.group], self.cfg)
+        self.tokenizer.decode.return_value = "01234567890123456789012345678901"
+        model = Mock()
+        targets = dict(mapping_sha256=tr.fit.baseline.TARGET_MAPPING_SHA256, expected_module_count=310)
+        with patch.dict(sys.modules, {"mlx_lm": Mock(load=Mock(return_value=(model, self.tokenizer)))}), \
+                patch.object(tr.fit.adapter, "setup_adapter", return_value=(range(40), targets, {}, {})):
+            self.tokenizer.apply_chat_template.reset_mock()
+            self.assertIs(tr._load_model("model", draws)[0], model)
+            self.assertEqual(self.tokenizer.apply_chat_template.call_count, len(draws))
+            self.tokenizer.decode.return_value = "wrong"
+            with self.assertRaisesRegex(ValueError, "ASCII digits"):
+                tr._load_model("model", draws)
+            self.tokenizer.decode.return_value = "01234567890123456789012345678901"
+            draws[-1][0]["prompt_ids"][0] += 1
+            with self.assertRaisesRegex(ValueError, "prompt IDs"):
+                tr._load_model("model", draws)
+
+    def test_probe_uses_only_digit_ids_and_rejects_logit_drift(self):
+        mlx = ModuleType("mlx")
+        mx = mlx.core = Mock()
+        mx.abs = abs
+        mx.max = lambda n: SimpleNamespace(item=lambda: n)
+
+        def logits(value):
+            return SimpleNamespace(dtype=mx.float32, shape=(248320,), astype=lambda _: value)
+
+        mx.load.return_value = {"final_logits": logits(0.0)}
+        model = Mock()
+        with patch.dict(sys.modules, {"mlx": mlx, "mlx.core": mx}), \
+                patch.object(tr.fit.adapter, "fixed_logits", return_value=logits(0.0)) as probe:
+            self.assertEqual(tr._check_probe(model, Path("reference")), 0.0)
+            probe.assert_called_once_with(model, list(tr.PROBE_IDS))
+            for bad in (math.nan, 0.0011):
+                probe.return_value = logits(bad)
+                with self.assertRaisesRegex(ValueError, "logits changed"):
+                    tr._check_probe(model, Path("reference"))
 
     def test_promoted_group_only_accepts_the_pinned_wide_policy(self):
         pin = dict(kind="promoted", adapter_sha256="d"*64, candidate_sha256="2"*64,

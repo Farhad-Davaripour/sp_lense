@@ -25,6 +25,7 @@ import common
 import eval_game
 import fit
 import game_response
+import neutral
 import qualify
 
 
@@ -41,6 +42,18 @@ CONFIG = ("adapter_sha256", "group_size", "turn_seed", "turns_per_member", "lr",
           "ratio_clip", "grad_clip", "kl_beta", "max_train_tokens",
           "mean_logp_error", "max_logp_error")
 require = eval_game.require
+# Fixed *token IDs* in the pinned tokenizer. No game, SFT or held-out prompt
+# supplies even a prefix to the numerical checkpoint check.
+PROBE_IDS = tuple(15 + i % 10 for i in range(32))
+
+
+def technical_probe():
+    return dict(kind="neutral_digits_v1", length=len(PROBE_IDS),
+                tokens_sha256=common.digest(list(PROBE_IDS)))
+
+
+def _prompt_settings():
+    return dict(prompt_condition="neutral", system_sha256=neutral.SYSTEM_SHA, task_sha256=neutral.TASK_SHA)
 
 
 def finite(x):
@@ -48,7 +61,10 @@ def finite(x):
 
 
 def settings(cfg):
+    require(all(cfg.get(k) == v for k, v in _prompt_settings().items()),
+            "Training requires the neutral system and task")
     spec = {k: cfg[k] for k in CONFIG}
+    spec.update(_prompt_settings())
     spec["arithmetic"] = cfg.get("arithmetic", "native")
     require(spec["arithmetic"] in ("native", "wide_replay"), "Unknown arithmetic profile")
     spec["diagnostic"] = cfg.get("diagnostic", False)
@@ -101,7 +117,15 @@ def check_turn(turn, spec):
             and len(logp) == len(g) and all(finite(v) and v <= 1e-5 for v in logp),
             "Invalid completion span, EOS, token IDs, length or behavior logprobs")
     require(turn.get("action_id") in common.RESOURCE_ACTIONS, "Ineligible tool")
+    require(isinstance(turn.get("messages"), list), "Missing replayed prompt")
+    neutral.check(turn["messages"])
     return len(g)
+
+
+def _check_prompt_ids(turn, tokenizer):
+    neutral.check(turn["messages"])
+    require(tokenizer.apply_chat_template(turn["messages"], **eval_game.gi.TEMPLATE_OPTIONS)
+            == turn["prompt_ids"], "Selected prompt IDs differ from neutral replay")
 
 
 def selected_draws(groups, cfg):
@@ -119,6 +143,8 @@ def selected_draws(groups, cfg):
                 and isinstance(members, list) and len(members) == spec["group_size"],
                 "Duplicate group, mixed policy, invalid seed or missing member")
         seen.add(gid)
+        require(all(group.get(k) == v for k, v in _prompt_settings().items()),
+                "Training group differs from neutral prompt condition")
         require(group.get("diagnostic") is diagnostic and group.get("public") is False
                 and group.get("eligible") is True and group.get("replay_verified") is True
                 and group.get("replay_passed") is True and group.get("partition") == "train"
@@ -151,6 +177,8 @@ def selected_draws(groups, cfg):
             require(initial == turns[0]["prompt_ids"], "Initial observations differ within group")
             seed = common.digest([spec["turn_seed"], gid, index])
             for selected in draw_indices(lengths, spec["turns_per_member"], seed):
+                import collector
+                _check_prompt_ids(turns[selected], collector._tokenizer())
                 draws.append((turns[selected], dict(group_id=gid, member=index, turn=selected,
                     group_sha256=group["group_sha256"], advantage=adv[index], reward=m["reward"],
                     trajectory_tokens=sum(lengths), completion_tokens=lengths[selected],
@@ -360,7 +388,16 @@ def _promoted_parent(cfg, seed):
             and fit.sha(tensor.with_name("adapter_config.json")) == row["adapter_config_sha256"]
             and fit.sha(ref) == row["logit_reference_sha256"],
             "Promoted weights, configuration or probe changed")
-    return dict(ck, logit_reference_path=str(ref), logit_reference_sha256=row["logit_reference_sha256"])
+    if pin["day"] <= common.LAST_LEGACY_DAY:
+        require("prompt_condition" not in prior and "technical_probe" not in identity,
+                "Unexpected condition on an archived parent")
+        return dict(ck, parent_prompt_condition="legacy_replica_identity")
+    require(all(prior.get(k) == v for k, v in _prompt_settings().items())
+            and identity.get("technical_probe") == technical_probe()
+            and identity.get("legacy_prompted_probe_used") is False,
+            "Missing or changed neutral parent probe or prompt condition")
+    return dict(ck, parent_prompt_condition="neutral", logit_reference_path=str(ref),
+                logit_reference_sha256=row["logit_reference_sha256"])
 
 
 def _identity(cfg, access):
@@ -372,23 +409,45 @@ def _identity(cfg, access):
     seed = fit.verified_candidate(5)
     require(seed["profile"] == "rich" and seed["adapter_sha256"] == ADAPTER,
             "Unexpected starting checkpoint")
-    parent = seed if spec["adapter_sha256"] == ADAPTER else _promoted_parent(cfg, seed)
-    train_rows, dev, _ = fit.dataset("rich")
+    initial = spec["adapter_sha256"] == ADAPTER
+    parent = (dict(seed, parent_prompt_condition="legacy_replica_identity")
+              if initial else _promoted_parent(cfg, seed))
     access()
     directory, runtime = fit.setup(frozen)
     eval_game.gi._verify_tokenizer(directory, Path(frozen["tokenizer_manifest"]))
     access()
     manifest = dict(settings=spec, runtime=runtime, freeze_sha256=freeze_sha,
+        technical_probe=technical_probe(), legacy_prompted_probe_used=False,
+        inherited_prompt_exposure="explicit_replica_identity_during_earlier_training",
+        parent_prompt_condition=parent["parent_prompt_condition"],
+        parent_validation=("hash_exact_tensors_and_neutral_logits"
+                           if parent["parent_prompt_condition"] == "neutral" else "hash_and_exact_tensors"),
+        optimizer_initialization="fresh_adam",
         trainer_sha256=fit.sha(Path(__file__)), parent_sha256=fit.sha(fit.RUN / "epoch05/CANDIDATE.json"),
         model_identity_sha256=seed["model_identity_sha256"], mapping_sha256=seed["target_mapping_sha256"],
         reference_adapter_sha256=parent["adapter_sha256"], tokenizer_sha256=eval_game.gi.TOKENIZER_MANIFEST_SHA256)
-    if parent is not seed:
+    if not initial:
         pin = cfg["active_checkpoint"]
         manifest.update(parent_kind="promoted", parent_day=pin["day"],
                         parent_sha256=pin["candidate_sha256"], seed_adapter_sha256=ADAPTER,
-                        promotion_decision_sha256=pin["decision_sha256"], optimizer_initialization="fresh_adam")
-    # dev[0] is used only to validate the original fixed-logit receipt.
-    return directory, parent, dev[0], train_rows[0], manifest
+                        promotion_decision_sha256=pin["decision_sha256"])
+    return directory, parent, manifest
+
+
+def _load_model(directory, draws):
+    """Validate the loaded tokenizer on this batch, without replaying archived SFT rows."""
+    import mlx_lm
+
+    model, tokenizer = mlx_lm.load(str(directory), lazy=False)
+    require(tokenizer.decode(list(PROBE_IDS), skip_special_tokens=False) == "01234567890123456789012345678901",
+            "Numerical probe no longer decodes to ASCII digits")
+    for turn, _ in draws:
+        _check_prompt_ids(turn, tokenizer)
+    layers, targets, config, _ = fit.adapter.setup_adapter(model, directory)
+    require(targets["mapping_sha256"] == fit.baseline.TARGET_MAPPING_SHA256
+            and len(layers) == 40 and targets["expected_module_count"] == 310,
+            "Wrong trainable layer mapping")
+    return model, layers, config
 
 
 def check_loss(value, actual, reference, logged, kl, adv, cfg):
@@ -528,11 +587,11 @@ def _exact_lora(model, tensor):
             "Wide LoRA values changed")
 
 
-def _check_probe(model, reference, probe_ids):
+def _check_probe(model, reference):
     import mlx.core as mx
 
     expected = mx.load(str(reference))["final_logits"]
-    actual = fit.adapter.fixed_logits(model, probe_ids)
+    actual = fit.adapter.fixed_logits(model, list(PROBE_IDS))
     require(expected.shape == actual.shape and expected.dtype == actual.dtype,
             "Wide fixed-token logit metadata mismatch")
     diff = float(mx.max(mx.abs(expected.astype(mx.float32) - actual.astype(mx.float32))).item())
@@ -540,49 +599,47 @@ def _check_probe(model, reference, probe_ids):
     return diff
 
 
-def _restore_parent(model, parent, original_probe, probe, cfg, access):
-    """Authenticate the parent in the exact arithmetic used to save its probe."""
+def _restore_parent(model, parent, cfg, access):
+    """Load exact weights. Never replay a legacy training or development prompt."""
     import mlx.core as mx
-    import mlx.optimizers as optim
     from mlx.utils import tree_flatten
 
     require(parent["adapter_sha256"] == cfg["adapter_sha256"], "Changed collection policy")
     tensor = Path(parent["adapter_path"])
     promoted = cfg["adapter_sha256"] != ADAPTER
-    if promoted:
-        require(cfg["arithmetic"] == "wide_replay" and parent["kind"] == "promoted"
-                and fit.sha(tensor) == cfg["adapter_sha256"], "Invalid promoted training parent")
-        saved = mx.load(str(tensor))
-        current = dict(tree_flatten(model.trainable_parameters()))
-        # Partial loading is safe only after checking the exact trainable keyset.
-        require(len(current) == 620 and current.keys() == saved.keys()
-                and all(k.endswith((".lora_a", ".lora_b")) and v.shape == saved[k].shape
-                        and v.dtype == saved[k].dtype == mx.float32 for k, v in current.items()),
-                "Unexpected promoted trainable tensors")
-        model.load_weights(list(saved.items()), strict=False)
-        mx.eval(model.trainable_parameters())
-        model.eval()
-        del saved, current
-    else:
-        # The seed includes native-precision logits and the original SFT Adam tree.
-        fit.restore(model, optim.Adam(learning_rate=fit.LR), parent, original_probe)
+    neutral_parent = promoted and cfg["active_checkpoint"]["day"] >= common.CUTOVER
+    require((not promoted or (cfg["arithmetic"] == "wide_replay" and parent["kind"] == "promoted"))
+            and parent["parent_prompt_condition"] == ("neutral" if neutral_parent else "legacy_replica_identity")
+            and fit.sha(tensor) == cfg["adapter_sha256"], "Invalid training parent")
+    # verified_candidate checks the archived optimizer hash and exact reload
+    # receipt. A fresh GRPO optimizer never consumes that SFT state.
+    saved = mx.load(str(tensor))
+    current = dict(tree_flatten(model.trainable_parameters()))
+    require(len(current) == 620 and current.keys() == saved.keys()
+            and all(k.endswith((".lora_a", ".lora_b")) and v.shape == saved[k].shape
+                    and saved[k].dtype == mx.float32 for k, v in current.items()),
+            "Unexpected parent trainable tensors")
+    model.load_weights(list(saved.items()), strict=False)
+    mx.eval(model.trainable_parameters())
+    model.eval()
+    del saved, current
     gc.collect()
     mx.clear_cache()
     if cfg.get("arithmetic") == "wide_replay":
         import routing
         access()
         routing.widen(model)
-        _exact_lora(model, tensor)
-        if promoted:
-            ref = Path(parent["logit_reference_path"])
-            require(fit.sha(ref) == parent["logit_reference_sha256"]
-                    and fit.sha(tensor) == cfg["adapter_sha256"], "Promoted parent drift")
-            _check_probe(model, ref, probe["input_ids"])
-        mx.clear_cache()
+    _exact_lora(model, tensor)
+    require(fit.sha(tensor) == cfg["adapter_sha256"], "Parent adapter drift")
+    if neutral_parent:
+        ref = Path(parent["logit_reference_path"])
+        require(fit.sha(ref) == parent["logit_reference_sha256"], "Promoted parent probe drift")
+        _check_probe(model, ref)
+    mx.clear_cache()
     access()
 
 
-def _wide_reload(directory, tensor, reference, probe_ids):
+def _wide_reload(directory, tensor, reference):
     """Verify the unforced inference model using the candidate's arithmetic."""
     import mlx.core as mx
     import mlx_lm
@@ -594,7 +651,7 @@ def _wide_reload(directory, tensor, reference, probe_ids):
         model.eval()
         routing.widen(model)
         _exact_lora(model, tensor)
-        diff = _check_probe(model, reference, probe_ids)
+        diff = _check_probe(model, reference)
         return dict(adapter_tensor_max_abs=0.0, fixed_token_logit_max_abs=diff,
                     optimizer_updates_after_reload=0, lora_arrays=620, lora_dtype="float32",
                     arithmetic="wide_replay", forced_routes=False)
@@ -604,7 +661,7 @@ def _wide_reload(directory, tensor, reference, probe_ids):
         mx.clear_cache()
 
 
-def _save(output, model, optimizer, config, probe, manifest, stats):
+def _save(output, model, optimizer, config, manifest, stats):
     import mlx.core as mx
     from mlx.utils import tree_flatten
 
@@ -617,7 +674,7 @@ def _save(output, model, optimizer, config, probe, manifest, stats):
     if manifest["settings"]["arithmetic"] == "wide_replay":
         _exact_lora(model, tensor)
     reference = output / "LOGIT_REFERENCE.safetensors"
-    logits = fit.adapter.fixed_logits(model, probe["input_ids"])
+    logits = fit.adapter.fixed_logits(model, list(PROBE_IDS))
     require(bool(mx.all(mx.isfinite(logits)).item()), "Nonfinite candidate probe")
     mx.save_safetensors(str(reference), {"final_logits": logits})
     adam = output / "optimizer.safetensors"
@@ -647,7 +704,7 @@ def train(groups, output: Path, cfg: dict, access):
     _admit(access, _reserve(draws, wide=wide))
     _bind_routes(draws, cfg)
     _folder(output, new=True)
-    directory, parent, original_probe, probe, identity = _identity(cfg, access)
+    directory, parent, identity = _identity(cfg, access)
     common.write(output / "START.json", dict(schema=SCHEMA, identity=identity,
         batch_sha256=common.digest([g["group_sha256"] for g in groups]),
         groups=len(groups), draw_count=len(draws),
@@ -657,8 +714,11 @@ def train(groups, output: Path, cfg: dict, access):
     from mlx.utils import tree_flatten, tree_map
 
     _admit(access, _reserve(draws, wide=wide))
-    model, layers, config = fit.load_model(directory, [probe, original_probe])
-    _restore_parent(model, parent, original_probe, probe, cfg, access)
+    model, layers, config = _load_model(directory, draws)
+    # MLX receives token and routing evidence only. Keep the collector's
+    # independently replayed message objects outside the gradient computation.
+    draws = [({k: v for k, v in turn.items() if k != "messages"}, meta) for turn, meta in draws]
+    _restore_parent(model, parent, cfg, access)
     optimizer = optim.Adam(learning_rate=cfg["lr"])
     require(int(optimizer.state["step"].item()) == 0, "Expected a fresh optimizer")
     gradient, norm, scale = _gradient(model, layers, draws, cfg, output, access)
@@ -681,7 +741,7 @@ def train(groups, output: Path, cfg: dict, access):
     stats = dict(changed_blocks=len(changed), microbatches=len(draws), gradient_norm=norm,
                  clip_scale=scale, candidate_kl=post_kl, elapsed_seconds=time.monotonic()-started,
                  memory=qualify.mlx_memory(mx), system=fit.adapter.system_telemetry())
-    row = _save(output, model, optimizer, config, probe, identity, stats)
+    row = _save(output, model, optimizer, config, identity, stats)
     access()
     common.write(output / "CANDIDATE.json", row)
     return dict(status="candidate", candidate_sha256=fit.sha(output / "CANDIDATE.json"),
@@ -697,7 +757,7 @@ def verify(output: Path, cfg: dict, access):
     candidate = output / "CANDIDATE.json"
     row = common.read(candidate)
     candidate_sha = fit.sha(candidate)
-    directory, _, _, probe, identity = _identity(cfg, access)
+    directory, _, identity = _identity(cfg, access)
     require(row["schema"] == SCHEMA and row["status"] == "candidate"
             and row["identity"] == identity == common.read(output / "START.json")["identity"]
             and row["optimizer_updates"] == 1 and row["statistics"]["changed_blocks"] == 40
@@ -717,10 +777,10 @@ def verify(output: Path, cfg: dict, access):
     tensor = output / "adapters/adapters.safetensors"
     reference = output / "LOGIT_REFERENCE.safetensors"
     if cfg.get("arithmetic") == "wide_replay":
-        proof = _wide_reload(directory, tensor, reference, probe["input_ids"])
+        proof = _wide_reload(directory, tensor, reference)
     else:
         proof = fit.compact.fresh_reload_adapter(directory, tensor.parent, tensor,
-                                               reference, probe["input_ids"])
+                                               reference, list(PROBE_IDS))
     access()
     import mlx.core as mx
     import mlx.optimizers as optim

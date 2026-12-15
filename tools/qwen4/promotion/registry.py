@@ -98,6 +98,18 @@ def candidate(day, parent=None):
     ident=row["identity"]
     settings=ident["settings"]
     cfg=read(root/"jobs/train/START.json")["config"]
+    if day>=c.CUTOVER:
+        import neutral
+        import trainer
+        require(all(settings.get(k)==cfg.get(k)==v for k,v in (
+                    ("prompt_condition","neutral"),("system_sha256",neutral.SYSTEM_SHA),
+                    ("task_sha256",neutral.TASK_SHA)))
+                and ident.get("legacy_prompted_probe_used") is False
+                and ident.get("technical_probe")==trainer.technical_probe(),
+                "Only neutral collection and training inputs qualify after the cutoff")
+    else:
+        require(day==c.LAST_LEGACY_DAY and key=="e95aa786711081c2da753e8889cd27a27604ba40e9ebdfdcac69eee276ee260b",
+                "Unapproved historical adapter")
     require(cfg["day"]==settings["day"]==day and cfg["diagnostic"] is settings["diagnostic"] is False
             and settings["adapter_sha256"]==ident["reference_adapter_sha256"]==cfg["adapter_sha256"]
             and settings["policy_id"]==cfg["policy_id"]
@@ -159,7 +171,10 @@ def resolve(pin):
     report=c.RUN/"comparisons"/day/"DECISION.json"
     _artifact(report,pin["decision_sha256"])
     d=read(report)
-    require(d["decision"]["status"]=="promoted" and not d["decision"]["reasons"]
+    import neutral
+    require(d.get("prompt_condition")=="neutral" and d.get("system_sha256")==neutral.SYSTEM_SHA
+            and d.get("task_sha256")==neutral.TASK_SHA
+            and d["decision"]["status"]=="promoted" and not d["decision"]["reasons"]
             and d["day"]==day and d["candidate_sha256"]==pin["candidate_sha256"]
             and d["candidate_adapter_sha256"]==pin["adapter_sha256"],"Wrong promotion proof")
     verified=candidate(day,d["parent"])

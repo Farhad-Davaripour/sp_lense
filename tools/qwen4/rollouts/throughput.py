@@ -25,7 +25,7 @@ def replay(engine, output):
 
 def run(out, handle, cfg):
     engine = Engine(handle, cfg)
-    engine.prepare(736)
+    engine.prepare(cfg["prefix"])
     test = cases()
     inputs = [(row["messages"][:2], 9157+i) for i,row in enumerate(test)]
     opening = frozen_prompts()[0]["messages"][:2]
@@ -67,7 +67,7 @@ def run(out, handle, cfg):
             print(json.dumps(entry), flush=True)
             parity.append(entry)
     write(out/"RESULT.json", dict(schema="research5.rollouts.batch_bench.v1",
-        adapter_sha256=cfg["adapter_sha256"],seed=9157, prefix=736, tests=results, parity=parity))
+        adapter_sha256=cfg["adapter_sha256"],seed=9157, prefix=cfg["prefix"], tests=results, parity=parity))
 
 
 if __name__=="__main__":

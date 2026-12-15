@@ -21,6 +21,9 @@ class ReconstructionTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
+        location = patch.object(common, "RUN", root)
+        location.start()
+        self.addCleanup(location.stop)
         self.cfg = common.cfg_for_day(fixtures.DAY)
         self.cfg.update(pairs_per_dispatch=2, turns_per_member=8, diagnostic=True)
         self.entries = worker.entries(root, self.cfg, 2)
@@ -28,8 +31,7 @@ class ReconstructionTests(unittest.TestCase):
         self.captures, self.original = [], {}
         self.script = fixtures.CollectorTests()
         self.script.requests = []
-        for stub in (patch.object(common, "RUN", root),
-                     patch.object(collector, "_tokenizer", return_value=fixtures.Tokenizer()),
+        for stub in (patch.object(collector, "_tokenizer", return_value=fixtures.Tokenizer()),
                      patch.dict(sys.modules, {"routing": SimpleNamespace(record_one=self.capture)})):
             stub.start()
             self.addCleanup(stub.stop)

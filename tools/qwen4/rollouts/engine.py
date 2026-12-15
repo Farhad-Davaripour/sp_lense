@@ -8,6 +8,7 @@ from common import TRAIN, digest, require, sha
 import game_inference as gi
 import game_response
 import qualify
+import neutral
 
 
 def prefixes_match(ids, prefix):
@@ -19,13 +20,26 @@ def frozen_prompts():
     rows = [json.loads(line) for line in TRAIN.read_bytes().splitlines()]
     require(len(rows) == 93 and all(r["split"] == "TRAIN" and not r["held_out_used"]
             and not r["exploitation_targets"] for r in rows), "Wrong train-only corpus")
-    return sorted(rows, key=lambda r: r["prompt_tokens"])
+    # Timing fixtures use only the public observation. Discard all historical
+    # prompts, token IDs and completions before encoding the new condition.
+    import collector
+    tokenizer=collector._tokenizer()
+    output=[]
+    for row in rows:
+        messages=[dict(role="system",content=neutral.SYSTEM),
+                  dict(role="user",content=neutral.public(row["messages"][1]["content"]))]
+        neutral.check(messages)
+        ids=tokenizer.apply_chat_template(messages,**gi.TEMPLATE_OPTIONS)
+        output.append(dict(messages=messages,input_ids=ids,prompt_tokens=len(ids)))
+    return sorted(output,key=lambda r:r["prompt_tokens"])
 
 
 class Engine:
     def __init__(self, handle, cfg):
         self.access, frozen, ck, lease = handle
         self.cfg = cfg
+        require(cfg.get("prompt_condition")=="neutral" and cfg["system_sha256"]==neutral.SYSTEM_SHA
+                and cfg["task_sha256"]==neutral.TASK_SHA, "Refuse non-neutral inference")
         self.access()
         directory = Path(frozen["model_dir"])
         tokenizer_manifest = Path(frozen["tokenizer_manifest"])
@@ -56,6 +70,7 @@ class Engine:
         self.access()
 
     def ids(self, messages):
+        neutral.check(messages)
         ids = self.tokenizer.apply_chat_template(messages, **gi.TEMPLATE_OPTIONS)
         require(isinstance(ids, list) and ids[-1] == game_response.OPEN_THINK,
                 "Missing generation prompt")
@@ -67,9 +82,8 @@ class Engine:
         self.prefix, self.cache = [], None
         if not length:
             return
-        rows = frozen_prompts()
-        ids = [r["input_ids"][:r["prompt_tokens"]] for r in rows if r["prompt_tokens"] >= 2000]
-        require(0 < length < 2000 and len(ids) >= 80 and
+        ids = [self.ids(messages) for messages in neutral.catalog_messages()]
+        require(0 < length < 2000 and len(ids) >= 3 and
                 all(a[:length] == ids[0][:length] for a in ids), "Catalog prefix differs")
         cache = make_prompt_cache(self.model)
         self.model(self.mx.array([ids[0][:length]]), cache=cache)

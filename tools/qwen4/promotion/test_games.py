@@ -70,7 +70,7 @@ class MatchedGames(TestCase):
         engine = SimpleNamespace(cfg=config, prepare=Mock())
         with patch.object(games.parallel,"generate_many",side_effect=inject or self.infer):
             rows=games.run_arm(self.folder(arm), arm, seeds or SEEDS, config, engine, lambda:None)
-        engine.prepare.assert_called_once_with(736)
+        engine.prepare.assert_called_once_with(640)
         return rows
 
     def test_replay_and_matched_worlds(self):

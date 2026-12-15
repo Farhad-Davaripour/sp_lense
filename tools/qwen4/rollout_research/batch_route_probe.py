@@ -120,6 +120,7 @@ def run(out, cfg, handle, include_qsa):
 
 
 if __name__=="__main__":
+    moe.sample_draws()  # Refuse archived prompts before claiming the device.
     ap=argparse.ArgumentParser()
     ap.add_argument("--qsa",action="store_true")
     args=ap.parse_args()

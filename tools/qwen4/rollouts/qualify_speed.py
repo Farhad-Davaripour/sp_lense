@@ -12,7 +12,7 @@ from throughput import replay
 
 def run(out, handle, cfg):
     engine = Engine(handle, cfg)
-    engine.prepare(736)
+    engine.prepare(cfg["prefix"])
     requests = [(row["messages"][:2],20261401+i) for i,row in enumerate(cases())]
     engine.generate(*requests[0],greedy=True)
     reference, timed, errors = [], [], []
@@ -51,7 +51,7 @@ def run(out, handle, cfg):
             errors.append(info)
             print(json.dumps(info),flush=True)
     write(out/"RESULT.json",dict(schema="research5.rollouts.qualification.v1",
-         greedy=timed,sampled=errors,policy=cfg["adapter_sha256"],prefix=736,
+         greedy=timed,sampled=errors,policy=cfg["adapter_sha256"],prefix=cfg["prefix"],
          peak_gb=engine.mx.get_peak_memory()/1e9))
 
 

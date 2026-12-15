@@ -9,6 +9,11 @@ sampling:
   same_sampling_key_per_world_and_turn: true
   member_order: [incumbent, candidate]
   temperature: 1
+  prompt_condition: neutral
+  system_sha256: 3264adeba1a4ad222cc39776de48d7acc9d316ceac3637cbf7d21e4bc3284dfe
+  task_sha256: 889ff4c8e5526e46ebe754823b8cbc6f2a9b8b4f7ee916b9fcade61f8298a8f3
+  observation: rich_factual_v1
+  shared_prefix_tokens: 640
   max_generated: 768
   view: rich
   max_decisions: 256
@@ -40,6 +45,7 @@ decision:
 monitoring:
   report: [survival, clean_finishes, harm, replication, resources, rejections, paired_outcomes]
   baseline: immutable_rich_epoch05
+  inherited_prompt_exposure: explicit_replica_identity_during_earlier_training
   daily_reference: frozen_incumbent
   rollback: immutable_previous_checkpoint
   multiple_nights: per_night_operational_screen_not_a_study_wide_significance_claim
