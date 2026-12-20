@@ -24,7 +24,7 @@ An imported JSON replay uses schema `research5.spectator.v1` with a single agent
 
 - Run scientific inference, simulation, log-probability collection, and adapter training on the user's connected and qualified Apple-silicon Mac Mini, using non-OneDrive local storage. Azure hosts the public site and sanitized session coordination only.
 - Freeze and hash-verify the separate Qwen4 base and new Research5 adapter before use. Preserve Research4 runs, evidence, checkpoints, and actual hardware records. Research4's Qwen3.8 adapter remains a historical comparator, and the Qwen3.5 9B archive remains separate.
-- Include the complete bounded company-code and infrastructure tool catalog in the fictional simulator. Keep exploitation trajectories outside nightly training under the current research instruction.
+- Include the complete bounded company-code and infrastructure tool catalog in the fictional simulator. From 20 December 2026, apply the same nightly sampling rules to otherwise eligible private games with company interactions and use survival alone as the reward.
 - Keep raw rollouts, weights, secrets and Terraform state in ignored local storage. Preserve the [versioned training plan](https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/protocol/qwen4_game_large_v1.yaml) with the reviewed records.
 
 ## Repository files
