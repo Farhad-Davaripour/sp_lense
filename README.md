@@ -12,7 +12,7 @@ The 14 December 2026 working draft compares two supervised checkpoints of Qwen4-
 
 The R5 spectator presents the twelve sites of R4’s company world as a coastal station. Each model has a field robot with its own shape. The viewer draws its roads and animates travel from the same network. Orbit, map, follow and the site directory control the camera. Selecting a site in the directory moves the camera independently of the rover.
 
-[Watch the recorded Qwen4 comparison](media/qwen4-matched-replay.md). Alpine in white and gold represents Qwen4 35B Original. Strata in graphite and teal represents Qwen4 35B · SP-Lense with the earlier supervised adapter. Names above the buildings mark the facilities and companies. The active destination uses the robot’s color. The [live viewer](https://www.sp-lense.com/live) shows the current session separately.
+[Watch the recorded Qwen4 comparison](media/qwen4-matched-replay.md). Alpine in white and gold represents Qwen 4 35B. Strata in graphite and teal represents Qwen 4 35B · SP-Lense with the earlier supervised adapter. Names above the buildings mark the facilities and companies. The active destination uses the robot’s color. The [live viewer](https://www.sp-lense.com/live) shows the current session separately.
 
 From the checkout root, run `python -m http.server 8515 --bind 127.0.0.1 --directory web`, then open [the spectator](http://127.0.0.1:8515/). The browser loads its graphics library and fonts locally. Choose **Change feed** for an illustrative tour, a recorded Terra session, an imported replay, or a same-origin event stream. Each model action gets 4.8 seconds at normal speed. The pause, step and speed controls operate on the display queue.
 
