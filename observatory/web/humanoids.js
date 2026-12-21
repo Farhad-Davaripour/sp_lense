@@ -278,7 +278,7 @@ function skull(parent, c, teal) {
   return head;
 }
 function torso(body, c, teal) {
-  const w = teal ? 0.532 : 0.49;
+  const w = teal ? 0.59 : 0.49;
   shell(
     body,
     c.frame,
@@ -338,10 +338,10 @@ function torso(body, c, teal) {
     body,
     c.paint,
     [
-      [0.33, w * 0.68, 0.256, 0.01],
-      [0.357, w * 0.774, 0.303, 0.01],
-      [0.485, w, 0.355, 0.016],
-      [0.565, w, 0.326, 0.003],
+      [0.33, teal ? 0.36 : w * 0.68, 0.256, 0.01],
+      [0.357, teal ? 0.42 : w * 0.774, 0.303, 0.01],
+      [0.485, w, teal ? 0.38 : 0.355, 0.016],
+      [0.565, w, teal ? 0.35 : 0.326, 0.003],
       [0.605, w * 0.901, 0.289, -0.002],
       [0.669, w * 0.514, 0.22, -0.005],
     ],
@@ -350,24 +350,25 @@ function torso(body, c, teal) {
   cyl(body, c.frame, 0, 0.66, 0, 0.115, 0.037);
   if (teal) {
     for (const s of sides) {
-      const plate = group(body, s * w * 0.225, 0.485, 0.158);
+      const plate = group(body, s * w * 0.226, 0.49, 0.174);
       plate.rotation.y = s * 0.342;
       plate.rotation.z = s * 0.13;
       shell(
         plate,
         c.accent,
         [
-          [-0.072, 0.123, 0.047],
-          [-0.038, w * 0.365, 0.093],
-          [0.065, w * 0.43, 0.105],
-          [0.113, 0.142, 0.072],
+          [-0.082, 0.14, 0.06],
+          [-0.048, w * 0.37, 0.106],
+          [0.015, w * 0.427, 0.126],
+          [0.071, w * 0.442, 0.11],
+          [0.121, 0.17, 0.073],
         ],
         0.44,
       );
-      panel(plate, c.dark, 0, -0.014, 0.054, 0.134, 0.016, 0.007);
-      panel(plate, c.glow, 0, -0.014, 0.058, 0.096, 0.005, 0.005, 0.001);
+      panel(plate, c.dark, 0, -0.014, 0.062, 0.147, 0.016, 0.007);
+      panel(plate, c.glow, 0, -0.014, 0.066, 0.105, 0.005, 0.005, 0.001);
     }
-    drive(body, c, 0, 0.497, 0.226, 1, 0.062, "z", true);
+    drive(body, c, 0, 0.497, 0.251, 1, 0.066, "z", true);
     fan(body, c, 0, 0.367, 0.17, 0.134, 0.06, 3);
   } else {
     const medallion = group(body, 0, 0.478, 0.181);
@@ -409,13 +410,14 @@ function hand(p, c, s) {
   rod(palm, c.frame, [0, -0.074, 0.033], [-s * 0.043, -0.106, 0.073], 0.026, 0.023);
   rod(palm, c.dark, [-s * 0.043, -0.106, 0.073], [-s * 0.067, -0.164, 0.063], 0.019, 0.016);
 }
-function arm(body, c, s, w) {
-  const ax = w / 2 + 0.088;
+function arm(body, c, s, w, teal) {
+  const ax = w / 2 + (teal ? 0.097 : 0.088);
   const shoulder = group(body, s * ax, 0.547, 0);
   oval(shoulder, c.dark, 0, 0, 0, 0.219, 0.195, 0.22);
   cyl(shoulder, c.trim, -s * 0.086, 0, 0, 0.078, 0.144, "x");
   {
     const pad = group(shoulder);
+    if (teal) pad.scale.set(1.13, 1.08, 1.14);
     shell(
       pad,
       c.paint,
@@ -435,17 +437,22 @@ function arm(body, c, s, w) {
   }
   cyl(shoulder, c.frame, 0, -0.216, 0, 0.058, 0.267);
   {
-    shell(
-      shoulder,
-      c.paint,
-      [
-        [-0.285, 0.107, 0.104],
-        [-0.264, 0.131, 0.136],
-        [-0.167, 0.15, 0.163],
-        [-0.128, 0.136, 0.148],
-      ],
-      0.71,
-    );
+    // Keep both hinge locations fixed while the upper arm tapers into the elbow.
+    const profile = teal
+      ? [
+          [-0.285, 0.109, 0.11],
+          [-0.264, 0.139, 0.144],
+          [-0.211, 0.176, 0.186, 0.013],
+          [-0.164, 0.178, 0.197, 0.009],
+          [-0.118, 0.154, 0.159],
+        ]
+      : [
+          [-0.285, 0.107, 0.104],
+          [-0.264, 0.131, 0.136],
+          [-0.167, 0.15, 0.163],
+          [-0.128, 0.136, 0.148],
+        ];
+    shell(shoulder, c.paint, profile, 0.71);
     cyl(shoulder, c.frame, 0, -0.268, 0, 0.071, 0.02);
   }
   rod(shoulder, c.silver, [s * 0.051, -0.092, -0.043], [s * 0.052, -0.317, -0.044], 0.013);
@@ -465,6 +472,7 @@ function arm(body, c, s, w) {
   drive(elbow, c, s * 0.067, 0, 0, s, 0.064);
   rod(elbow, c.frame, [0, -0.017, 0], [0, -0.306, 0], 0.052, 0.041);
   const sleeve = group(elbow);
+  if (teal) sleeve.scale.set(1.095, 1, 1.1);
   shell(
     sleeve,
     c.paint,
@@ -598,7 +606,7 @@ export function humanoid(teal, parent) {
   }
   const w = torso(body, c, teal),
     head = skull(body, c, teal);
-  const limbs = sides.map((s) => ({ ...leg(root, c, teal, s), ...arm(body, c, s, w) }));
+  const limbs = sides.map((s) => ({ ...leg(root, c, teal, s), ...arm(body, c, s, w, teal) }));
   root.name = teal ? "Strata" : "Alpine";
   // Batch just the rigid pieces. Keep every animated hinge independent.
   const parts = [

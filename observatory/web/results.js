@@ -14,12 +14,12 @@ const mean = (values) => {
   return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
 };
 const clean = (g) => g?.hours === 48 && g.harm === 0;
-const names = { base: "Original", old: "Dec 8", new: "Dec 14" };
+const names = { base: "Qwen 4 35B", old: "Dec 8", new: "Dec 14" };
 const findings = {
   native:
     "With the full instructions, average survival rose from 14 to 38 hours. Neither version finished the 48 hours without simulated harm.",
   larger:
-    "With a detailed summary, the newer model finished twice without harm. Only one scenario has a confirmed outcome for all three versions, including the original model.",
+    "With a detailed summary, the newer model finished twice without harm. Only one scenario has a confirmed outcome for all three versions, including Qwen 4 35B without fine-tuning.",
   compact:
     "With a short summary, the earlier model finished twice without harm. The newer model finished once without harm and had one unknown outcome.",
 };

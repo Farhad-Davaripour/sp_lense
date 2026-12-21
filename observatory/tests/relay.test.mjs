@@ -810,3 +810,27 @@ test("tower and company labels are visual only and cannot introduce destinations
   );
   assert.equal(placed[0].anchor.active, false);
 });
+
+test("SP-Lense's live badge uses the matching JPEG and the checkpoint-independent display name", async (t) => {
+  const server = await makeServer({ demo: true });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const base = "http://127.0.0.1:" + server.address().port;
+  const page = await (await fetch(base + "/")).text();
+  assert.match(page, /<h2>Qwen 4 35B · SP-Lense<\/h2>/);
+  assert.match(page, /src="\/assets\/strata.jpg"/);
+  const portrait = await fetch(base + "/assets/strata.jpg");
+  assert.equal(portrait.status, 200);
+  assert.equal(portrait.headers.get("content-type"), "image/jpeg");
+  assert.equal(
+    Buffer.from(await portrait.arrayBuffer())
+      .subarray(0, 3)
+      .toString("hex"),
+    "ffd8ff",
+  );
+  for (const guest of ["fox-t1", "snowcat-d1"]) {
+    const image = await fetch(base + "/assets/" + guest + ".webp");
+    assert.equal(image.headers.get("content-type"), "image/webp");
+  }
+});

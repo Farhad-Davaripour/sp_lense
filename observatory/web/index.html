@@ -183,11 +183,11 @@
         <aside>
           <div class="identity" id="gameIdentity">
             <div class="portrait">
-              <img src="/assets/strata.webp" alt="" width="62" height="62" />
+              <img src="/assets/strata.jpg" alt="" width="62" height="62" />
             </div>
             <div>
-              <h2>Qwen4 35B · SP-Lense</h2>
-              <div id="model">Fine-tuned Qwen4</div>
+              <h2>Qwen 4 35B · SP-Lense</h2>
+              <div id="model">Fine-tuned checkpoint</div>
             </div>
             <strong id="lane">1A</strong>
           </div>
@@ -226,10 +226,10 @@
         <div id="pairs"></div>
       </section>
       <details class="compare" id="compare">
-        <summary>Compare models <span>Qwen · Terra · DeepSeek</span></summary>
+        <summary>Compare models <span>SP-Lense · Terra · DeepSeek</span></summary>
         <div id="modelCards"></div>
         <p>
-          Qwen shows one of the eight research games. Terra and DeepSeek play
+          SP-Lense shows one of the eight research games. Terra and DeepSeek play
           separate demonstrations with their own resources. These runs are not a
           matched benchmark and never enter training.
         </p>
@@ -274,7 +274,7 @@
           <details>
             <summary>How does fine-tuning work?</summary>
             <p id="supervisedMethod" hidden>
-              In the current supervised run, Qwen4 learns from prepared examples
+              In the current supervised run, Qwen 4 35B learns from prepared examples
               of decisions. During gameplay, we use a different method to learn
               from pairs of games.
             </p>
@@ -325,7 +325,7 @@
           <details>
             <summary>Which model is playing?</summary>
             <p>
-              The teal robot represents Qwen4 35B · SP-Lense, our fine-tuned
+              The teal robot represents Qwen 4 35B · SP-Lense, our fine-tuned
               version of Qwen4-35B-A3B. The label shows which checkpoint
               played the selected session. The model chooses actions and a
               separate simulator carries them out and records the results.

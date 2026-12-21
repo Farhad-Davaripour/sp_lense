@@ -37,6 +37,7 @@ FILES = (
     "software-view.js",
     "assets/atlas-q3.webp",
     "assets/strata.webp",
+    "assets/strata.jpg",
     "assets/fox-t1.webp",
     "assets/snowcat-d1.webp",
     "assets/terrain/rock-color.webp",
@@ -67,7 +68,7 @@ def main():
             if path.is_symlink() or not path.is_file():
                 raise ValueError("Missing or linked asset: " + name)
             data = path.read_bytes()
-            if path.suffix not in (".woff2", ".webp"):
+            if path.suffix not in (".woff2", ".webp", ".jpg"):
                 data = data.replace(b"\r\n", b"\n")
             f = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
             f.external_attr = 0o100644 << 16

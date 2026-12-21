@@ -61,9 +61,9 @@ let viewer,
 let researchLane = 0,
   followEdge = true;
 const profiles = [
-  ["Qwen", "Qwen4 35B · SP-Lense", "strata", "Fine-tuned Qwen4"],
-  ["Terra", "Fox", "fox-t1", "GPT-6.1 Terra"],
-  ["DeepSeek", "Snowcat", "snowcat-d1", "DeepSeek Flash"],
+  ["Qwen", "Qwen 4 35B · SP-Lense", "strata.jpg", "Fine-tuned checkpoint"],
+  ["Terra", "Fox", "fox-t1.webp", "GPT-6.1 Terra"],
+  ["DeepSeek", "Snowcat", "snowcat-d1.webp", "DeepSeek Flash"],
 ];
 const profile = () => profiles[chosen < 8 ? 0 : chosen - 7];
 // All eight research lanes use the adapter-equipped rig. The archived
@@ -82,7 +82,7 @@ function updateCards() {
     const g = laneAt(i),
       a = g?.events.at(-1),
       item = $("modelCards").children[j];
-    const name = profiles[j][0];
+    const name = j === 0 ? "SP-Lense" : profiles[j][0];
     const live =
       realNow() && g?.state === "running" && (j === 0 || stored.guests?.online);
     item.disabled = !a;
@@ -265,9 +265,9 @@ const stateCopy = {
   training:
     "A new model version is being trained using paired games. Any game shown below is a replay.",
   supervised_training:
-    "Qwen4 is learning from prepared examples of decisions. This training run produces no new game scores.",
+    "Qwen 4 35B is learning from prepared examples of decisions. This training run produces no new game scores.",
   supervised_verifying:
-    "We’re checking that the saved version of Qwen4 loads correctly and gives the expected outputs. Gameplay performance is evaluated separately.",
+    "We’re checking that the saved version of Qwen 4 35B loads correctly and gives the expected outputs. Gameplay performance is evaluated separately.",
   awaiting_verification:
     "Training has finished. The next step is to load the saved version and check that it gives the expected outputs.",
   verifying:
@@ -382,8 +382,8 @@ function status() {
   $("lane").textContent = chosen < 8 ? "Game " + laneName(chosen) : "Guest";
   setCheckpoint();
   const img = document.querySelector(".portrait img");
-  if (!img.src.endsWith(profile()[2] + ".webp"))
-    img.src = "/assets/" + profile()[2] + ".webp";
+  const portrait = "/assets/" + profile()[2];
+  if (img.getAttribute("src") !== portrait) img.src = portrait;
   document.querySelector(".identity h2").textContent = profile()[1];
   $("gameIdentity").classList.toggle("sp-model", chosen < 8);
   $("compare").hidden = demo() || pausedForTraining;
