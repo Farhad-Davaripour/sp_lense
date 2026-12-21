@@ -1387,3 +1387,106 @@ dialog::backdrop {
   .bar .brand b { font-size: 17px; }
   .bar .home-link { font-size: 13px; }
 }
+
+/* Screen-aligned island names. The 3D canvas still handles every gesture. */
+#landmarks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  container-type: inline-size;
+}
+#landmarks .site-connectors {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.site-tag {
+  position:absolute;
+  top:0;
+  left:0;
+  width:max-content;
+  display:flex;
+  align-items:center;
+  gap:5px;
+  white-space:nowrap;
+  background: #0d2829ed;
+  color: #f5fbf6;
+  font: 600 clamp(13px,1.7cqw,16px)/1.2 Space,Arial,sans-serif;
+  letter-spacing:-.012em;
+  padding:5px 9px;
+  border:1px solid #e0f1e385;
+  border-radius:7px;
+  box-shadow: 0 1px 5px #051e2438;
+  visibility:hidden;
+}
+.site-tag .destination-pin {
+  display:none;
+  width:13px;
+  height:16px;
+  fill:currentColor;
+  stroke:none;
+}
+.site-tag[data-active="true"] {
+  background:var(--lime);
+  border-color:#284532;
+  color:#0b271e;
+  font-weight:700;
+  box-shadow:0 1px 7px #09231f5e;
+}
+.site-tag[data-active="true"] .destination-pin {display:block}
+.connector .outline { stroke:#effdf4d1; stroke-width:3.5 }
+.connector .stem { stroke:#123537; stroke-width:1.5 }
+.connector .anchor { fill:#f5fff6; stroke:#0a2e2d; stroke-width:1.7 }
+.connector[data-active="true"] .outline {stroke:#193e33;stroke-width:4.5}
+.connector[data-active="true"] .stem {stroke:var(--lime);stroke-width:2.5}
+.connector[data-active="true"] .anchor {fill:var(--lime);stroke:#193e33;stroke-width:2}
+#field[data-camera="follow"] .site-tag { font-size:clamp(14px,1.85cqw,17px) }
+@container (max-width: 615px) {
+  .site-tag { font-size:12.5px;padding:4px 7px;border-radius:6px; }
+  #field[data-camera="follow"] .site-tag {font-size:13px}
+}
+@media (max-width: 575px) {
+  #viewer:not(:fullscreen):not(.enlarged) #field:not([data-camera="follow"]) {min-height:504px}
+}
+
+#landmarks[data-located] ~ #bubble span { display:none }
+#field:not([data-camera="follow"]) #bubble {
+  padding:7px 12px;
+  border-radius:8px;
+  max-width:calc(100% - 88px);
+}
+#field:not([data-camera="follow"]) #bubble strong { font-size:14px }
+#field:not([data-camera="follow"]) #bubble::after {display:none}
+@container (max-width: 500px) {
+  .site-tag { max-width:98px; white-space:normal; text-wrap:balance; line-height:1.12; text-align:center; justify-content:center; padding:4px 6px; }
+  .site-tag[data-active="true"] { max-width:112px }
+  .site-tag .destination-pin {flex:none}
+  #field:not([data-camera="follow"]) .site-tag {
+    font-size:clamp(12px,3.8cqw,13px);max-width:min(102px,calc(33.33cqw - 13px));padding:4px;line-height:1.06;
+  }
+  #field:not([data-camera="follow"]) .site-tag[data-active="true"] {max-width:min(116px,calc(33.33cqw + 1px));gap:3px}
+  #field:not([data-camera="follow"]) .site-tag .destination-pin {width:10px;height:13px}
+
+}
+@media (max-width:575px) {
+  #viewer:not(:fullscreen):not(.enlarged) #field[data-camera="follow"] {min-height:394px}
+}
+
+.identity.sp-model {gap:10px}
+.identity.sp-model h2 {
+  font-size:18px;
+  line-height:1.2;
+  letter-spacing:-.4px;
+  text-wrap:balance;
+}
+.identity.sp-model #model {font-size:13px}
+.identity.sp-model img {width:100%;height:100%;object-fit:cover}
+.identity.sp-model .portrait {background:#bdd5d7}
+@media(max-width:395px){
+  .identity.sp-model .portrait {width:48px;height:48px}
+  .identity.sp-model #lane {padding:4px;font-size:12px}
+  .identity.sp-model h2{font-size:16px}
+}

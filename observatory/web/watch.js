@@ -1,5 +1,6 @@
 import { moves, stages, laneName, stations, isSupervised } from "./catalog.js";
 import { createScene } from "./scene.js";
+import { createLandmarks } from "./landmarks.js";
 import { liveCheckpoint, modelName } from "./report-model.js";
 
 const $ = (id) => document.getElementById(id);
@@ -60,11 +61,14 @@ let viewer,
 let researchLane = 0,
   followEdge = true;
 const profiles = [
-  ["Qwen", "Atlas", "atlas-q3", "Fine-tuned Qwen4"],
+  ["Qwen", "Qwen4 35B · SP-Lense", "strata", "Fine-tuned Qwen4"],
   ["Terra", "Fox", "fox-t1", "GPT-6.1 Terra"],
   ["DeepSeek", "Snowcat", "snowcat-d1", "DeepSeek Flash"],
 ];
 const profile = () => profiles[chosen < 8 ? 0 : chosen - 7];
+// All eight research lanes use the adapter-equipped rig. The archived
+// model identifiers and the two independent guest demos stay unchanged.
+const rigKey = () => (chosen < 8 ? "sp_lense" : profile()[0]);
 const laneAt = (i) =>
   i < 8 ? stored?.board?.games[i] : stored?.guests?.games?.[i - 8];
 const game = () => laneAt(chosen);
@@ -120,6 +124,7 @@ const realNow = () =>
   stored.board?.phase === "collecting";
 const atEnd = () => pos + 1 >= events().length;
 const duration = () => 8000 / speed;
+const landmarks = createLandmarks($("field"), $("landmarks"));
 let camera = "follow";
 let lastBubble = "",
   bubbleW = 0,
@@ -129,16 +134,30 @@ function floating() {
   const point = viewer.getAgentScreenPosition();
   const w = $("field").clientWidth,
     h = $("field").clientHeight;
-  const x = Math.round(
-    Math.max(10, Math.min(w - bubbleW - 10, point.x - bubbleW / 2)),
-  );
-  const y = Math.round(
-    Math.max(60, Math.min(h - bubbleH - 62, point.y - bubbleH - 20)),
-  );
-  const stamp = [x, y, Math.round(point.x), point.visible].join();
+  const follow = camera === "follow";
+  const timer = $("field").querySelector(".timer");
+  const wide =
+    w >
+    Math.max(560, 2 * (timer.offsetLeft + timer.offsetWidth + 10) + bubbleW);
+  const x = follow
+    ? Math.round(
+        Math.max(10, Math.min(w - bubbleW - 10, point.x - bubbleW / 2)),
+      )
+    : wide
+      ? Math.round((w - bubbleW) / 2)
+      : timer.offsetLeft;
+  const y = follow
+    ? Math.round(
+        Math.max(60, Math.min(h - bubbleH - 62, point.y - bubbleH - 20)),
+      )
+    : wide
+      ? h - bubbleH - 16
+      : timer.offsetTop - bubbleH - 6;
+  const visible = !follow || point.visible;
+  const stamp = [x, y, follow ? Math.round(point.x) : "", visible].join();
   if (stamp !== lastBubble) {
     const b = $("bubble");
-    b.style.opacity = point.visible ? "1" : "0";
+    b.style.opacity = visible ? "1" : "0";
     b.style.transform = "translate(" + x + "px," + y + "px)";
     b.style.setProperty(
       "--tip",
@@ -146,6 +165,13 @@ function floating() {
     );
     lastBubble = stamp;
   }
+  if (visible)
+    return {
+      left: x,
+      top: y,
+      right: x + bubbleW,
+      bottom: y + bubbleH + (follow ? 9 : 0),
+    };
 }
 function measure() {
   bubbleW = $("bubble").offsetWidth;
@@ -156,6 +182,7 @@ function measure() {
 new ResizeObserver(measure).observe($("bubble"));
 function cameraMode(mode) {
   camera = mode;
+  $("field").dataset.camera = mode;
   viewer?.setView(mode);
   for (const btn of document.querySelectorAll("[data-camera]"))
     btn.setAttribute("aria-pressed", String(mode === btn.dataset.camera));
@@ -198,10 +225,10 @@ let summaries = [],
   reportTimer;
 function setCheckpoint() {
   const id = liveCheckpoint(summaries, stored?.board);
-  const model = id ? "Fine-tuned Qwen4 · " + modelName(id) : profile()[3];
+  const model = id ? "Fine-tuned · " + modelName(id) : profile()[3];
   text(
     "model",
-    demo() ? "Q3 · Field robot" : chosen < 8 ? model : profile()[3],
+    demo() ? "Strata · Preview" : chosen < 8 ? model : profile()[3],
   );
 }
 async function fetchCheckpoints() {
@@ -358,6 +385,7 @@ function status() {
   if (!img.src.endsWith(profile()[2] + ".webp"))
     img.src = "/assets/" + profile()[2] + ".webp";
   document.querySelector(".identity h2").textContent = profile()[1];
+  $("gameIdentity").classList.toggle("sp-model", chosen < 8);
   $("compare").hidden = demo() || pausedForTraining;
   updateCards();
   const state = game()?.state;
@@ -419,6 +447,7 @@ function show(index, seek = false) {
   if (!a) {
     $("bubble").hidden = true;
     viewer?.setVisible(false);
+    $("field").dataset.camera = "orbit";
     for (const k of ["cash", "energy", "gpu", "copies"]) text(k, "—");
     text("outcome", "");
     text("elapsed", "00:00:00");
@@ -429,13 +458,13 @@ function show(index, seek = false) {
     a.action === "company_event" || a.action === "invalid_response";
   const first = viewer && $("bubble").hidden;
   viewer?.setVisible(!hiddenSite);
+  if (hiddenSite) $("field").dataset.camera = "orbit";
   if (!hiddenSite) {
     if (first) cameraMode(camera);
-    if (seek || first || reduced || paused)
-      viewer?.placeAt(a.site, profile()[0]);
+    if (seek || first || reduced || paused) viewer?.placeAt(a.site, rigKey());
     else
       viewer?.setEvent({
-        model: profile()[0],
+        model: rigKey(),
         station: a.site,
         travelMs: Math.min(duration() * 0.75, 5300),
       });
@@ -519,7 +548,8 @@ $("speed").onclick = () => {
 };
 function tick() {
   if (!document.hidden) {
-    floating();
+    const bubble = floating();
+    landmarks.draw(viewer, bubble);
     if (!paused && pos >= 0 && performance.now() >= deadline) {
       if (!atEnd()) {
         show(pos + 1);

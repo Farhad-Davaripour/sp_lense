@@ -671,3 +671,142 @@ test("Alberta dates and times use UTC minus six across midnight", () => {
   assert.equal(localDate(Date.UTC(2026, 11, 21, 5, 59)), "2026-12-20");
   assert.equal(clockText(Date.UTC(2026, 11, 21, 6)), "Dec 21 · 12:00 am");
 });
+
+import { layoutLandmarks } from "../web/landmarks.js";
+import { SITES } from "../../web/world.js";
+function labelFixture(id, x, y, w, h, active = false) {
+  return {
+    id,
+    x,
+    y,
+    w,
+    h,
+    active,
+    left: x - 9,
+    right: x + 9,
+    top: y - 5,
+    bottom: y + 14,
+  };
+}
+function clearLabels(placed, keep, width, height) {
+  for (const [i, r] of placed.entries()) {
+    assert.ok(
+      r.left >= 0 && r.top >= 0 && r.right <= width && r.bottom <= height,
+      r.anchor.id,
+    );
+    assert.ok(
+      [r.foot, r.anchor, ...(r.bends || [])].every(
+        (p) => Number.isFinite(p.x) && Number.isFinite(p.y),
+      ),
+    );
+    for (const b of [...keep, ...placed.slice(i + 1)]) {
+      assert.ok(
+        r.right <= b.left ||
+          r.left >= b.right ||
+          r.top >= b.bottom ||
+          r.bottom <= b.top,
+        r.anchor.id,
+      );
+    }
+  }
+}
+test("all 12 locations fit around controls and the rover at phone and desktop widths", () => {
+  for (const [width, height] of [
+    [279, 504],
+    [330, 504],
+    [360, 504],
+    [816, 412],
+    [1450, 820],
+  ]) {
+    const small = width < 500,
+      cx = width / 2,
+      cy = height / 2;
+    const controls = [
+      { left: 8, top: 8, right: small ? 204 : 247, bottom: 47 },
+      { left: width - 47, top: 8, right: width - 8, bottom: 47 },
+      {
+        left: width - 48,
+        right: width - 8,
+        top: height - 88,
+        bottom: height - 8,
+      },
+      {
+        left: 8,
+        right: small ? 192 : 200,
+        top: height - 82,
+        bottom: height - 8,
+      },
+      { left: cx - 14, top: cy - 18, right: cx + 14, bottom: cy + 18 },
+    ];
+    for (let focus = -1; focus < 12; focus++) {
+      const w = small ? Math.min(98, Math.floor(width / 3) - 14) : 125,
+        h = small ? 36 : 29;
+      const sites = Object.keys(SITES).map((id, i) =>
+        labelFixture(
+          id,
+          cx + (i < 7 ? i - 3 : i - 9) * (small ? 32 : 51),
+          cy + (i < 7 ? -58 : 52) + (i % 2) * 6,
+          w + (i === focus ? 13 : 0),
+          h,
+          i === focus,
+        ),
+      );
+      const placed = layoutLandmarks(
+        sites,
+        width,
+        height,
+        controls,
+        new Map(),
+        "top",
+      );
+      assert.equal(
+        placed.length,
+        12,
+        String(width) + "px, destination " + focus,
+      );
+      assert.deepEqual(
+        placed.filter((r) => r.anchor.active).map((r) => r.anchor.id),
+        focus === -1 ? [] : [sites[focus].id],
+      );
+      clearLabels(placed, controls, width, height);
+    }
+  }
+});
+test("close-up names remain readable through motion without covering a caption or the character", () => {
+  const obstacles = [
+    { left: 270, top: 109, right: 455, bottom: 164 },
+    { left: 312, top: 170, right: 398, bottom: 286 },
+  ];
+  let prev = new Map();
+  for (let i = 0; i < 21; i++) {
+    const sites = [
+      labelFixture("market", 219 + i * 11, 125, 155, 30, true),
+      labelFixture("juniper_retail", 180 + i, 128, 111, 28),
+    ];
+    const placed = layoutLandmarks(sites, 720, 410, obstacles, prev);
+    clearLabels(placed, obstacles, 720, 410);
+    assert.ok(placed.some((r) => r.anchor.active));
+    prev = new Map(placed.map((r) => [r.anchor.id, r]));
+  }
+  const exposed = labelFixture("region_west", 206, 213, 155, 31, true);
+  assert.ok(layoutLandmarks([exposed], 720, 410, [])[0].bottom < exposed.top);
+});
+test("tower and company labels are visual only and cannot introduce destinations into a signed board", async () => {
+  const { stations } = await import("../web/catalog.js");
+  assert.equal(Object.keys(stations).length, 7);
+  for (const id of [
+    ...Object.keys(SITES).filter((k) => SITES[k].category === "Companies"),
+    "relay_tower",
+  ]) {
+    const board = session();
+    board.games[0].events[0].site = id;
+    assert.throws(() => validate(board));
+  }
+  const placed = layoutLandmarks(
+    [labelFixture("harbor_press", 202, 100, 111, 28)],
+    410,
+    304,
+    [],
+  );
+  assert.equal(placed[0].anchor.active, false);
+});

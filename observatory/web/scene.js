@@ -1,4 +1,5 @@
 import { makeAgents } from "./crew.js";
+import { humanoid } from "./humanoids.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoadTraveler } from "./roads.js";
@@ -608,14 +609,17 @@ export function createScene(
     const base = islandSurfaceY(x, z) - 0.012;
     group.position.set(x, base, z);
     world.add(group);
-    const label = makeLabel(
-      site.name.toUpperCase(),
-      site.category.toUpperCase(),
-    );
-    label.position.set(x, base + bounds.max.y + 0.46, z);
-    label.scale.set(2.1, 0.59, 1);
-    label.visible = false;
-    world.add(label);
+    // Keep the original sprite for the offline film composer. Interactive
+    // views place text in CSS pixels, independent of zoom and viewing angle.
+    const label = manual
+      ? makeLabel(site.name.toUpperCase(), site.category.toUpperCase())
+      : null;
+    if (label) {
+      label.position.set(x, base + bounds.max.y + 0.46, z);
+      label.scale.set(2.1, 0.59, 1);
+      label.visible = false;
+      world.add(label);
+    }
     outposts[id] = { group, label, bounds };
     siteCenters[id] = group.position.clone();
   }
@@ -674,8 +678,17 @@ export function createScene(
   }
 
   const traveler = new RoadTraveler(ROAD_GRAPH, { startStation: "depot" });
-  const agents = makeAgents(world);
-  agents.models.qwen.scale.setScalar(0.82);
+  const agents = makeAgents(
+    world,
+    manual
+      ? {}
+      : {
+          qwen: (parent) => humanoid(false, parent),
+          sp_lense: (parent) => humanoid(true, parent),
+        },
+  );
+  agents.models.qwen.scale.setScalar(manual ? 0.82 : 0.94);
+  if (!manual) agents.models.sp_lense.scale.setScalar(0.94);
   agents.root.position.set(
     ROAD_GRAPH.vertices.depot.x,
     GROUND_Y + 0.101,
@@ -765,6 +778,7 @@ export function createScene(
   }
 
   function showDestination() {
+    if (!manual) return;
     for (const [key, site] of Object.entries(outposts))
       site.label.visible =
         !focusedSite && view !== "follow" && key === activeStation;
@@ -1046,6 +1060,18 @@ export function createScene(
     setView("orbit");
   }
 
+  function renderIsland() {
+    // Keep overview rooftops visible when the camera backs away to fit a
+    // narrow screen. The follow camera retains the original fog distances.
+    const distance =
+      manual || view === "follow"
+        ? 0
+        : camera.position.distanceTo(controls.target);
+    scene.fog.near = Math.max(29, distance - 4);
+    scene.fog.far = scene.fog.near + 36;
+    renderer.render(scene, camera);
+  }
+
   function updateAndRender(dt) {
     if (disposed) return;
     try {
@@ -1083,7 +1109,8 @@ export function createScene(
         lastPosition.z - agents.root.position.z,
       );
       gaitTime += stepDistance;
-      animation.pose(sceneTime, gaitTime, moving && dt ? stepDistance / dt : 0);
+      const stride = manual ? gaitTime : gaitTime / animation.root.scale.y;
+      animation.pose(sceneTime, stride, moving && dt ? stepDistance / dt : 0);
       agents.root.position.y = GROUND_Y + 0.101;
       if (view === "follow") {
         const frame = frameApproach(),
@@ -1094,7 +1121,7 @@ export function createScene(
       } else {
         controls.update();
       }
-      renderer.render(scene, camera);
+      renderIsland();
     } catch (error) {
       if (!reportedError) {
         reportedError = true;
@@ -1115,7 +1142,7 @@ export function createScene(
     if (disposed) return;
     try {
       if (view !== "follow") controls.update();
-      renderer.render(scene, camera);
+      renderIsland();
     } catch (error) {
       if (!reportedError) {
         reportedError = true;
@@ -1133,11 +1160,7 @@ export function createScene(
   }
 
   const projectedCorner = new THREE.Vector3();
-  function getDestinationScreenBounds() {
-    const site = outposts[focusedSite ?? activeStation];
-    if (disposed || !site) return null;
-    const { min, max } = site.bounds;
-    const rect = canvas.getBoundingClientRect();
+  function screenBounds({ min, max }, position, rect) {
     const bounds = {
       left: Infinity,
       right: -Infinity,
@@ -1147,7 +1170,7 @@ export function createScene(
     for (const x of [min.x, max.x])
       for (const y of [min.y, max.y])
         for (const z of [min.z, max.z]) {
-          projectedCorner.set(x, y, z).add(site.group.position).project(camera);
+          projectedCorner.set(x, y, z).add(position).project(camera);
           if (projectedCorner.z < -1 || projectedCorner.z > 1) continue;
           const px = (projectedCorner.x + 1) * rect.width * 0.5,
             py = (1 - projectedCorner.y) * rect.height * 0.5;
@@ -1157,6 +1180,106 @@ export function createScene(
           bounds.bottom = Math.max(py, bounds.bottom);
         }
     return Number.isFinite(bounds.left) ? bounds : null;
+  }
+
+  function getDestinationScreenBounds() {
+    const site = outposts[focusedSite ?? activeStation];
+    if (disposed || !site) return null;
+    return screenBounds(
+      site.bounds,
+      site.group.position,
+      canvas.getBoundingClientRect(),
+    );
+  }
+
+  // Only fixed public landmark metadata is used here. If the game event has
+  // no public destination, setVisible(false) also clears its marker.
+  const botBounds = new THREE.Box3();
+  // The relay tower is a visual landmark only. It never enters the road graph,
+  // simulator inventory or public list of destinations.
+  const landmarks = [
+    ...Object.entries(outposts).map(([id, site]) => ({
+      id,
+      name: SITES[id].name,
+      group: site.group,
+      bounds: site.bounds,
+    })),
+    {
+      id: "relay_tower",
+      name: "Relay tower",
+      group: dish.parent,
+      bounds: new THREE.Box3(
+        new THREE.Vector3(-0.68, 3.8, -0.68),
+        new THREE.Vector3(0.68, 5.62, 0.68),
+      ),
+    },
+  ];
+  function getLandmarkFrame(rect) {
+    if (disposed) return null;
+    camera.updateMatrixWorld();
+    const sites = [];
+    for (const site of landmarks) {
+      const { id } = site;
+      const pos = site.group.position;
+      const box = screenBounds(site.bounds, pos, rect);
+      if (!box) continue;
+      const left = Math.max(0, box.left),
+        right = Math.min(rect.width, box.right);
+      const top = Math.max(0, box.top),
+        bottom = Math.min(rect.height, box.bottom);
+      if (right - left < 4 || bottom - top < 4) continue;
+      // Avoid naming a building from a sliver at the edge of a close-up.
+      if (
+        id !== activeStation &&
+        (right - left < 0.27 * (box.right - box.left) ||
+          bottom - top < 0.3 * (box.bottom - box.top))
+      )
+        continue;
+      const { min, max } = site.bounds;
+      const roof = projectedCorner
+        .set((min.x + max.x) / 2, max.y, (min.z + max.z) / 2)
+        .add(pos)
+        .project(camera);
+      const x = THREE.MathUtils.clamp(
+        ((roof.x + 1) * rect.width) / 2,
+        left,
+        right,
+      );
+      const y = THREE.MathUtils.clamp(
+        ((1 - roof.y) * rect.height) / 2,
+        top,
+        bottom,
+      );
+      sites.push({
+        id,
+        name: site.name,
+        x,
+        y,
+        left,
+        right,
+        top,
+        bottom,
+        active: agents.root.visible && id === activeStation,
+      });
+    }
+    let agent = null;
+    if (agents.root.visible) {
+      const scale = agents.models[agents.active].scale.y;
+      const height = agents.animations[agents.active].headHeight * scale;
+      const radius =
+        (agents.active === "qwen" || agents.active === "sp_lense"
+          ? 0.69
+          : 1.1) * scale;
+      botBounds.min.set(-radius, 0, -radius);
+      botBounds.max.set(radius, height + 0.12, radius);
+      agent = screenBounds(botBounds, agents.root.position, rect);
+    }
+    return {
+      sites,
+      agent,
+      view,
+      station: agents.root.visible ? activeStation : null,
+    };
   }
 
   function getAgentScreenPosition() {
@@ -1201,6 +1324,7 @@ export function createScene(
           : [object.material]) {
           materials.add(mat);
           if (mat.map) textures.add(mat.map);
+          if (mat.envMap) textures.add(mat.envMap);
           if (mat.normalMap) textures.add(mat.normalMap);
           if (mat.envMap) textures.add(mat.envMap);
         }
@@ -1247,6 +1371,7 @@ export function createScene(
     zoomBy,
     resetView,
     getAgentScreenPosition,
+    getLandmarkFrame,
     getDestinationScreenBounds,
     renderNow,
     renderFrame,

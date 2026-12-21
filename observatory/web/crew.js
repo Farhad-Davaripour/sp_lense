@@ -601,12 +601,12 @@ export function robot(id, parent) {
   bot.pose(0, 0, 0);
   return bot;
 }
-export function makeAgents(parent) {
+export function makeAgents(parent, rigs = {}) {
   const root = group(parent),
     models = {},
     animations = {};
   for (const id of Object.keys(IDENTITIES)) {
-    const rig = robot(id, root);
+    const rig = rigs[id] ? rigs[id](root) : robot(id, root);
     models[id] = rig.root;
     animations[id] = rig;
     rig.root.visible = id === "terra";
