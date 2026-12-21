@@ -1475,18 +1475,36 @@ dialog::backdrop {
   #viewer:not(:fullscreen):not(.enlarged) #field[data-camera="follow"] {min-height:394px}
 }
 
-.identity.sp-model {gap:10px}
-.identity.sp-model h2 {
-  font-size:18px;
-  line-height:1.2;
-  letter-spacing:-.4px;
-  text-wrap:balance;
+.identity.sp-model {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) max-content;
+  column-gap: 9px;
+  row-gap: 3px;
 }
-.identity.sp-model #model {font-size:13px}
+.identity.sp-model > div:not(.portrait) {display:contents}
+.identity.sp-model h2 {
+  grid-column: 2 / -1;
+  font-size: 18px;
+  line-height: 1.2;
+  letter-spacing: -.4px;
+  text-wrap: balance;
+  align-self: end;
+}
+.identity.sp-model #model {
+  grid-column: 2;
+  font-size: 13px;
+  line-height: 1.35;
+  text-wrap: balance;
+  margin-top: 0;
+}
+.identity.sp-model #lane {
+  grid-column: 3;
+  padding: 2px 5px;
+  font-size: 12px;
+}
 .identity.sp-model img {width:100%;height:100%;object-fit:cover}
-.identity.sp-model .portrait {background:#bdd5d7}
+.identity.sp-model .portrait {grid-row:1 / 3;background:#bdd5d7}
 @media(max-width:395px){
   .identity.sp-model .portrait {width:48px;height:48px}
-  .identity.sp-model #lane {padding:4px;font-size:12px}
-  .identity.sp-model h2{font-size:16px}
+  .identity.sp-model h2 {font-size:16px}
 }
