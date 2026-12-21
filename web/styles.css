@@ -270,7 +270,7 @@ main {
 .stage {
   isolation: isolate;
   position: relative;
-  min-height: 360px;
+  min-height: clamp(490px, 42vw, 630px);
   flex: 1;
   overflow: hidden;
   background: #b2c6c5;
@@ -289,6 +289,10 @@ main {
   display: block;
   outline-offset: -3px;
   touch-action: none;
+}
+.stage .landmark-labels {
+  z-index: 1;
+  pointer-events: none;
 }
 .stage:after {
   content: "";
@@ -558,6 +562,12 @@ main {
   font-weight: 550;
   letter-spacing: -1.4px;
   margin: 0;
+}
+.agent-name h2.long-label {
+  font-size: clamp(18px, 1.6vw, 23px);
+  letter-spacing: -0.6px;
+  line-height: 1.16;
+  text-wrap: balance;
 }
 .unit-id {
   font-size: 10px;
@@ -866,7 +876,7 @@ dialog p {
     grid-template-columns: 1fr;
   }
   .stage {
-    min-height: clamp(270px, 75vw, 400px);
+    min-height: clamp(505px, 72svh, 600px);
   }
   .portrait {
     height: 190px;
@@ -890,6 +900,16 @@ dialog p {
   .transport {
     padding: 9px;
   }
+  .transport-state {
+    min-width: 0;
+    flex: 1;
+  }
+  .meter {
+    display: none;
+  }
+  .camera-switch button {
+    gap: 2px;
+  }
   .row {
     padding: 10px;
     grid-template-columns: 49px 22px 1fr 32px;
@@ -908,6 +928,12 @@ dialog p {
   .timeline {
     margin-top: 12px;
   }
+}
+@media (max-width: 380px) {
+  .camera-switch svg { display: none; }
+  .zoom button { width: 29px; }
+  .stage-bottom { gap: 4px; }
+  .agent-name h2 { font-size: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -948,6 +974,13 @@ dialog p {
   display: block;
   font-size: 12px;
   line-height: 1.28;
+}
+.rover-bubble.overview {
+  max-width: min(330px, calc(100% - 30px));
+  width: max-content;
+}
+.rover-bubble.overview::after {
+  display: none;
 }
 .rover-bubble:after {
   content: "";
@@ -1046,7 +1079,7 @@ dialog p {
     padding: 6px 8px;
   }
   .rover-bubble {
-    max-width: 150px;
+    max-width: min(210px, 63%);
   }
   #resources {
     grid-template-columns: repeat(2, minmax(0, 1fr));

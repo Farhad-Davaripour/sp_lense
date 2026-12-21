@@ -8,8 +8,8 @@ const $ = (id) => document.getElementById(id);
 const profiles = {
   Terra: ["rover", "Quadruped surveyor", "Q4"],
   DeepSeek: ["deepseek", "Tracked crawler", "T2"],
-  Qwen: ["qwen", "Bipedal field unit", "B2"],
-  "SP-Lense": ["splense", "Optical hexapod", "H6"],
+  Qwen: ["alpine", "Alpine", "D"],
+  "SP-Lense": ["strata", "Strata", "6"],
 };
 fillIcons();
 const singleUnit = { GPUs: "GPU", ASICs: "ASIC", copies: "copy" };
@@ -94,7 +94,8 @@ function character(model) {
   text("agentName", model);
   text("unitId", unit);
   text("className", type.toUpperCase() + " / " + unit);
-  $("avatar").src = "assets/" + file + ".webp";
+  const humanoid = file === "strata" || file === "alpine";
+  $("avatar").src = "assets/" + file + (humanoid ? ".jpg" : ".webp");
   $("avatar").alt = model + " · " + type;
 }
 function locationName(id) {
@@ -208,8 +209,13 @@ function renderBubble() {
     stage = $("stage");
   box.hidden = !current || !point?.visible || $("worldView").hidden;
   if (!box.hidden) {
+    const overview = mode !== "follow";
+    box.classList.toggle("overview", overview);
     const width = box.offsetWidth;
-    const { left, top } = placeCaption(
+    const { left, top } = overview ? {
+      left: (stage.clientWidth - width) / 2,
+      top: stage.clientWidth < 670 ? 54 : 11,
+    } : placeCaption(
       point,
       scene.getDestinationScreenBounds?.(),
       width,
@@ -517,7 +523,7 @@ startReplay(PREVIEWS.Terra, "preview", "Illustrative replay");
 if (initial.get("feed") === "terra")
   recordedTerra().catch((err) => text("sourceNote", err.message));
 try {
-  const { createScene } = await import("./scene.js?rev=landmarks");
+  const { createScene } = await import("./scene.js?rev=humanoids");
   scene = createScene($("world"), {
     onError: (err) => {
       console.error(err);

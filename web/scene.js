@@ -1,5 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { humanoid } from "./humanoids.js";
+import {
+  drawLandmarks,
+  landmarkAnchors,
+  projectLandmarks,
+} from "./landmark-labels.js";
 import { RoadTraveler } from "./roads.js";
 import { SITES, canonicalSite } from "./world.js";
 import { createSoftwareRenderer } from "./software-view.js";
@@ -81,38 +87,6 @@ function beam(parent, from, to, radius, mat, segments = 7) {
   mesh.castShadow = true;
   parent.add(mesh);
   return mesh;
-}
-
-function makeLabel(title, detail) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 142;
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "rgba(27, 47, 48, .88)";
-  ctx.beginPath();
-  ctx.roundRect(8, 10, 496, 122, 20);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(190, 222, 213, .44)";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.fillStyle = "#e8f1eb";
-  ctx.font = "600 35px ui-sans-serif, system-ui, sans-serif";
-  ctx.fillText(title, 35, 63);
-  ctx.fillStyle = "#b4cfc8";
-  ctx.font = "500 22px ui-sans-serif, system-ui, sans-serif";
-  ctx.fillText(detail, 35, 101);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthWrite: false,
-    }),
-  );
-  sprite.scale.set(2.65, 0.74, 1);
-  return sprite;
 }
 
 function ribbon(parent, coordinates, width, color, heightOffset = 0.045) {
@@ -516,75 +490,11 @@ function makeAgents(parent) {
   models.deepseek = deepseek;
   animations.deepseek = { legs: [], headHeight: 1.62, scanner };
 
-  // Qwen: ivory biped with a violet lens hood and distinct upright profile.
-  const qwen = new THREE.Group();
-  root.add(qwen);
-  const ivory = material(0xe7e8d9, { metalness: 0.22, roughness: 0.48 });
-  const violet = material(0x887ab6, { metalness: 0.34, roughness: 0.48 });
-  const violetLight = material(0xbb9cf2, {
-    emissive: 0x8361c0,
-    emissiveIntensity: 1.5,
-  });
-  const qwenLegs = [];
-  for (const x of [-0.27, 0.27]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(x, 0.79, 0);
-    qwen.add(pivot);
-    beam(pivot, [0, 0, 0], [0, -0.38, 0.06], 0.12, ivory);
-    beam(pivot, [0, -0.38, 0.06], [0, -0.69, 0.15], 0.09, violet);
-    box(pivot, [0.3, 0.1, 0.36], [0, -0.71, 0.25], ivory);
-    qwenLegs.push({ pivot, offset: x < 0 ? 0 : Math.PI });
+  for (const key of ["qwen", "sp_lense"]) {
+    const rig = humanoid(key === "sp_lense", root);
+    models[key] = rig.root;
+    animations[key] = rig;
   }
-  box(qwen, [0.72, 0.78, 0.51], [0, 1.17, 0], ivory);
-  box(qwen, [0.79, 0.18, 0.53], [0, 1.55, 0], violet);
-  for (const x of [-0.46, 0.46]) {
-    beam(qwen, [x * 0.72, 1.39, 0], [x, 0.91, 0.1], 0.075, ivory);
-  }
-  const qwenHead = new THREE.Mesh(
-    new THREE.SphereGeometry(0.33, 16, 10),
-    ivory,
-  );
-  qwenHead.position.y = 1.88;
-  qwen.add(qwenHead);
-  box(qwen, [0.51, 0.18, 0.06], [0, 1.89, 0.3], violetLight, false);
-  models.qwen = qwen;
-  animations.qwen = { legs: qwenLegs, headHeight: 2.18 };
-
-  // SP-Lense: wide teal hexapod, ring optics and six articulated outriggers.
-  const sp = new THREE.Group();
-  root.add(sp);
-  const teal = material(0x3f8a8b, { metalness: 0.44, roughness: 0.46 });
-  const deepTeal = material(0x2b5d66, { metalness: 0.45, roughness: 0.45 });
-  const spLegs = [];
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), teal);
-  shell.scale.set(0.72, 0.3, 0.53);
-  shell.position.y = 0.72;
-  shell.castShadow = true;
-  sp.add(shell);
-  box(sp, [0.83, 0.1, 0.43], [0, 0.97, 0], deepTeal);
-  for (const x of [-1, 1]) {
-    for (const z of [-0.43, 0, 0.43]) {
-      const pivot = new THREE.Group();
-      pivot.position.set(x * 0.58, 0.7, z);
-      sp.add(pivot);
-      beam(pivot, [0, 0, 0], [x * 0.31, -0.23, 0], 0.065, deepTeal);
-      beam(pivot, [x * 0.31, -0.23, 0], [x * 0.42, -0.62, 0.09], 0.047, teal);
-      box(pivot, [0.13, 0.08, 0.19], [x * 0.42, -0.64, 0.11], dark);
-      spLegs.push({ pivot, offset: (x < 0 ? Math.PI : 0) + (z + 0.43) * 3 });
-    }
-  }
-  const eye = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.07, 8, 24), cyan);
-  eye.position.set(0, 0.86, 0.52);
-  sp.add(eye);
-  const opticCore = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), cyan);
-  opticCore.position.set(0, 0.86, 0.55);
-  sp.add(opticCore);
-  cylinder(sp, 0.04, 0.04, 0.45, [0, 1.3, -0.21], deepTeal);
-  const topEye = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), amber);
-  topEye.position.set(0, 1.57, -0.21);
-  sp.add(topEye);
-  models.sp_lense = sp;
-  animations.sp_lense = { legs: spLegs, headHeight: 1.72 };
 
   for (const [id, group] of Object.entries(models))
     group.visible = id === "terra";
@@ -661,7 +571,7 @@ export function createScene(
   controls.dampingFactor = 0.075;
   controls.enablePan = true;
   controls.minDistance = 8;
-  controls.maxDistance = 56;
+  controls.maxDistance = 145;
   controls.minPolarAngle = 0.16;
   controls.maxPolarAngle = Math.PI * 0.49;
   controls.keyPanSpeed = 18;
@@ -789,18 +699,24 @@ export function createScene(
     const base = islandSurfaceY(x, z) - 0.012;
     group.position.set(x, base, z);
     world.add(group);
-    const label = makeLabel(
-      site.name.toUpperCase(),
-      site.category.toUpperCase(),
-    );
-    label.position.set(x, base + bounds.max.y + 0.46, z);
-    label.scale.set(2.1, 0.59, 1);
-    label.visible = false;
-    world.add(label);
-    outposts[id] = { group, label, bounds };
+    outposts[id] = { group, bounds };
     siteCenters[id] = group.position.clone();
   }
 
+  const anchors = landmarkAnchors(outposts, dish);
+  const overlay = manual ? null : document.createElement("canvas");
+  const ink = overlay?.getContext("2d");
+  let previousLabels = [];
+  if (ink) {
+    overlay.className = "landmark-labels";
+    overlay.setAttribute("aria-hidden", "true");
+    canvas.after(overlay);
+  }
+  const panels = Array.from(
+    canvas.parentElement?.querySelectorAll(
+      ".cam-id, .stage-tools, .stage-bottom, .rover-bubble",
+    ) ?? [],
+  );
   const pineLocations = [
     [-11.6, 2.4, 0.8],
     [-11.9, 1.45, 0.55],
@@ -857,6 +773,7 @@ export function createScene(
   const traveler = new RoadTraveler(ROAD_GRAPH, { startStation: "depot" });
   const agents = makeAgents(world);
   let activeStation = null;
+  let receiptModel = agents.active;
   let trip = null;
   let focusedSite = null;
   let view = "orbit";
@@ -865,7 +782,8 @@ export function createScene(
   let frame = 0;
   let lastTime = performance.now();
   let sceneTime = 0;
-  let gaitTime = 0;
+  let gaitTime = 0,
+    meters = 0;
   let reportedError = false;
 
   let previousWidthFit;
@@ -883,8 +801,18 @@ export function createScene(
     );
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
     renderer.setSize(width, height, false);
+    if (ink) {
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      overlay.width = Math.round(width * ratio);
+      overlay.height = Math.round(height * ratio);
+      ink.setTransform(ratio, 0, 0, ratio, 0, 0);
+      previousLabels = [];
+    }
     camera.aspect = width / height;
-    const widthFit = Math.max(1, 1.65 / camera.aspect);
+    const widthFit = Math.max(
+      1,
+      (view === "top" ? 34 / 29 : 1.37) / camera.aspect,
+    );
     if (
       previousWidthFit &&
       view !== "follow" &&
@@ -920,6 +848,10 @@ export function createScene(
   }
 
   function syncAgent(state) {
+    meters += Math.hypot(
+      agents.root.position.x - state.position.x,
+      agents.root.position.z - state.position.z,
+    );
     agents.root.position.set(
       state.position.x,
       GROUND_Y + 0.055,
@@ -939,14 +871,64 @@ export function createScene(
     return total;
   }
 
-  function showDestination() {
-    for (const [key, site] of Object.entries(outposts))
-      site.label.visible = !focusedSite && key === activeStation;
+  function paintScene() {
+    // Fitting a portrait screen moves the camera away from the island.
+    // Move the fog with it so the buildings stay visible in both renderers.
+    const extra = Math.max(0, camera.position.distanceTo(controls.target) - 31);
+    scene.fog.near = 29 + extra;
+    scene.fog.far = 65 + extra;
+    renderer.render(scene, camera);
+    if (!ink) return;
+    const rect = canvas.getBoundingClientRect();
+    const { width: w, height: h } = rect;
+    if (!w || !h) return;
+    ink.clearRect(0, 0, w, h);
+    const bounds = { x: 0, y: 0, w, h };
+    const reserved = [];
+    for (const panel of panels) {
+      if (panel.hidden) continue;
+      const box = panel.getBoundingClientRect();
+      if (box.width && box.height)
+        reserved.push({
+          x: box.left - rect.left,
+          y: box.top - rect.top,
+          w: box.width,
+          h: box.height + 3,
+        });
+    }
+    const head = getAgentScreenPosition();
+    if (head.visible) {
+      const foot = agents.root.position.clone().project(camera);
+      const height = Math.max(18, ((1 - foot.y) * h) / 2 - head.y);
+      const half = Math.max(12, height * 0.33);
+      reserved.push({
+        x: head.x - half,
+        y: head.y,
+        w: half * 2,
+        h: height + 4,
+      });
+    }
+    const selected = focusedSite ?? activeStation;
+    const color = agents.active === "sp_lense" ? "#67e4ec" : "#ffc666";
+    const points = projectLandmarks(anchors, camera, bounds, {
+      [selected]: color,
+    });
+    const size = w < 510 ? 12 : w < 760 ? 13 : w < 1050 ? 14 : 16;
+    previousLabels = drawLandmarks(
+      ink,
+      points,
+      bounds,
+      reserved,
+      previousLabels,
+      { font: "Space, system-ui, sans-serif", size, active: size + 3 },
+    );
   }
 
   function setEvent(event) {
     if (disposed || !event || typeof event !== "object") return false;
-    selectModel(event.model);
+    const adapted = event.arm === "qwen4_r5_adapter";
+    selectModel(adapted ? "SP-Lense" : event.model);
+    receiptModel = adapted ? "qwen" : agents.active;
     const requested = event.station ?? event.site;
     if (requested == null || requested === "") return true;
     const station = canonicalSite(String(requested).toLowerCase());
@@ -955,13 +937,13 @@ export function createScene(
       return false;
     }
     activeStation = station;
-    showDestination();
+    previousLabels = [];
     try {
       const state = traveler.retarget(station);
       const distance = routeLength(state);
       if (distance < 1e-6) {
         trip = null;
-        onArrive?.({ station, model: agents.active });
+        onArrive?.({ station, model: receiptModel });
         return true;
       }
       const eventMs =
@@ -995,7 +977,7 @@ export function createScene(
       if (trip && state.arrived) {
         const station = trip.station;
         trip = null;
-        onArrive?.({ station, model: agents.active });
+        onArrive?.({ station, model: receiptModel });
       }
       renderNow();
       return state;
@@ -1009,9 +991,10 @@ export function createScene(
     if (disposed) return;
     trip = null;
     activeStation = null;
-    showDestination();
+    previousLabels = [];
     const state = traveler.reset("depot");
     syncAgent(state);
+    meters = 0;
     agents.root.rotation.y = 0;
     renderNow();
   }
@@ -1040,9 +1023,14 @@ export function createScene(
   function setView(next) {
     if (disposed || !["orbit", "top", "follow"].includes(next)) return;
     view = next;
+    previousWidthFit = Math.max(
+      1,
+      (next === "top" ? 34 / 29 : 1.37) / camera.aspect,
+    );
     controls.minDistance = 8;
+    controls.minPolarAngle = view === "top" ? 0.001 : 0.16;
     focusedSite = null;
-    showDestination();
+    previousLabels = [];
     if (next === "follow") {
       controls.enabled = false;
       camera.up.set(0, 1, 0);
@@ -1057,15 +1045,11 @@ export function createScene(
       if (next === "top") {
         camera.up.set(0, 0, -1);
         controls.target.set(0, 0, 0);
-        camera.position.set(
-          0,
-          Math.SQRT2 * Math.max(27, 39 / camera.aspect),
-          0.01,
-        );
+        camera.position.set(0, Math.max(29, 34 / camera.aspect), 0.01);
       } else {
         camera.up.set(0, 1, 0);
         controls.target.copy(INITIAL_TARGET);
-        const fit = 1.09 * Math.SQRT2 * Math.max(1, 1.65 / camera.aspect);
+        const fit = 1.35 * Math.max(1, 1.37 / camera.aspect);
         camera.position
           .copy(INITIAL_CAMERA)
           .sub(INITIAL_TARGET)
@@ -1083,7 +1067,7 @@ export function createScene(
     const center = siteCenters[site];
     if (!center) return false;
     focusedSite = site;
-    showDestination();
+    previousLabels = [];
     view = "orbit";
     controls.enabled = true;
     controls.enableRotate = true;
@@ -1180,7 +1164,7 @@ export function createScene(
     if (disposed) return;
     followDistance = 1;
     focusedSite = null;
-    showDestination();
+    previousLabels = [];
     setView("orbit");
   }
 
@@ -1210,20 +1194,21 @@ export function createScene(
         if (state.arrived) {
           const station = trip.station;
           trip = null;
-          onArrive?.({ station, model: agents.active });
+          onArrive?.({ station, model: receiptModel });
         }
       }
       if (moving) gaitTime += dt;
-      const gaitAmplitude = moving
-        ? agents.active === "qwen"
-          ? 0.28
-          : 0.19
-        : 0.025;
-      animation.legs.forEach(({ pivot, offset }) => {
-        pivot.rotation.x = Math.sin(gaitTime * 10.5 + offset) * gaitAmplitude;
-      });
-      agents.root.position.y =
-        GROUND_Y + 0.055 + (moving ? Math.sin(gaitTime * 21) * 0.012 : 0);
+      if (animation.pose) {
+        animation.pose(sceneTime, meters, moving ? trip.speed : 0);
+        agents.root.position.y = GROUND_Y + 0.092;
+      } else {
+        const amplitude = moving ? 0.19 : 0.025;
+        animation.legs.forEach(({ pivot, offset }) => {
+          pivot.rotation.x = Math.sin(gaitTime * 10.5 + offset) * amplitude;
+        });
+        agents.root.position.y =
+          GROUND_Y + 0.055 + (moving ? Math.sin(gaitTime * 21) * 0.012 : 0);
+      }
       if (view === "follow") {
         const frame = frameApproach(),
           ease = 1 - Math.exp(-dt * 3.3);
@@ -1233,7 +1218,7 @@ export function createScene(
       } else {
         controls.update();
       }
-      renderer.render(scene, camera);
+      paintScene();
     } catch (error) {
       if (!reportedError) {
         reportedError = true;
@@ -1254,7 +1239,7 @@ export function createScene(
     if (disposed) return;
     try {
       if (view !== "follow") controls.update();
-      renderer.render(scene, camera);
+      paintScene();
     } catch (error) {
       if (!reportedError) {
         reportedError = true;
@@ -1327,6 +1312,7 @@ export function createScene(
     window.removeEventListener("resize", resize);
     canvas.removeEventListener("pointerdown", focusCanvas);
     controls.dispose();
+    overlay?.remove();
     const geometries = new Set();
     const materials = new Set();
     const textures = new Set();
@@ -1350,7 +1336,8 @@ export function createScene(
   }
 
   try {
-    renderer.render(scene, camera);
+    if (!manual) setView("orbit");
+    paintScene();
     onReady?.();
   } catch (error) {
     if (!reportedError) onError?.(error);
