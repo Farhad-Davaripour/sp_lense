@@ -317,3 +317,203 @@ test("dashboard routes work in a preview without presenting sample games as resu
   });
   assert.equal((await fetch(base + "/build_results.py")).status, 404);
 });
+
+import { ResearchStore, validateResearch } from "../research.mjs";
+const nowMs = Date.UTC(2026, 11, 21, 16);
+const supervised = "sft-2026-12-17-e5",
+  tuned = "rl-2026-12-20";
+function exampleDay() {
+  return {
+    version: 1,
+    day: "2026-12-21",
+    updated: nowMs,
+    active: tuned,
+    reason: "promoted",
+    promotion: {
+      from: supervised,
+      to: tuned,
+      at: nowMs - 10,
+      dispatch: 5,
+      evaluationDay: "2026-12-20",
+    },
+    sessions: [
+      {
+        dispatch: 4,
+        checkpoint: supervised,
+        status: "complete",
+        completed: 7,
+        stopped: 1,
+        started: nowMs - 3600000,
+        ended: nowMs - 30,
+        meanHours: 29.3,
+        finishes: 2,
+        backedUp: 6,
+        dropped: 2,
+        restored: 1,
+      },
+      {
+        dispatch: 5,
+        checkpoint: tuned,
+        status: "running",
+        completed: 0,
+        started: nowMs - 5,
+        meanHours: null,
+      },
+    ],
+    training: [
+      {
+        kind: "grpo",
+        parent: supervised,
+        checkpoint: tuned,
+        status: "verified",
+        updates: 1,
+        pairs: 8,
+      },
+    ],
+    evaluations: [
+      {
+        candidate: tuned,
+        baseline: supervised,
+        status: "complete",
+        decision: "promoted",
+        rule: "current",
+        completed: 14,
+        wins: 9,
+        ties: 1,
+        losses: 4,
+        gainPct: 6.5,
+        replays: 32,
+        candidateHours: 26.625,
+        baselineHours: 25,
+        candidateFinishes: 3,
+        baselineFinishes: 3,
+        pValue: 0.28,
+        candidateHarm: 0,
+        baselineHarm: 0,
+      },
+    ],
+  };
+}
+test("research summaries allow only constrained public aggregates", () => {
+  assert.ok(validateResearch(exampleDay(), nowMs));
+  for (const corrupt of [
+    (r) => (r.path = "fixture"),
+    (r) => (r.day = "2026-02-30"),
+    (r) => (r.active = "other"),
+    (r) => (r.updated += 61000),
+    (r) => (r.reason = "custom"),
+    (r) => (r.promotion.seed = 123),
+    (r) => (r.sessions[0].posted = true),
+    (r) => (r.sessions[0].completed = 8),
+    (r) => (r.sessions[0].restored = 3),
+    (r) => (r.sessions[1].checkpoint = supervised),
+    (r) => (r.sessions[0].meanHours = 49),
+    (r) => r.sessions.push(r.sessions[0]),
+    (r) => (r.training[0].messages = []),
+    (r) => (r.training[0].checkpoint = "../local"),
+    (r) => (r.evaluations[0].pValue = 1.1),
+    (r) => (r.evaluations[0].wins = 10),
+    (r) => (r.evaluations[0].pValue = "0.1"),
+    (r) => (r.evaluations[0].reason = "test"),
+    (r) => (r.evaluations[0].status = "running"),
+  ]) {
+    const d = exampleDay();
+    corrupt(d);
+    assert.throws(() => validateResearch(d, nowMs));
+  }
+});
+test("a signed full day is idempotent, restart-safe and separate from the board", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "arctic-research-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const key = "local-fixture".repeat(4);
+  const server = await makeServer({ key, dir, now: () => nowMs });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const root = "http://127.0.0.1:" + server.address().port;
+  const acquire = async (path = "/api/research") =>
+    (await fetch(root + path)).json();
+  const post = async (
+    row,
+    path = "/internal/research",
+    macKey = key,
+    stamp = String(nowMs),
+  ) => {
+    const raw = JSON.stringify(row);
+    return (
+      await fetch(root + path, {
+        method: "POST",
+        headers: {
+          "x-observed-at": stamp,
+          "x-observatory-signature": signed(macKey, stamp, raw).toString("hex"),
+        },
+        body: raw,
+      })
+    ).status;
+  };
+  const day = exampleDay();
+  assert.equal(await post(day, "/internal/research/verify"), 200);
+  assert.deepEqual(await acquire(), { version: 1, days: [] });
+  assert.equal(await post(day, undefined, "not-the-key"), 401);
+  assert.equal(await post(day, undefined, key, String(nowMs - 60001)), 401);
+  assert.equal(await post({ ...day, prompt: "private" }), 422);
+  assert.equal(await post(day), 200);
+  assert.equal(await post(day), 200);
+  assert.equal(await post({ ...day, updated: nowMs - 1 }), 409);
+  for (const change of [
+    { sessions: [] },
+    { training: [] },
+    { evaluations: [] },
+    { promotion: null },
+  ]) {
+    assert.equal(await post({ ...day, ...change, updated: nowMs + 1 }), 409);
+  }
+  assert.deepEqual(await acquire(), { version: 1, days: [day] });
+  assert.equal((await acquire("/api/state")).board, null);
+  assert.equal(
+    (await fetch(root + "/research-v1/2026-12-21.json")).status,
+    404,
+  );
+  const d2 = structuredClone(day);
+  d2.updated++;
+  d2.sessions[1].completed = 1;
+  d2.sessions[1].meanHours = 12;
+  assert.equal(await post(d2), 200);
+  const d1 = {
+    ...day,
+    day: "2026-12-20",
+    active: supervised,
+    reason: "pending",
+    promotion: null,
+    training: [],
+    sessions: [],
+    evaluations: [],
+  };
+  assert.equal(await post(d1), 200);
+  for (let n = 1; n < 13; n++) {
+    assert.equal(
+      await post(
+        { ...session(), dispatch: n },
+        "/internal/board",
+        key,
+        String(nowMs + n),
+      ),
+      200,
+    );
+  }
+  assert.equal((await acquire("/api/state")).history.length, 7);
+  const expected = { version: 1, days: [d2, d1] };
+  assert.deepEqual(await acquire(), expected);
+  const restored = new ResearchStore(join(dir, "research-v1"), nowMs);
+  assert.deepEqual(restored.view(), expected);
+});
+test("damaged research metadata cannot overwrite a day or block healthy days", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "arctic-summary-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const r = exampleDay();
+  writeFileSync(join(dir, r.day + ".json"), "{");
+  const s = new ResearchStore(dir, nowMs);
+  assert.equal(s.put(r, nowMs), 503);
+  assert.equal(s.put({ ...r, day: "2026-12-19" }, nowMs), 200);
+  assert.equal(s.view().days.length, 1);
+});

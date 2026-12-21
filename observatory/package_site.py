@@ -7,7 +7,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 SHARED = BASE.parent / "web"
 DEST = BASE.parent / ".local" / "arctic-relay.zip"
-APP = ("server.mjs", "board.mjs", "package.json")
+APP = ("server.mjs", "board.mjs", "research.mjs", "package.json")
 FILES = (
     "index.html",
     "results.html",

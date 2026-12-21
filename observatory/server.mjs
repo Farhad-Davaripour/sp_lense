@@ -6,6 +6,7 @@ import { createHash, createHmac } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { Store, authorized, validate, nameOf } from "./board.mjs";
 import { isSupervised } from "./web/catalog.js";
+import { ResearchStore, validateResearch, maxBytes } from "./research.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "web");
 const shared = join(root, "../../web");
@@ -25,7 +26,7 @@ const send = (res, code, data) => {
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(data));
 };
-const LIMIT = 512 * 1024;
+const LIMIT = maxBytes;
 // Summarize only the retained, public Qwen boards. Exclude previews, guests,
 // unfinished games and technical stops. Elapsed time ends at the last public action.
 export function recentSessions(history) {
@@ -77,6 +78,10 @@ export async function makeServer({
   const store = new Store(demo ? null : dir),
     clients = new Set();
   const guests = new Store(demo || !dir ? null : join(dir, "guests"), 2);
+  const research = new ResearchStore(
+    demo || !dir ? null : join(dir, "research-v1"),
+    now(),
+  );
   const guestKey = key
     ? createHmac("sha256", key).update("arctic-guests-v1").digest("hex")
     : "";
@@ -168,10 +173,13 @@ export async function makeServer({
       "camera=(), microphone=(), geolocation=()",
     );
     const path = req.url.split("?")[0];
+    const researchRequest =
+      path === "/internal/research" || path === "/internal/research/verify";
     if (
-      ["/internal/board", "/internal/guests", "/internal/verify"].includes(
-        path,
-      ) &&
+      (researchRequest ||
+        ["/internal/board", "/internal/guests", "/internal/verify"].includes(
+          path,
+        )) &&
       req.method === "POST"
     ) {
       if (!key || demo || req.headers.origin)
@@ -191,6 +199,26 @@ export async function makeServer({
         const guest = path === "/internal/guests";
         if (!authorized(req.headers, body, guest ? guestKey : key, now()))
           return send(res, 401, { error: "unauthorized" });
+        if (researchRequest) {
+          const record = validateResearch(JSON.parse(body), now());
+          const result =
+            path === "/internal/research/verify"
+              ? 200
+              : research.put(record, now());
+          if (result !== 200)
+            return send(res, result, {
+              error:
+                result === 409
+                  ? "conflicting summary"
+                  : "summary storage unavailable",
+            });
+          return send(res, 200, {
+            ok: true,
+            day: record.day,
+            updated: record.updated,
+            rev: createHash("sha256").update(body).digest("hex"),
+          });
+        }
         const board = validate(JSON.parse(body), guest ? 2 : 8);
         if (path === "/internal/verify")
           return send(res, 200, {
@@ -240,6 +268,22 @@ export async function makeServer({
             ? Math.max(0, ...board.games.map((g) => g.events.length))
             : 0,
       });
+    }
+    if (path === "/api/research") {
+      if (research.unavailable)
+        return send(res, 503, { error: "summary storage unavailable" });
+      const payload = JSON.stringify(research.view());
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Vary", "Accept-Encoding");
+      if (req.method === "HEAD") return res.end();
+      if (
+        payload.length > 1024 &&
+        /\bgzip\b/.test(req.headers["accept-encoding"] || "")
+      ) {
+        res.setHeader("Content-Encoding", "gzip");
+        return res.end(gzipSync(payload, { level: 1 }));
+      }
+      return res.end(payload);
     }
     if (path === "/api/results") {
       const { online, board } = view();
