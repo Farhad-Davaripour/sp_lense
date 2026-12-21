@@ -131,28 +131,32 @@ plans and provider credentials out of Git.
 
 ## Public results
 
-[Research results](https://www.sp-lense.com/results) is linked from the live header.
-Its charts start collapsed. The three inputs compare the same two supervised
-checkpoints on three held-out worlds. The detailed summary also has a base-model
-arm. Eventual online training should be measured separately on matched worlds.
-Development games stay in the five-epoch panel. Missing outcomes remain unknown.
-Request times use all measured requests, including those from incomplete runs.
+[Results](https://www.sp-lense.com/results) combines the current board status,
+the [signed daily report archive](RESEARCH_API.md) and the original supervised
+evaluation. Reports and the live viewer refresh checkpoint identities from
+the read-only research endpoint. Views are keyed by study day and dispatch.
+The active label follows the checkpoint in the running session. A queued switch
+or a successful reload alone cannot display a promotion. Recorded games retain
+their own checkpoint even after another checkpoint starts playing.
 
-The committed web/study-data.js contains numerical measurements only. To check
-it, use a checkout with study commit 330c5d8adc2de7024ca4d3c0c37fa1f8d523557b
-available locally. Run `python -B observatory/build_results.py --check` from
-the repository root. Omit `--check` to regenerate the file. Both input files
-are identified by pinned SHA-256 digests. Review the numbers, dates, chart
-scales, narrative and report link together before changing the source study.
-No repository credentials or study files are needed by the deployed service.
+The signed daily files use the app's existing persistent data directory under
+`research-v1/`. They are separate from the eight recent replays and have no
+replay-count eviction. Deploy the web package only. Preserve both directories
+when rolling back or backing up the app. The board, results and research routes
+expose only their public projections. Simulation, training and private reporting
+remain outside this service.
 
-GET /api/results projects just the count of completed games, elapsed seconds
-through the final visible actions, and backup and recovery counts per session.
-The source is the same eight-session public Qwen replay window as Watch live.
-Samples, guest games, interrupted games and unfinished games are excluded. This
-is a rolling description of play. It carries no optimizer or promotion claim.
-The page fetches the latest completed games on load and checks once a minute
-while visible, including when the charts are collapsed. The summary links to
-the recent sessions chart, with the newest results first. The checkpoint
-comparison changes only on publication of a new study. The page makes no calls
-to the research machine.
+The history filter uses Alberta study dates (07:00 to 07:00, UTC−06:00).
+The displayed times show actual start and finish timestamps, including
+overnight work. RL updates count distinct verified checkpoints. The live replay
+summary can supply provisional counts during a running session. Finished
+research records take precedence. The five conditions correspond to the
+December 21 promotion rule. The December 20 assessment retains its original
+decision and separately notes any confirmed reassessment. The previous
+eight-pair comparisons remain historical.
+
+The separate December 8 and 14 supervised comparison uses the numerical
+data in web/study-data.js. To verify it from a checkout with study commit
+330c5d8adc2de7024ca4d3c0c37fa1f8d523557b available, run
+`python -B observatory/build_results.py --check` from the root. Omitting
+`--check` regenerates it. Both inputs have pinned SHA-256 digests.

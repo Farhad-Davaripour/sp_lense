@@ -1,5 +1,6 @@
 import { moves, stages, laneName, stations, isSupervised } from "./catalog.js";
 import { createScene } from "./scene.js";
+import { liveCheckpoint, modelName } from "./report-model.js";
 
 const $ = (id) => document.getElementById(id);
 const icons = {
@@ -59,7 +60,7 @@ let viewer,
 let researchLane = 0,
   followEdge = true;
 const profiles = [
-  ["Qwen", "Atlas", "atlas-q3", "Fine-tuned Qwen4 · Epoch 5"],
+  ["Qwen", "Atlas", "atlas-q3", "Fine-tuned Qwen4"],
   ["Terra", "Fox", "fox-t1", "GPT-6.1 Terra"],
   ["DeepSeek", "Snowcat", "snowcat-d1", "DeepSeek Flash"],
 ];
@@ -191,6 +192,40 @@ document.addEventListener("keydown", (e) => {
     screenMode();
   }
 });
+// The checkpoint for a replay is pinned to its own work day and session.
+let summaries = [],
+  readingReports = false,
+  reportTimer;
+function setCheckpoint() {
+  const id = liveCheckpoint(summaries, stored?.board);
+  const model = id ? "Fine-tuned Qwen4 · " + modelName(id) : profile()[3];
+  text(
+    "model",
+    demo() ? "Q3 · Field robot" : chosen < 8 ? model : profile()[3],
+  );
+}
+async function fetchCheckpoints() {
+  clearTimeout(reportTimer);
+  if (document.hidden || readingReports || demo()) return;
+  readingReports = true;
+  try {
+    const r = await fetch("/api/research", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (r.ok) {
+      const data = await r.json();
+      if (data.version === 1 && Array.isArray(data.days)) summaries = data.days;
+    }
+    setCheckpoint();
+  } catch {
+    // A missing summary cannot stop playback or cause a guessed checkpoint.
+  } finally {
+    readingReports = false;
+    if (!document.hidden) reportTimer = setTimeout(fetchCheckpoints, 30000);
+  }
+}
+document.addEventListener("visibilitychange", fetchCheckpoints);
 const stateCopy = {
   collecting:
     "New decisions arrive from the running games. Pause to read or jump to the latest action.",
@@ -211,7 +246,7 @@ const stateCopy = {
   verifying:
     "We’re loading the new version and comparing its outputs with those recorded during training. The live games still use the previous version.",
   verified:
-    "The saved version reproduced the expected outputs. We still need to evaluate how well it plays and approve it before it can be used in live games.",
+    "The saved version reproduced the expected outputs. Check Results for its gameplay evaluation and promotion decision.",
   no_update: "This collection cycle ended without a model update.",
   between:
     "The last games have finished. The next session will appear automatically when it starts.",
@@ -318,7 +353,7 @@ function status() {
     );
   }
   $("lane").textContent = chosen < 8 ? "Game " + laneName(chosen) : "Guest";
-  text("model", demo() ? "Q3 · Field robot" : profile()[3]);
+  setCheckpoint();
   const img = document.querySelector(".portrait img");
   if (!img.src.endsWith(profile()[2] + ".webp"))
     img.src = "/assets/" + profile()[2] + ".webp";
@@ -525,7 +560,11 @@ function listen() {
   const feed = new EventSource("/api/stream");
   function receive(msg) {
     connected = true;
+    const newSession =
+      msg.board?.dispatch !== latest?.board?.dispatch ||
+      msg.board?.day !== latest?.board?.day;
     latest = msg;
+    if (newSession && msg.mode !== "sample") fetchCheckpoints();
     if (!archived) install(latest);
     else status();
   }
@@ -590,7 +629,7 @@ $("help").onclick = () => {
     ],
     [
       "During collection",
-      "Follow the latest decision or pause to review earlier turns. Your controls only affect playback. A new model version must be evaluated and approved before it can play live.",
+      "Follow the latest decision or pause to review earlier turns. Your controls only affect playback. A new checkpoint can replace the current one only after evaluation.",
     ],
     ...(demo()
       ? [

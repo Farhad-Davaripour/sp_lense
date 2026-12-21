@@ -13,6 +13,8 @@ FILES = (
     "results.html",
     "results.css",
     "results.js",
+    "reports.js",
+    "report-model.js",
     "study-data.js",
     "screen.css",
     "mark.svg",

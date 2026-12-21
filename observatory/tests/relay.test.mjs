@@ -517,3 +517,157 @@ test("damaged research metadata cannot overwrite a day or block healthy days", (
   assert.equal(s.put({ ...r, day: "2026-12-19" }, nowMs), 200);
   assert.equal(s.view().days.length, 1);
 });
+
+import {
+  derive,
+  criteria,
+  clockText,
+  localDate,
+  filteredRows,
+  ruleEra,
+  rate,
+  liveCheckpoint,
+} from "../web/report-model.js";
+test("a queued comparison or passed threshold never switches the active checkpoint", () => {
+  const day = exampleDay();
+  day.promotion = null;
+  day.active = supervised;
+  day.reason = "pending";
+  day.sessions.pop();
+  const testResult = day.evaluations[0];
+  testResult.decision = "queued";
+  const pulse = {
+    day: day.day,
+    dispatch: 4,
+    phase: "collecting",
+    online: true,
+  };
+  const view = derive([day], pulse, [], nowMs);
+  assert.equal(view.active, supervised);
+  assert.equal(view.confirmed, true);
+  assert.equal(view.lastPromotion, null);
+  assert.equal(view.latestEval.promoted, null);
+  assert.equal(
+    criteria(testResult).every(([, ok]) => ok),
+    true,
+  );
+  assert.equal(
+    derive([day], { ...pulse, dispatch: 5 }, [], nowMs).confirmed,
+    false,
+  );
+  assert.equal(liveCheckpoint([day], { ...pulse, dispatch: 5 }), null);
+});
+test("date boundary promotion keeps earlier replay identities and retrospective evidence", () => {
+  const day = exampleDay();
+  const older = {
+    ...day,
+    day: "2026-12-20",
+    active: supervised,
+    promotion: null,
+    sessions: [],
+    reason: "supervised",
+  };
+  older.evaluations[0].rule = "historical";
+  older.evaluations[0].decision = "none";
+  day.evaluations = [];
+  const old = derive([older], null, [], nowMs);
+  assert.equal(ruleEra(old.latestEval), "historical");
+  assert.equal(old.confirmed, false);
+  const reports = [older, day],
+    pulse = { day: day.day, dispatch: 5, phase: "collecting", online: true };
+  const after = derive(reports, pulse, [], nowMs);
+  assert.equal(after.lastPromotion.dispatch, 5);
+  assert.equal(after.active, tuned);
+  assert.equal(liveCheckpoint(reports, pulse), tuned);
+  assert.equal(liveCheckpoint(reports, { ...pulse, dispatch: 4 }), supervised);
+  assert.equal(ruleEra(after.latestEval), "reassessed");
+  assert.equal(after.latestEval.promoted.to, tuned);
+  assert.equal(after.updates.length, 1);
+  assert.equal(after.progress.at(-1).updates, 1);
+  assert.deepEqual(
+    filteredRows(after.rows, { status: "active" }).map((s) => s.dispatch),
+    [5],
+  );
+  assert.equal(
+    filteredRows(after.rows, {
+      day: older.day,
+      type: "evaluations",
+      status: "done",
+    }).length,
+    1,
+  );
+  assert.equal(
+    filteredRows(after.rows, { day: day.day, type: "evaluations" }).length,
+    0,
+  );
+});
+test("promotion rules count ties, exclude significance and harm, and handle unknowns", () => {
+  const record = {
+    ...exampleDay().evaluations[0],
+    completed: 15,
+    wins: 9,
+    ties: 5,
+    losses: 1,
+    gainPct: 5,
+    candidateHarm: 100,
+    pValue: 1,
+  };
+  assert.equal(rate(record), 60);
+  assert.deepEqual(
+    criteria(record).map((x) => x[1]),
+    [true, true, true, true, true],
+  );
+  for (const [i, p] of [
+    { replays: 31 },
+    { completed: 13 },
+    { wins: 8 },
+    { gainPct: 4.9999 },
+    { candidateFinishes: 1 },
+  ].entries()) {
+    assert.equal(criteria({ ...record, ...p })[i][1], false);
+  }
+  assert.equal(criteria({})[2][1], null);
+  assert.equal(rate({ wins: 0, completed: 0 }), null);
+  assert.equal(
+    ruleEra({ ...record, day: "2026-12-17", replays: 16, rule: "historical" }),
+    "historical",
+  );
+});
+test("the rolling feed never duplicates counted games and cannot replace a sealed result", () => {
+  const day = exampleDay(),
+    pulse = { day: day.day, dispatch: 5, phase: "collecting", online: true };
+  const cache = [4, 5].map((dispatch) => ({
+    day: day.day,
+    dispatch,
+    games: 3,
+    seconds: 360000,
+  }));
+  const d = derive([day], pulse, cache, nowMs);
+  assert.equal(d.count, 10);
+  assert.equal(d.liveRow.completed, 3);
+  assert.equal(d.liveRow.finishes, null);
+  assert.equal(d.rows.find((r) => r.dispatch === 4).completed, 7);
+  assert.equal(day.sessions[1].completed, 0);
+  assert.equal(d.progress[0].games, 10);
+  assert.equal(d.updates.length, 1);
+});
+test("a supervised run and a skipped RL record never increment RL totals", () => {
+  const day = exampleDay();
+  day.training = [
+    { kind: "sft", checkpoint: supervised, status: "verified", updates: 3183 },
+    { kind: "grpo", checkpoint: null, status: "skipped" },
+  ];
+  assert.equal(derive([day], null).updates.length, 0);
+  assert.equal(
+    filteredRows(derive([day], null).rows, {
+      type: "training",
+      status: "other",
+    }).length,
+    1,
+  );
+});
+test("Alberta dates and times use UTC minus six across midnight", () => {
+  assert.equal(clockText(Date.UTC(2026, 11, 21, 13)), "Dec 21 · 7:00 am");
+  assert.equal(localDate(Date.UTC(2026, 11, 21, 5, 59)), "2026-12-20");
+  assert.equal(clockText(Date.UTC(2026, 11, 21, 6)), "Dec 21 · 12:00 am");
+});
