@@ -524,6 +524,8 @@ import {
   clockText,
   localDate,
   filteredRows,
+  evaluationOutcome,
+  outcomeReason,
   ruleEra,
   rate,
   liveCheckpoint,
@@ -833,4 +835,207 @@ test("SP-Lense's live badge uses the matching JPEG and the checkpoint-independen
     const image = await fetch(base + "/assets/" + guest + ".webp");
     assert.equal(image.headers.get("content-type"), "image/webp");
   }
+});
+
+function inconclusiveRow(overrides = {}) {
+  return {
+    day: "2026-12-21",
+    type: "evaluations",
+    baseline: "rl-2026-12-20",
+    candidate: "rl-2026-12-21",
+    status: "complete",
+    decision: "none",
+    rule: "current",
+    replays: 32,
+    completed: 13,
+    wins: 8,
+    losses: 5,
+    ties: 0,
+    gainPct: -2.40253,
+    baselineHours: 27.432917,
+    candidateHours: 26.773833,
+    baselineFinishes: 1,
+    candidateFinishes: 1,
+    ...overrides,
+  };
+}
+
+test("a finished v1 comparison with no decision is inconclusive, and keeps its two measured shortfalls", () => {
+  const e = inconclusiveRow();
+  assert.equal(
+    evaluationOutcome(e).description,
+    "Inconclusive — previous checkpoint retained",
+  );
+  assert.equal(evaluationOutcome(e).key, "inconclusive");
+  assert.match(outcomeReason(e), /13 of 16 pairs finished \(minimum 14\)/);
+  assert.match(outcomeReason(e), /fell by 2\.4%/);
+  assert.match(outcomeReason(e), /gain of at least 5%/);
+  assert.deepEqual(
+    criteria(e).map(([, pass]) => pass),
+    [true, false, true, false, true],
+  );
+  const day = exampleDay();
+  const result = derive([{ ...day, evaluations: [e] }], null);
+  assert.equal(result.active, tuned);
+  assert.equal(result.lastPromotion.to, tuned);
+  assert.equal(result.promotions.length, 1);
+  assert.equal(result.latestEval.promoted, null);
+  assert.equal(evaluationOutcome(result.latestEval).key, "inconclusive");
+});
+
+test("the reason follows reported evidence on other dates and does not create a decision", () => {
+  for (const n of [0, 7, 12, 13]) {
+    const e = inconclusiveRow({
+      day: "2026-12-28",
+      completed: n,
+      wins: n,
+      losses: 0,
+      gainPct: 12,
+    });
+    assert.equal(evaluationOutcome(e).key, "inconclusive");
+    assert.equal(outcomeReason(e), n + " of 16 pairs finished (minimum 14).");
+  }
+  const e = inconclusiveRow({
+    day: "2026-12-24",
+    completed: 15,
+    wins: 10,
+    losses: 5,
+    gainPct: 3.25,
+  });
+  assert.equal(
+    outcomeReason(e),
+    "Average survival rose by 3.25%. Promotion required a gain of at least 5%.",
+  );
+  assert.equal(outcomeReason({ ...e, gainPct: 5 }), "");
+  assert.equal(evaluationOutcome({ ...e, gainPct: 5 }).key, "inconclusive");
+  assert.equal(
+    outcomeReason({ ...e, completed: null, wins: null, gainPct: null }),
+    "",
+  );
+  assert.equal(
+    outcomeReason({ ...e, rule: "historical", completed: 8, gainPct: -20 }),
+    "",
+  );
+  assert.equal(evaluationOutcome({ ...e, decision: undefined }), null);
+  for (const status of ["running", "blocked", "stopped"]) {
+    assert.equal(evaluationOutcome({ ...e, status }), null);
+    assert.equal(outcomeReason({ ...e, status }), "");
+  }
+});
+
+test("retained, pending and queued results stay distinct from inconclusive and activated promotions", () => {
+  const e = inconclusiveRow();
+  const retained = evaluationOutcome({ ...e, decision: "retained" });
+  assert.equal(retained.key, "retained");
+  assert.match(retained.label, /retained/);
+  for (const [decision, label] of [
+    ["pending", "Decision pending"],
+    ["queued", "Switch queued"],
+    ["promoted", "Awaiting activation record"],
+  ]) {
+    const row = { ...e, decision };
+    assert.deepEqual(evaluationOutcome(row), { key: "pending", label });
+    assert.equal(outcomeReason(row), "");
+  }
+  assert.deepEqual(
+    evaluationOutcome({
+      ...e,
+      decision: "promoted",
+      promoted: { to: e.candidate },
+    }),
+    { key: "promoted", label: "Promoted" },
+  );
+  const older = inconclusiveRow({
+    day: "2026-12-20",
+    candidate: tuned,
+    baseline: supervised,
+    rule: "historical",
+  });
+  assert.equal(evaluationOutcome(older).label, "Originally inconclusive");
+  const review = { ...older, promoted: exampleDay().promotion };
+  assert.deepEqual(evaluationOutcome(review), {
+    key: "promoted",
+    label: "Promoted on review",
+  });
+  assert.equal(outcomeReason(review), "");
+});
+
+test("history filters separate finished processing from the evaluation outcome and preserve dates", () => {
+  const a = inconclusiveRow(),
+    b = inconclusiveRow({
+      decision: "retained",
+      day: "2026-12-19",
+      rule: "historical",
+    });
+  const pending = inconclusiveRow({ decision: "pending" });
+  const promoted = inconclusiveRow({
+    day: "2026-12-20",
+    candidate: tuned,
+    baseline: supervised,
+    decision: "promoted",
+    promoted: exampleDay().promotion,
+  });
+  const running = inconclusiveRow({ status: "running" });
+  const session = { type: "sessions", status: "complete", day: a.day };
+  const training = { type: "training", status: "verified", day: a.day };
+  const rows = [a, b, pending, promoted, running, session, training];
+  const filter = (status, more = {}) => filteredRows(rows, { status, ...more });
+  assert.deepEqual(filter("done"), [
+    a,
+    b,
+    pending,
+    promoted,
+    session,
+    training,
+  ]);
+  assert.deepEqual(filter("done", { type: "evaluations" }), [
+    a,
+    b,
+    pending,
+    promoted,
+  ]);
+  assert.deepEqual(filter("inconclusive"), [a]);
+  assert.deepEqual(
+    filter("inconclusive", { day: a.day, type: "evaluations" }),
+    [a],
+  );
+  assert.deepEqual(filter("inconclusive", { day: b.day }), []);
+  assert.deepEqual(filter("inconclusive", { type: "sessions" }), []);
+  assert.deepEqual(filter("retained"), [b]);
+  assert.deepEqual(filter("pending"), [pending]);
+  assert.deepEqual(filter("promoted"), [promoted]);
+  assert.deepEqual(filter("active"), [running]);
+});
+
+test("a later inconclusive evaluation with no measured means cannot leave an older headline active", () => {
+  const row = inconclusiveRow({
+    day: "2026-12-23",
+    candidate: "rl-2026-12-23",
+    completed: 0,
+    baselineHours: null,
+    candidateHours: null,
+    wins: 0,
+    losses: 0,
+    gainPct: null,
+  });
+  const view = derive(
+    [
+      exampleDay(),
+      {
+        ...exampleDay(),
+        day: row.day,
+        promotion: null,
+        sessions: [],
+        training: [],
+        evaluations: [row],
+      },
+    ],
+    null,
+  );
+  assert.equal(view.latestEval.day, row.day);
+  assert.equal(evaluationOutcome(view.latestEval).key, "inconclusive");
+  assert.equal(
+    outcomeReason(view.latestEval),
+    "0 of 16 pairs finished (minimum 14).",
+  );
 });

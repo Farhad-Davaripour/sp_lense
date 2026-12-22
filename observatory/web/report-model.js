@@ -59,24 +59,72 @@ export function rate(v) {
     ? (100 * v.wins) / v.completed
     : null;
 }
+// Keep v1 processing states separate from evaluation decisions. Only a
+// matching activation record proves that the candidate actually took over.
+export function evaluationOutcome(e) {
+  if (e.status !== "complete") return null;
+  if (e.promoted)
+    return {
+      key: "promoted",
+      label: ruleEra(e) === "reassessed" ? "Promoted on review" : "Promoted",
+    };
+  switch (e.decision) {
+    case "retained":
+      return { key: "retained", label: "Previous checkpoint retained" };
+    case "pending":
+      return { key: "pending", label: "Decision pending" };
+    case "queued":
+      return { key: "pending", label: "Switch queued" };
+    case "promoted":
+      return { key: "pending", label: "Awaiting activation record" };
+    case "none": {
+      const prior = e.day === "2026-12-20" && ruleEra(e) === "historical";
+      return {
+        key: "inconclusive",
+        label: prior ? "Originally inconclusive" : "Inconclusive",
+        description: prior
+          ? "Originally inconclusive"
+          : "Inconclusive — previous checkpoint retained",
+      };
+    }
+    default:
+      return null;
+  }
+}
+export const promotionRule = Object.freeze({
+  replays: 32,
+  pairs: 16,
+  minPairs: 14,
+  winPct: 60,
+  gainPct: 5,
+});
 export function criteria(v) {
+  const rule = promotionRule;
   const wins = rate(v);
   return [
     [
-      "All 32 games pass replay checks",
-      v?.replays == null ? null : v.replays === 32,
+      "All " + rule.replays + " games pass replay checks",
+      v?.replays == null ? null : v.replays === rule.replays,
     ],
     [
-      "At least 14 of 16 pairs have complete outcomes",
-      v.completed == null ? null : v.completed >= 14,
+      "At least " +
+        rule.minPairs +
+        " of " +
+        rule.pairs +
+        " pairs have complete outcomes",
+      v.completed == null ? null : v.completed >= rule.minPairs,
     ],
     [
-      "The candidate wins at least 60% of complete pairs, counting ties in the denominator",
-      wins == null ? null : wins >= 60,
+      "The candidate wins at least " +
+        rule.winPct +
+        "% of complete pairs, counting ties in the denominator",
+      wins == null ? null : wins >= rule.winPct,
     ],
     [
-      "Average survival increases by at least 5% on those pairs",
-      v.gainPct == null ? null : v.gainPct >= 5,
+      "Average survival increases by at least " +
+        rule.gainPct +
+        "% on those pairs",
+      v.gainPct == null ? null : v.gainPct >= rule.gainPct,
     ],
     [
       "The candidate reaches 48 hours at least as often as the previous model",
@@ -85,6 +133,61 @@ export function criteria(v) {
         : v.candidateFinishes >= v.baselineFinishes,
     ],
   ];
+}
+// Describe only measured shortfalls. A failed threshold never creates a
+// decision, and historical comparisons keep the rules they were run under.
+export function outcomeReason(e) {
+  const result = evaluationOutcome(e);
+  if (
+    !["inconclusive", "retained"].includes(result?.key) ||
+    ruleEra(e) === "historical"
+  )
+    return "";
+  const { replays, pairs, minPairs, winPct, gainPct } = promotionRule;
+  const reasons = [];
+  if (e.completed != null && e.completed < minPairs) {
+    reasons.push(
+      e.completed +
+        " of " +
+        pairs +
+        " pairs finished (minimum " +
+        minPairs +
+        ").",
+    );
+  }
+  if (e.gainPct != null && e.gainPct < gainPct) {
+    const amount = Number(Math.abs(e.gainPct).toFixed(2));
+    const delta = amount === 0 ? "by less than 0.01%" : "by " + amount + "%";
+    const change =
+      e.gainPct === 0
+        ? "was unchanged"
+        : e.gainPct < 0
+          ? "fell " + delta
+          : amount >= gainPct
+            ? "rose by less than " + gainPct + "%"
+            : "rose " + delta;
+    reasons.push(
+      "Average survival " +
+        change +
+        ". Promotion required a gain of at least " +
+        gainPct +
+        "%.",
+    );
+  }
+  if (e.replays != null && e.replays < replays)
+    reasons.push(e.replays + " of " + replays + " games passed replay checks.");
+  const wins = rate(e);
+  if (wins != null && wins < winPct)
+    reasons.push(
+      "The candidate won fewer than " + winPct + "% of complete pairs.",
+    );
+  if (
+    e.candidateFinishes != null &&
+    e.baselineFinishes != null &&
+    e.candidateFinishes < e.baselineFinishes
+  )
+    reasons.push("The candidate had fewer 48-hour finishes.");
+  return reasons.join(" ");
 }
 const at = (r) => r.ended ?? r.started ?? Date.parse(r.day + "T13:00:00Z");
 const keyOf = (d, n) => d + "/" + n;
@@ -192,12 +295,7 @@ export function derive(days, pulse, recent = [], now = Date.now()) {
   }
   const latestEval =
     evaluations
-      .filter(
-        (e) =>
-          isDone(e.status) &&
-          Number.isFinite(e.candidateHours) &&
-          Number.isFinite(e.baselineHours),
-      )
+      .filter((e) => e.status === "complete")
       .sort((a, b) => at(b) - at(a))[0] ?? null;
   const active =
     (isLive ? liveRow?.checkpoint : null) || current?.active || null;
@@ -274,17 +372,17 @@ export function filteredRows(
   rows,
   { type = "all", status = "all", day = "all" },
 ) {
-  return rows.filter(
-    (r) =>
-      (type === "all" || r.type === type) &&
-      (day === "all" || r.day === day) &&
-      (status === "all" ||
-        (status === "done"
-          ? isDone(r.status)
-          : status === "active"
-            ? isOngoing(r.status)
-            : status === "other"
-              ? !isDone(r.status) && !isOngoing(r.status)
-              : status === r.status)),
-  );
+  return rows.filter((r) => {
+    if (type !== "all" && r.type !== type) return false;
+    if (day !== "all" && r.day !== day) return false;
+    // Progress is independent of outcome. A processed comparison can still
+    // be inconclusive, and pending activations must not appear as promotions.
+    if (status === "all") return true;
+    if (status === "done") return isDone(r.status);
+    if (status === "active") return isOngoing(r.status);
+    if (status === "other") return !isDone(r.status) && !isOngoing(r.status);
+    if (["inconclusive", "retained", "pending", "promoted"].includes(status))
+      return r.type === "evaluations" && evaluationOutcome(r)?.key === status;
+    return status === r.status;
+  });
 }

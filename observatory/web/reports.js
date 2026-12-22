@@ -7,6 +7,9 @@ import {
   modelName,
   derive,
   filteredRows,
+  evaluationOutcome,
+  outcomeReason,
+  promotionRule,
   criteria,
   rate,
   ruleEra,
@@ -50,16 +53,10 @@ function interval(row) {
   if (end != null) return "Ended " + clockText(end, row.day);
   return "Time unavailable";
 }
-function outcome(e) {
-  if (e.promoted)
-    return ruleEra(e) === "reassessed" ? "Promoted on review" : "Promoted";
-  if (e.decision === "queued") return "Switch queued";
-  if (e.decision === "retained") return "Previous model kept";
-  if (e.decision === "pending") return "Decision pending";
-  if (e.decision === "promoted") return "Awaiting activation record";
-  if (e.status === "complete" && e.day === "2026-12-20")
-    return "Originally inconclusive";
-  return prettyStatus[e.status];
+function winsText(e) {
+  return e.wins == null || e.completed == null || !e.completed
+    ? ""
+    : count(e.wins, "win") + " in " + count(e.completed, "complete pair");
 }
 function ruleNote(e) {
   if (!e) return "";
@@ -129,7 +126,36 @@ export function connectReports({ $, node, number, plot }) {
         playing && !liveRow?.checkpoint
           ? "This session’s checkpoint has not been confirmed yet."
           : "Showing the most recent signed report.";
-    else if (p?.to === active) {
+    else if (
+      e?.baseline === active &&
+      evaluationOutcome(e)?.key === "inconclusive" &&
+      ruleEra(e) === "current"
+    ) {
+      const wins = winsText(e);
+      reason = wins
+        ? "The " +
+          dayText(e.day) +
+          " candidate had " +
+          wins +
+          ". Promotion requires all five checks to pass."
+        : "The " +
+          dayText(e.day) +
+          " evaluation was inconclusive. This checkpoint remains in use.";
+    } else if (
+      e?.baseline === active &&
+      evaluationOutcome(e)?.key === "pending"
+    ) {
+      reason =
+        e.decision === "queued"
+          ? "A switch is queued. This checkpoint remains in use."
+          : "The latest comparison is awaiting a confirmed decision or switch.";
+    } else if (
+      e?.baseline === active &&
+      evaluationOutcome(e)?.key === "retained"
+    ) {
+      reason =
+        "The " + dayText(e.day) + " evaluation retained this checkpoint.";
+    } else if (p?.to === active) {
       const test = d.rows.find((row) => row.promoted === p);
       reason =
         test && criteria(test).every(([, ok]) => ok === true)
@@ -209,23 +235,31 @@ export function connectReports({ $, node, number, plot }) {
   }
   function describeEval(dest, e, chart = false) {
     const era = ruleEra(e);
-    const total = e.day >= "2026-12-20" ? 16 : 8;
+    const result = evaluationOutcome(e);
+    const total = e.day >= "2026-12-20" ? promotionRule.pairs : 8;
     const w = rate(e);
     if (chart && e.baselineHours != null && e.candidateHours != null)
       barPair(dest, e);
-    const note = ruleNote(e);
-    if (note) dest.append(node("p", "footnote", note));
+    const note = ruleNote(e) || outcomeReason(e);
+    if (note) dest.append(node("p", "evaluationNote", note));
     facts(dest, [
+      [
+        "Evaluation outcome",
+        result?.description ?? result?.label ?? "Awaiting outcome",
+      ],
+      [
+        "Processing status",
+        e.status === "complete" ? "Finished" : prettyStatus[e.status],
+      ],
       ["Study day", fullDate(e.day)],
-      ["Recorded outcome", outcome(e)],
+      [
+        "Complete pairs",
+        e.completed == null ? null : e.completed + " of " + total,
+      ],
       ["Baseline", modelName(e.baseline)],
       ["Candidate", modelName(e.candidate)],
       ["Started", when(e.started)],
       ["Finished", when(e.ended)],
-      [
-        "Completed pairs",
-        e.completed == null ? null : e.completed + " of " + total,
-      ],
       ["Games replayed", e.replays],
       [
         "Candidate results",
@@ -296,6 +330,10 @@ export function connectReports({ $, node, number, plot }) {
     container.replaceChildren();
     $("evaluationDetail").replaceChildren();
     $("breakdown").hidden = !e;
+    const result = e && evaluationOutcome(e);
+    const explain = result?.key === "inconclusive";
+    $("evalOutcome").hidden = !explain;
+    label("evalOutcome", explain ? result.description : "");
     label(
       "evalDate",
       e ? "Latest evaluation · " + dayText(e.day) : "Latest evaluation",
@@ -309,12 +347,19 @@ export function connectReports({ $, node, number, plot }) {
       );
       return;
     }
-    barPair(container, e);
-    const stats =
-      e.wins == null || e.completed == null
-        ? ""
-        : e.wins + " wins in " + e.completed + " complete pairs";
-    label("pairStats", join(stats, outcome(e)));
+    if (Number.isFinite(e.baselineHours) && Number.isFinite(e.candidateHours))
+      barPair(container, e);
+    else
+      container.append(
+        node("p", "footnote", "Paired survival averages are unavailable."),
+      );
+    const stats = winsText(e);
+    label(
+      "pairStats",
+      explain
+        ? outcomeReason(e) || ruleNote(e) || stats
+        : join(stats, result?.label),
+    );
     describeEval($("evaluationDetail"), e);
   }
   function progress(d) {
@@ -453,16 +498,20 @@ export function connectReports({ $, node, number, plot }) {
               pct(r.gainPct),
               r.completed != null ? count(r.completed, "pair") : null,
             );
-    const status =
-      r.type === "evaluations" && isDone(r.status)
-        ? outcome(r)
-        : prettyStatus[r.status] || "Recorded";
-    const badge = node(
-      "span",
-      "badge " +
-        (isOngoing(r.status) ? "running" : isDone(r.status) ? "done" : "other"),
-      status,
-    );
+    const decision = r.type === "evaluations" ? evaluationOutcome(r) : null;
+    const status = decision?.label ?? prettyStatus[r.status] ?? "Recorded";
+    const tone =
+      decision?.key === "inconclusive"
+        ? "other"
+        : isOngoing(r.status) || decision?.key === "pending"
+          ? "running"
+          : isDone(r.status)
+            ? "done"
+            : "other";
+    const badge = node("span", "badge " + tone, status);
+    if (decision?.description && decision.description !== status) {
+      badge.append(" ", node("span", "kept", "Previous checkpoint retained"));
+    }
     s.append(
       left,
       node("span", "range", interval(r)),
@@ -526,6 +575,14 @@ export function connectReports({ $, node, number, plot }) {
   }
   function refilter() {
     limit = 8;
+    const evaluations = form.type === "all" || form.type === "evaluations";
+    const group = $("evaluationOutcomes");
+    group.hidden = group.disabled = !evaluations;
+    if (
+      !evaluations &&
+      Array.from(group.children).some((o) => o.value === form.status)
+    )
+      form.status = $("status").value = "all";
     for (const b of document.querySelectorAll("[data-kind]"))
       b.setAttribute("aria-pressed", String(form.type === b.dataset.kind));
     if (data) history();

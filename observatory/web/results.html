@@ -91,6 +91,7 @@
               id="pairChart"
               aria-label="Mean survival of the two models, from zero to 48 simulated hours"
             ></div>
+            <strong id="evalOutcome" hidden></strong>
             <p id="pairStats"></p>
           </div>
         </div>
@@ -165,12 +166,20 @@
               </select></label
             >
             <label
-              ><span class="sr">Report status</span
-              ><select id="status" aria-label="Report status">
+              ><span class="sr">Progress or evaluation outcome</span
+              ><select id="status" aria-label="Progress or evaluation outcome">
                 <option value="all">All statuses</option>
-                <option value="active">In progress</option>
-                <option value="done">Completed</option>
-                <option value="other">Other outcomes</option>
+                <optgroup label="Report progress">
+                  <option value="active">In progress</option>
+                  <option value="done">Finished processing</option>
+                  <option value="other">Other statuses</option>
+                </optgroup>
+                <optgroup id="evaluationOutcomes" label="Evaluation outcome">
+                  <option value="inconclusive">Inconclusive</option>
+                  <option value="retained">Retained</option>
+                  <option value="pending">Pending</option>
+                  <option value="promoted">Promoted</option>
+                </optgroup>
               </select></label
             >
           </div>
@@ -193,8 +202,8 @@
         </summary>
         <div class="inside">
           <p>
-            These are historical tests of two supervised versions of Qwen 4 35B. They
-            predate the current reinforcement learning comparisons.
+            These are historical tests of two supervised versions of Qwen 4 35B.
+            They predate the current reinforcement learning comparisons.
           </p>
           <section aria-labelledby="comparison" id="compare">
             <div class="topline">
@@ -259,11 +268,11 @@
               <summary><span>How should I read these results?</span></summary>
               <div class="inside notes">
                 <p>
-                  The two checkpoints are versions of Qwen 4 35B saved
-                  after five rounds of supervised fine-tuning. In the final
-                  test, each version faced the same three new scenarios under
-                  each input setting. We also tested Qwen 4 35B without fine-tuning
-                  using the detailed summary.
+                  The two checkpoints are versions of Qwen 4 35B saved after
+                  five rounds of supervised fine-tuning. In the final test, each
+                  version faced the same three new scenarios under each input
+                  setting. We also tested Qwen 4 35B without fine-tuning using
+                  the detailed summary.
                 </p>
                 <p>
                   The full prompt contains the original game instructions and

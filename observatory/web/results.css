@@ -622,6 +622,29 @@ p.small {
 #pairStats {
   font-size: 14px;
 }
+#evalOutcome {
+  display: block;
+  margin-top: 12px;
+  color: var(--gold);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.inside .evaluationNote {
+  margin: 0 0 16px;
+  max-width: 78ch;
+}
+.badge .kept {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font:
+    13px/1.35 Space,
+    Arial,
+    sans-serif;
+  text-wrap: balance;
+}
 .explainers {
   border-top: 1px solid var(--line);
   display: flex;
@@ -1092,7 +1115,19 @@ p.small {
     gap: 6px;
   }
 }
+@media (max-width: 440px) {
+  .selects {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  }
+  .selects select {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+}
 @media (max-width: 355px) {
+  .selects select {
+    font-size: 12px;
+  }
   .tabs {
     gap: 1px;
   }
