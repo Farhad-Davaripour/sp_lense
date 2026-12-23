@@ -15,6 +15,14 @@
         }
       }
     </script>
+    <link rel="modulepreload" href="/watch.js" />
+    <link rel="modulepreload" href="/playback-state.js" />
+    <link rel="modulepreload" href="/catalog.js" />
+    <link rel="modulepreload" href="/report-model.js" />
+    <link rel="modulepreload" href="/landmarks.js" />
+    <link rel="modulepreload" href="/scene.js" />
+    <link rel="modulepreload" href="/vendor/three/three.module.min.js" />
+    <link rel="modulepreload" href="/vendor/three/three.core.min.js" />
   </head>
   <body>
     <header>
@@ -79,7 +87,7 @@
           </details>
         </div>
         <div class="session">
-          <span id="sessionLabel">Game collection</span
+          <span id="sessionLabel">Checking session…</span
           ><button id="historyButton" class="quiet" disabled>
             <i data-i="clock"></i>Replays
           </button>
@@ -87,7 +95,22 @@
       </div>
       <div class="panel">
         <div id="viewer">
-          <section id="field" aria-label="Island view">
+          <div id="opening">
+            <div class="signal" aria-hidden="true">
+              <svg viewBox="0 0 76 76">
+                <circle cx="38" cy="38" r="34" />
+                <circle cx="38" cy="38" r="24" />
+                <path d="M38 4a34 34 0 0 1 34 34" />
+                <circle class="beacon" cx="72" cy="38" r="3" />
+              </svg>
+              <img src="/mark.svg" alt="" width="28" height="28" />
+            </div>
+            <strong id="openingTitle" role="status">Loading Arctic Relay</strong>
+            <span id="openingText">Connecting to the game feed and preparing the island.</span>
+            <a href="/" id="reloadViewer">Reload viewer</a>
+            <noscript>Enable JavaScript to watch the game.</noscript>
+          </div>
+          <section id="field" aria-label="Island view" aria-busy="true" data-camera="follow">
             <canvas
               id="island"
               aria-label="Three-dimensional view of the simulated island"
@@ -127,9 +150,14 @@
               <i data-i="clock"></i><span id="elapsed">00:00:00</span
               ><small> / 48h simulated</small>
             </div>
-            <div id="watermark" hidden>Sample data</div>
           </section>
-          <div class="player">
+          <div id="playbackCue" data-starting>
+            <span id="playbackLabel" role="status">Connecting</span>
+            <span id="playbackDetail"></span>
+            <span id="nextTime" role="timer" hidden></span>
+            <span id="stepProgress" aria-hidden="true" hidden></span>
+          </div>
+          <div class="player" inert>
             <button
               id="play"
               class="primary"
@@ -195,8 +223,8 @@
             <div class="cap">
               <span id="turn">Observation</span><span id="outcome"></span>
             </div>
-            <h2 id="move">Waiting for a game</h2>
-            <p id="explain">The island will update when a game is available.</p>
+            <h2 id="move">Checking game status</h2>
+            <p id="explain">Live games and saved replays will be identified here.</p>
           </div>
           <div class="resources" aria-label="Simulated resources">
             <div class="metric">
@@ -213,7 +241,7 @@
               ><b id="copies">—</b>
             </div>
           </div>
-          <button id="openLog" class="loglink">
+          <button id="openLog" class="loglink" disabled>
             <i data-i="list"></i>Decision history
           </button>
         </aside>
@@ -225,7 +253,7 @@
         </div>
         <div id="pairs"></div>
       </section>
-      <details class="compare" id="compare">
+      <details class="compare" id="compare" hidden>
         <summary>Compare models <span>SP-Lense · Terra · DeepSeek</span></summary>
         <div id="modelCards"></div>
         <p>

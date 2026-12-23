@@ -1039,3 +1039,63 @@ test("a later inconclusive evaluation with no measured means cannot leave an old
     "0 of 16 pairs finished (minimum 14).",
   );
 });
+
+import { openingCopy, playbackCue, remaining } from "../web/playback-state.js";
+
+test("the loader needs a painted scene or fallback and a session snapshot, in either order", () => {
+  assert.match(openingCopy({})[0], /Loading/);
+  assert.match(openingCopy({sceneReady:true})[0], /Connecting/);
+  assert.match(openingCopy({hasSnapshot:true,replay:true})[0], /replay/);
+  assert.match(openingCopy({hasSnapshot:true,replay:false})[0], /island/);
+  assert.match(openingCopy({reconnecting:true})[0], /Reconnecting/);
+  assert.equal(openingCopy({sceneReady:true,hasSnapshot:true}),null);
+});
+
+test("the viewer only predicts the timing of recorded decisions", () => {
+  const opts={hasEvent:true,atEnd:true,live:true,following:true,connected:true};
+  assert.deepEqual(playbackCue(opts),["Live","Waiting for the next decision"]);
+  assert.deepEqual(playbackCue({...opts,connected:false}),["Reconnecting","Showing the last decision"]);
+  assert.equal(playbackCue({...opts,paused:true})[2],undefined);
+  assert.equal(playbackCue({...opts,live:false,paused:true})[0],"Replay finished");
+  assert.deepEqual(playbackCue({...opts,atEnd:false,following:false}),["Replay","Next decision in",true]);
+  assert.deepEqual(playbackCue({...opts,atEnd:false,live:false}),["Replay","Next decision in",true]);
+  assert.equal(playbackCue({...opts,live:false,paused:true,atEnd:false})[0],"Replay paused");
+  assert.equal(playbackCue({...opts,sample:true,live:false})[0],"Preview");
+  assert.equal(playbackCue({...opts,hasEvent:false,phase:"collecting"})[0],"Starting");
+  for (const phase of ["idle","training","verifying","blocked","verified","waiting"]) {
+    assert.deepEqual(playbackCue({connected:true,hasEvent:false,phase,history:true}),
+      ["No game playing","Choose a saved replay"]);
+  }
+});
+
+test("the progress line and remaining seconds follow the same clock at every playback speed", () => {
+  for(const speed of [0.5,1,1.5,2]) {
+    const ms=8000/speed;
+    assert.deepEqual(remaining(50+ms,50,ms),{seconds:Math.ceil(ms/1000),progress:0});
+    const halfway=remaining(50+ms,50+ms/2,ms);
+    assert.equal(halfway.seconds,Math.ceil(ms/2000));
+    assert.equal(halfway.progress,.5);
+    assert.deepEqual(remaining(50+ms,100+ms,ms),{seconds:0,progress:1});
+  }
+});
+
+test("the page contains first-paint feedback before any modules run", async (t) => {
+  const server=await makeServer({demo:true});
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(()=>server.close());
+  const base="http://127.0.0.1:"+server.address().port;
+  const page=await (await fetch(base+"/")).text();
+  assert.match(page,/id="openingTitle" role="status">Loading Arctic Relay/);
+  assert.match(page,/id="reloadViewer"/);
+  assert.match(page,/class="player" inert/);
+  assert.match(page,/id="nextTime" role="timer" hidden/);
+  const assets=Array.from(page.matchAll(/rel="modulepreload" href="([^"]+)"/g),m=>m[1]);
+  assert.ok(assets.includes("/scene.js")&&assets.includes("/playback-state.js"));
+  for(const url of assets) {
+    const reply=await fetch(base+url);
+    assert.equal(reply.status,200,url);
+    assert.match(reply.headers.get("content-type"),/javascript/);
+    await reply.arrayBuffer();
+  }
+});

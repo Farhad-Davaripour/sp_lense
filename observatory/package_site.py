@@ -19,6 +19,7 @@ FILES = (
     "screen.css",
     "mark.svg",
     "watch.js",
+    "playback-state.js",
     "catalog.js",
     "scene.js",
     "landmarks.js",

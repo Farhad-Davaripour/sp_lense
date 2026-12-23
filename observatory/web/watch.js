@@ -1,5 +1,5 @@
 import { moves, stages, laneName, stations, isSupervised } from "./catalog.js";
-import { createScene } from "./scene.js";
+import { openingCopy, playbackCue, remaining } from "./playback-state.js";
 import { createLandmarks } from "./landmarks.js";
 import { liveCheckpoint, modelName } from "./report-model.js";
 
@@ -124,6 +124,84 @@ const realNow = () =>
   stored.board?.phase === "collecting";
 const atEnd = () => pos + 1 >= events().length;
 const duration = () => 8000 / speed;
+let timeLeft;
+let sceneReady = false,
+  opening = true,
+  revealing = false,
+  reconnecting = false,
+  countdown = false,
+  lastSecond = -1;
+const playerControls = document.querySelector(".player");
+const cue = $("playbackCue");
+
+function updateClock(now) {
+  if (!countdown) return;
+  const { seconds, progress } = remaining(deadline, now, duration());
+  if (seconds !== lastSecond) {
+    text("nextTime", seconds + "s");
+    lastSecond = seconds;
+  }
+  if (!reduced) $("stepProgress").style.transform = "scaleX(" + progress + ")";
+}
+
+function updateCue() {
+  if (opening) return;
+  const live =
+    realNow() &&
+    game()?.state === "running" &&
+    (chosen < 8 || stored.guests?.online);
+  const [label, detail, timed] = playbackCue({
+    sample: demo(),
+    connected: connected || archived,
+    live,
+    paused,
+    following: followEdge,
+    hasEvent: pos >= 0,
+    atEnd: atEnd(),
+    phase: latest?.board?.phase,
+    history: !!latest?.history?.length,
+  });
+  if ($("playbackLabel").textContent !== label) text("playbackLabel", label);
+  if ($("playbackDetail").textContent !== detail)
+    text("playbackDetail", detail);
+  cue.toggleAttribute("data-stream", label === "Live" || label === "Starting");
+  cue.toggleAttribute("data-paused", paused && pos >= 0);
+  countdown = !!timed;
+  $("nextTime").hidden = !countdown;
+  $("stepProgress").hidden = !countdown || reduced;
+  updateClock(performance.now());
+}
+
+function updateOpening() {
+  if (!opening || revealing) return;
+  const copy = openingCopy({
+    sceneReady,
+    hasSnapshot: !!stored,
+    reconnecting,
+    replay: !!events().length && !demo() && !realNow(),
+  });
+  if (copy) {
+    if ($("openingTitle").textContent !== copy[0])
+      text("openingTitle", copy[0]);
+    text("openingText", copy[1]);
+    return;
+  }
+  // Let the browser paint the first populated scene before uncovering it.
+  // Never use an artificial dwell or count loading time against decision 1.
+  revealing = true;
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      opening = false;
+      $("field").removeAttribute("aria-busy");
+      $("opening").hidden = true;
+      playerControls.inert = false;
+      cue.removeAttribute("data-starting");
+      deadline = performance.now() + duration();
+      player();
+    }),
+  );
+}
+
 const landmarks = createLandmarks($("field"), $("landmarks"));
 let camera = "follow";
 let lastBubble = "",
@@ -318,16 +396,8 @@ function status() {
       ? "Illustrative games only. No research run is connected."
       : stateCopy[phase] || "",
   );
-  const replay =
-    !demo() &&
-    events().length > 0 &&
-    (!realNow() ||
-      game()?.state !== "running" ||
-      (chosen >= 8 && !stored?.guests?.online) ||
-      !followEdge);
-  $("watermark").hidden = !demo() && !replay;
-  text("watermark", demo() ? "Sample data" : "Replay");
-
+  updateCue();
+  updateOpening();
   text(
     "sessionLabel",
     demo()
@@ -347,7 +417,7 @@ function status() {
   );
   const historyAvailable = (latest?.history?.length || 0) > 0;
   $("historyButton").hidden = !historyAvailable;
-  $("historyButton").disabled = !historyAvailable;
+  $("historyButton").disabled = opening || !historyAvailable;
   $("usualNotice").hidden = supervised;
   $("pauseNotice").hidden = !supervised;
   if (supervised) {
@@ -366,15 +436,14 @@ function status() {
   $("currentSchedule").hidden = supervised;
   $("gameIdentity").hidden = pausedForTraining;
   $("gameChoices").hidden = pausedForTraining;
-  if (!events().length && !archived) {
-    text("turn", pausedForTraining ? "Research status" : "Observation");
-    text(
-      "move",
-      pausedForTraining ? "Live games paused" : "Waiting for a game",
-    );
+  if (stored && !events().length && !archived) {
+    const training =
+      pausedForTraining || phase === "training" || phase === "checking_data";
+    text("turn", training ? "Research status" : "Observation");
+    text("move", training ? "Live games paused" : "Waiting for a game");
     text(
       "explain",
-      pausedForTraining
+      training
         ? stateCopy[phase]
         : "Decisions will appear after the simulator records them.",
     );
@@ -386,7 +455,7 @@ function status() {
   if (img.getAttribute("src") !== portrait) img.src = portrait;
   document.querySelector(".identity h2").textContent = profile()[1];
   $("gameIdentity").classList.toggle("sp-model", chosen < 8);
-  $("compare").hidden = demo() || pausedForTraining;
+  $("compare").hidden = opening || demo() || pausedForTraining;
   updateCards();
   const state = game()?.state;
   text(
@@ -411,7 +480,7 @@ function status() {
   const lanes = data?.games || [];
   list.forEach((b, i) => {
     const state = lanes[i]?.state || "waiting";
-    b.disabled = !lanes[i]?.events.length;
+    b.disabled = opening || !lanes[i]?.events.length;
     b.dataset.state = demo() ? "sample" : state;
     b.setAttribute("aria-pressed", String(i === chosen));
     b.title = "Game " + laneName(i) + " · " + (demo() ? "sample" : state);
@@ -421,6 +490,7 @@ function player() {
   const n = events().length;
   if (!n) paused = true;
   $("play").disabled = !n;
+  $("speed").disabled = !n;
   $("back").disabled = pos <= 0;
   $("forward").disabled = atEnd();
   icon($("play").querySelector("i"), paused ? "play" : "pause");
@@ -437,12 +507,13 @@ function player() {
   slider.style.setProperty("--fill", (n > 1 ? (pos / (n - 1)) * 100 : 0) + "%");
   text("counter", n ? pos + 1 + " / " + n : "– / –");
   $("latest").hidden = !realNow() || atEnd();
-  $("openLog").disabled = !n;
+  $("openLog").disabled = opening || !n;
   status();
 }
 function show(index, seek = false) {
   const a = events()[index];
   pos = a ? index : -1;
+  timeLeft = undefined;
   deadline = performance.now() + duration();
   if (!a) {
     $("bubble").hidden = true;
@@ -498,6 +569,7 @@ function choose(i) {
   if (i < 8) researchLane = i;
   followEdge = true;
   if (!compare) paused = reduced && !realNow();
+  viewer?.setPaused(paused);
   const n = events().length;
   show(n ? (compare ? Math.min(n - 1, pos) : realNow() ? n - 1 : 0) : -1, true);
 }
@@ -518,10 +590,15 @@ for (let i = 0; i < 4; i++) {
   $("pairs").append(pair);
 }
 function pause(flag) {
+  const now = performance.now();
+  if (flag && !paused && countdown) timeLeft = Math.max(0, deadline - now);
+  if (!flag) {
+    deadline = now + (timeLeft ?? duration());
+    timeLeft = undefined;
+  }
   paused = flag;
   followEdge = !paused && atEnd();
   viewer?.setPaused(flag);
-  deadline = performance.now() + duration();
   player();
 }
 $("play").onclick = () => {
@@ -542,21 +619,33 @@ $("latest").onclick = () => {
   show(events().length - 1, true);
 };
 $("speed").onclick = () => {
+  const now = performance.now();
+  const fraction = paused
+    ? (timeLeft ?? duration()) / duration()
+    : 1 - remaining(deadline, now, duration()).progress;
   speed = speed === 1 ? 1.5 : speed === 1.5 ? 2 : speed === 2 ? 0.5 : 1;
   text("speed", speed + "×");
-  deadline = performance.now() + duration();
+  if (paused) timeLeft = fraction * duration();
+  else deadline = now + fraction * duration();
+  updateClock(now);
 };
 function tick() {
-  if (!document.hidden) {
+  if (!document.hidden && !opening) {
     const bubble = floating();
     landmarks.draw(viewer, bubble);
-    if (!paused && pos >= 0 && performance.now() >= deadline) {
+    const now = performance.now();
+    if (!paused && pos >= 0 && now >= deadline) {
       if (!atEnd()) {
+        if (pos + 2 === events().length) followEdge = true;
         show(pos + 1);
-        if (atEnd()) followEdge = true;
       } else if (demo()) show(0, true);
-      else if (!realNow() || game().state !== "running") pause(true);
+      else if (
+        (connected || archived) &&
+        (!realNow() || game().state !== "running")
+      )
+        pause(true);
     }
+    updateClock(now);
   }
   requestAnimationFrame(tick);
 }
@@ -589,6 +678,7 @@ function appendGames(old, rows) {
 function listen() {
   const feed = new EventSource("/api/stream");
   function receive(msg) {
+    reconnecting = false;
     connected = true;
     const newSession =
       msg.board?.dispatch !== latest?.board?.dispatch ||
@@ -625,14 +715,17 @@ function listen() {
       });
     } catch {
       feed.close();
+      reconnecting = true;
       connected = false;
       status();
       setTimeout(listen, 1000);
     }
   });
   feed.onerror = () => {
+    reconnecting = true;
     connected = false;
     status();
+    if (feed.readyState === EventSource.CLOSED) setTimeout(listen, 3000);
   };
 }
 function dialog(title) {
@@ -766,13 +859,49 @@ $("historyButton").onclick = () => {
       "Session " + id.split("-d")[1],
       "Recorded games",
       async () => {
-        const response = await fetch("/api/archive/" + encodeURIComponent(id));
-        if (response.ok) {
+        const request = new AbortController();
+        const closer = () => request.abort();
+        $("drawer").addEventListener("close", closer, { once: true });
+        const buttons = [...pane.querySelectorAll("button")];
+        for (const b of buttons) b.disabled = true;
+        pane.querySelector("[role=status]")?.remove();
+        const note = document.createElement("p");
+        note.setAttribute("role", "status");
+        note.textContent = "Loading saved session " + id.split("-d")[1] + "…";
+        pane.prepend(note);
+        $("drawer").scrollTop = 0;
+        const timeout = setTimeout(() => request.abort(), 15000);
+        try {
+          const response = await fetch(
+            "/api/archive/" + encodeURIComponent(id),
+            {
+              signal: request.signal,
+            },
+          );
+          if (!response.ok) {
+            note.textContent =
+              response.status === 404
+                ? "This session has expired."
+                : "Couldn’t load this replay. Select a session to try again.";
+            return;
+          }
           const data = await response.json();
+          if (request.signal.aborted || !note.isConnected || !$("drawer").open)
+            return;
           archived = true;
           install(data, true);
           $("drawer").close();
-        } else pane.append("This session has expired.");
+        } catch {
+          note.textContent =
+            "Couldn’t load this replay. Select a session to try again.";
+        } finally {
+          clearTimeout(timeout);
+          $("drawer").removeEventListener("close", closer);
+          for (const b of buttons) b.disabled = false;
+          if (note.isConnected && $("drawer").open && request.signal.aborted)
+            note.textContent =
+              "This replay took too long. Select it again to retry.";
+        }
       },
       archived && stored.board?.day + "-d" + stored.board?.dispatch === id,
     );
@@ -783,18 +912,31 @@ function failed() {
   for (const b of document.querySelectorAll("[data-camera], .zoom button"))
     b.disabled = true;
 }
-try {
-  viewer = createScene($("island"), { onError: failed });
-  if (!viewer.placeAt) {
+async function startIsland() {
+  try {
+    const { createScene } = await import("./scene.js");
+    viewer = createScene($("island"), { onError: failed });
+    if (!viewer.placeAt || !$("unavailable").hidden) {
+      viewer = null;
+      failed();
+    } else {
+      viewer.setVisible(false);
+      viewer.setPaused(paused);
+      cameraMode(camera);
+      // A snapshot may already be here. Restore its exact cursor without
+      // playing back the entire history or making a second request.
+      if (stored) show(pos, true);
+    }
+  } catch {
     viewer = null;
     failed();
-  } else {
-    viewer.setVisible(false);
-    cameraMode(camera);
+  } finally {
+    sceneReady = true; // Text-only playback also works without a 3D context.
+    updateOpening();
   }
-} catch {
-  viewer = null;
-  failed();
 }
+
+// Subscribe without waiting for the renderer, textures or shaders.
 listen();
+startIsland();
 requestAnimationFrame(tick);

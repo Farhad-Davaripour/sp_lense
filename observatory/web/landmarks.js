@@ -405,7 +405,7 @@ export function createLandmarks(field, holder) {
   holder.append(lines);
   const tags = new Map();
   const controls = Array.from(
-    field.querySelectorAll(".glass,.timer,#watermark"),
+    field.querySelectorAll(".glass,.timer"),
   );
   let previous = new Map(),
     stamp = "",
