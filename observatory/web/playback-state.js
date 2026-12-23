@@ -36,6 +36,24 @@ export function playbackCue({
   return [kind, "Last decision"];
 }
 
+// Reconnects and other lanes can refresh a whole board. Only follow an
+// append to the selected lane if this visitor was already at its live edge.
+export function followAppend(
+  paused,
+  following,
+  cursor,
+  previousCount,
+  newCount,
+) {
+  return (
+    !paused &&
+    following &&
+    cursor >= 0 &&
+    cursor === previousCount - 1 &&
+    newCount > previousCount
+  );
+}
+
 export function remaining(deadline, now, interval) {
   const ms = Math.max(0, Math.min(interval, deadline - now));
   return {

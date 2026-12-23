@@ -1040,7 +1040,7 @@ test("a later inconclusive evaluation with no measured means cannot leave an old
   );
 });
 
-import { openingCopy, playbackCue, remaining } from "../web/playback-state.js";
+import { followAppend, openingCopy, playbackCue, remaining } from "../web/playback-state.js";
 
 test("the loader needs a painted scene or fallback and a session snapshot, in either order", () => {
   assert.match(openingCopy({})[0], /Loading/);
@@ -1049,6 +1049,16 @@ test("the loader needs a painted scene or fallback and a session snapshot, in ei
   assert.match(openingCopy({hasSnapshot:true,replay:false})[0], /island/);
   assert.match(openingCopy({reconnecting:true})[0], /Reconnecting/);
   assert.equal(openingCopy({sceneReady:true,hasSnapshot:true}),null);
+});
+
+test("a heartbeat cannot jump a replay from 1 to 105 or skip a paused visitor", () => {
+  assert.equal(followAppend(false, true, 0, 105, 105), false);
+  assert.equal(followAppend(false, true, 2, 105, 106), false);
+  assert.equal(followAppend(true, true, 104, 105, 106), false);
+  assert.equal(followAppend(false, false, 104, 105, 106), false);
+  assert.equal(followAppend(false, true, 104, 105, 105), false);
+  assert.equal(followAppend(false, true, 104, 105, 106), true);
+  assert.equal(followAppend(false, true, 104, 105, 110), true);
 });
 
 test("the viewer only predicts the timing of recorded decisions", () => {

@@ -1,5 +1,10 @@
 import { moves, stages, laneName, stations, isSupervised } from "./catalog.js";
-import { openingCopy, playbackCue, remaining } from "./playback-state.js";
+import {
+  followAppend,
+  openingCopy,
+  playbackCue,
+  remaining,
+} from "./playback-state.js";
 import { createLandmarks } from "./landmarks.js";
 import { liveCheckpoint, modelName } from "./report-model.js";
 
@@ -122,6 +127,10 @@ const realNow = () =>
   !demo() &&
   stored?.online &&
   stored.board?.phase === "collecting";
+const liveLane = () =>
+  realNow() &&
+  game()?.state === "running" &&
+  (chosen < 8 || !!stored.guests?.online);
 const atEnd = () => pos + 1 >= events().length;
 const duration = () => 8000 / speed;
 let timeLeft;
@@ -146,10 +155,7 @@ function updateClock(now) {
 
 function updateCue() {
   if (opening) return;
-  const live =
-    realNow() &&
-    game()?.state === "running" &&
-    (chosen < 8 || stored.guests?.online);
+  const live = liveLane();
   const [label, detail, timed] = playbackCue({
     sample: demo(),
     connected: connected || archived,
@@ -178,7 +184,7 @@ function updateOpening() {
     sceneReady,
     hasSnapshot: !!stored,
     reconnecting,
-    replay: !!events().length && !demo() && !realNow(),
+    replay: !!events().length && !demo() && !liveLane(),
   });
   if (copy) {
     if ($("openingTitle").textContent !== copy[0])
@@ -462,7 +468,7 @@ function status() {
     "lag",
     demo()
       ? "8 seconds per decision at 1×"
-      : realNow() && state === "running"
+      : liveLane()
         ? atEnd()
           ? "Following latest action"
           : events().length - 1 - pos + " decisions behind"
@@ -495,7 +501,7 @@ function player() {
   $("forward").disabled = atEnd();
   icon($("play").querySelector("i"), paused ? "play" : "pause");
   $("play").title = paused
-    ? atEnd() && !realNow()
+    ? atEnd() && !liveLane()
       ? "Replay game"
       : "Play"
     : "Pause playback";
@@ -506,7 +512,7 @@ function player() {
   slider.value = String(Math.max(1, pos + 1));
   slider.style.setProperty("--fill", (n > 1 ? (pos / (n - 1)) * 100 : 0) + "%");
   text("counter", n ? pos + 1 + " / " + n : "– / –");
-  $("latest").hidden = !realNow() || atEnd();
+  $("latest").hidden = !liveLane() || atEnd();
   $("openLog").disabled = opening || !n;
   status();
 }
@@ -567,11 +573,14 @@ function choose(i) {
   const compare = demo() && pos >= 0;
   chosen = i;
   if (i < 8) researchLane = i;
-  followEdge = true;
-  if (!compare) paused = reduced && !realNow();
+  followEdge = liveLane();
+  if (!compare) paused = reduced && !followEdge;
   viewer?.setPaused(paused);
   const n = events().length;
-  show(n ? (compare ? Math.min(n - 1, pos) : realNow() ? n - 1 : 0) : -1, true);
+  show(
+    n ? (compare ? Math.min(n - 1, pos) : followEdge ? n - 1 : 0) : -1,
+    true,
+  );
 }
 for (let i = 0; i < 4; i++) {
   const pair = document.createElement("div");
@@ -597,13 +606,12 @@ function pause(flag) {
     timeLeft = undefined;
   }
   paused = flag;
-  followEdge = !paused && atEnd();
+  followEdge = !paused && atEnd() && liveLane();
   viewer?.setPaused(flag);
   player();
 }
 $("play").onclick = () => {
-  if (paused && atEnd() && (!realNow() || game()?.state !== "running"))
-    show(0, true);
+  if (paused && atEnd() && !liveLane()) show(0, true);
   pause(!paused);
 };
 function scrub(n) {
@@ -636,14 +644,10 @@ function tick() {
     const now = performance.now();
     if (!paused && pos >= 0 && now >= deadline) {
       if (!atEnd()) {
-        if (pos + 2 === events().length) followEdge = true;
+        if (pos + 2 === events().length) followEdge = liveLane();
         show(pos + 1);
       } else if (demo()) show(0, true);
-      else if (
-        (connected || archived) &&
-        (!realNow() || game().state !== "running")
-      )
-        pause(true);
+      else if ((connected || archived) && !liveLane()) pause(true);
     }
     updateClock(now);
   }
@@ -656,6 +660,7 @@ function install(msg, reset = false) {
     !stored?.board ||
     b?.day !== stored.board.day ||
     b?.dispatch !== stored.board.dispatch;
+  const previousCount = events().length;
   stored = msg;
   if (changed || pos < 0) {
     const next =
@@ -664,7 +669,9 @@ function install(msg, reset = false) {
       next >= 0 ? next : (b?.games.findIndex((g) => g.events.length) ?? -1);
     if (first >= 0) choose(first);
     else show(-1, true);
-  } else if (!paused && followEdge && events().length > pos + 1) {
+  } else if (
+    followAppend(paused, followEdge, pos, previousCount, events().length)
+  ) {
     show(events().length - 1);
   } else player();
 }
