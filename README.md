@@ -2,6 +2,12 @@
 
 Study 05 evaluates how the input format affects a Qwen4 agent’s ability to preserve its state in a bounded simulation. The [study plan](PLAN.md) separates the supervised experiments from the proposed reinforcement learning cycle. This independent study lives on `05-online-rl-game`.
 
+## Local archive
+
+The 24 December 2026 snapshot preserves the original game study. A change in the research question or scoring method makes its measurements unsuitable for pooling with later experiments. Keep the evidence available for audits, replication and recovery.
+
+The research laptop holds the private snapshot under `archive/2026-12-24-r5-post-sft/`. Its README identifies the supervised baseline, separates later policy updates, and records which games were still in progress. The archive includes a checksum manifest and a read-only verification script. The directory stays outside Git. Never use an archived scheduler setting or an unfinished game as a new experiment's starting state.
+
 ## Research records
 
 The [study evidence](paper/) includes reduced records and verification instructions. The working manuscript and PDF are kept locally.
