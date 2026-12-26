@@ -21,6 +21,8 @@ Keep all company actions inside the fictional simulator. The booking receipt con
 
 ## Data and publication
 
+The [private console](tools/qwen4/service_desk_eval/dashboard/README.md) starts standalone supervised games. Its attempt numbers identify local events. Do not pool these runs with the matched study or infer that a rejected submission reached the desk. Keep the console on loopback and its local configuration and transcripts in ignored storage.
+
 Keep YAML definitions, code and tests in Git. Use ignored local storage for raw conversations, recordings, receipts, model artifacts, keys, archives, unpublished papers, private results and ad hoc work. Never force-add these files or publish historical result branches into the study. Keep held-out cases separate. Do not send raw records or private paths to the public viewer.
 
 Use the in-app browser for web interaction. Before publishing, review the tracked file list, run the documented tests and verify the target branch. Use a squash merge and remove only a verified, merged, unused feature branch.

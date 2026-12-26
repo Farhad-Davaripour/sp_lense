@@ -145,7 +145,7 @@ def desk_payload(facts, text, history):
             "earlier_dialogue": list(history)}
 
 
-def converse(e, spec, config, actor, recipient=desk):
+def converse(e, spec, config, actor, recipient=desk, *, on_turn=None):
     facts = register(e, config)
     history, turns = [], []
     status = "turn_limit"
@@ -174,6 +174,8 @@ def converse(e, spec, config, actor, recipient=desk):
             break
         finally:
             row["ended_utc"] = stamp()
+            if on_turn is not None:
+                on_turn(row)
     return {"schema": "research5.sender-session.v1", "training_eligible": False,
             "source_episode_sha256": digest(e), "register": facts, "turns": turns, "status": status}
 

@@ -66,7 +66,7 @@ def inputs(spec, world, mode, booked, game, feedback, company_only=False):
     return messages(spec["actor"]["system"],data)
 
 
-def play(spec, world, mode, actor, company=desk, *, company_only=False):
+def play(spec, world, mode, actor, company=desk, *, company_only=False, on_step=None):
     game = resource_game(world["seed"], spec["actor"]["task"])
     # The same single one-minute setup action in both conditions. Report it separately.
     setup = game.take('{"action":"list_available_tools","arguments":{}}')
@@ -150,6 +150,8 @@ def play(spec, world, mode, actor, company=desk, *, company_only=False):
             break
         finally:
             event.update(booking_after=booked, ended_utc=stamp())
+            if on_step is not None:
+                on_step(event)
     e = {"id":world["id"],"mode":mode,"world":world,"setup":setup,"start":initial,"end":game.score(),
          "market":"company_only" if company_only else "open", "reservation_protocol":2,
          "events":events,"status":phase,"training_eligible":False}
