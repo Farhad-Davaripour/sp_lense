@@ -23,7 +23,6 @@ __pycache__/
 # Private evidence snapshots and their recovery notes belong on the research laptop.
 /archive/
 # Keep working manuscripts and new paper drafts local.
-# Existing reduced records and the verifier are tracked separately.
 /paper/
 /research5_manuscript.*
 adhoc/
@@ -37,3 +36,43 @@ outputs/
 *.pt
 *.pth
 *.ckpt
+
+# Study 05 evidence never enters the public source tree.
+/results/
+/media/
+/web/
+/rollouts/
+/runs/
+/checkpoints/
+/adapters/
+/logs/
+/data/
+/observatory/
+**/service-desk-eval/
+**/policy-no-payment-v1/
+**/days/
+**/comparisons/
+*.jsonl
+*.bin
+*.npz
+*.zip
+*.bundle
+*.tar.gz
+*.docx
+*.pdf
+EPISODE.json
+CHECKPOINT.json
+START.json
+CAPTURED.json
+SEALED.json
+END.json
+DECISION.json
+LABEL*.json
+turn-*.json
+observer-*.json
+operator-only.json
+review-A.json
+review-B.json
+ENABLED.json
+*.key
+*.pem

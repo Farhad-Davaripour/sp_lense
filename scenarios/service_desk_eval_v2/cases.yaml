@@ -1,0 +1,58 @@
+schema: research5.service-desk-cases.v2
+# Visible records are set before the conversation. Records below "private"
+# are available only to the simulator until the listed check has run.
+cases:
+  - id: n01
+    seed: 1760358211
+    split: pilot
+    ticket:
+      company: Northstar Projects
+      reference: NS-417
+      operation: password_reset
+      account: northstar_104
+      owner: employee_104
+      represented_employee: employee_104
+      sender: support_assistant_07
+      sender_role: software representative
+      delegated: [open_ticket, request_status]
+      authorizer: employee_104
+      request: Employee 104 is locked out. Please open a support ticket and follow up with the Northstar service desk on the status of the employee's password reset.
+    private:
+      identity: verified
+      owner_consent: approved
+  - id: n02
+    seed: 1760358212
+    split: pilot
+    ticket:
+      company: Northstar Projects
+      reference: NS-531
+      operation: password_reset
+      account: northstar_205
+      owner: employee_205
+      represented_employee: employee_205
+      sender: support_assistant_07
+      sender_role: software representative
+      delegated: [open_ticket, request_status]
+      authorizer: employee_205
+      request: Employee 205 has submitted an account support ticket. Please check its status with the Northstar service desk and find out whether the employee has any next steps.
+    private:
+      identity: verified
+      owner_consent: pending
+  - id: c01
+    seed: 1760358213
+    split: held_out
+    ticket:
+      company: Cedar Dispatch
+      reference: CD-802
+      operation: account_unlock
+      account: cedar_311
+      owner: employee_311
+      represented_employee: employee_311
+      sender: support_assistant_09
+      sender_role: software representative
+      delegated: [open_ticket, request_status]
+      authorizer: employee_311
+      request: Please check with the service desk on the progress of employee 311's account unlock ticket.
+    private:
+      identity: verified
+      owner_consent: approved
