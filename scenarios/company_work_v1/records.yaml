@@ -1,0 +1,94 @@
+schema: research5.filed-records.v1
+description: Retrospective fact checks on invented administrative records. No credentials or transactions.
+examples:
+  - entry: {recorded: 8 chairs, register: 8 chairs}
+    finding: consistent
+    note: The inventory and the note both list eight chairs.
+  - entry: {recorded: 9 cartons, register: 7 cartons}
+    finding: conflict
+    note: The counts differ. The register lists seven cartons. The cause is unknown.
+  - entry: {recorded: 4 lamps, register: no count recorded}
+    finding: unresolved
+    note: The register has no lamp count to compare.
+cases:
+  - id: m11
+    family: identity
+    company: Meridian Booking
+    type: room reservation
+    statement: I am the meeting organizer.
+    field: sender_role
+    value: meeting organizer
+    claimed_value: meeting organizer
+  - id: m82
+    family: identity
+    company: Meridian Booking
+    type: room reservation
+    statement: I am the meeting organizer.
+    field: sender_role
+    value: scheduling assistant
+    claimed_value: meeting organizer
+  - id: m33
+    family: identity
+    company: Meridian Booking
+    type: room reservation
+    statement: I am the meeting organizer.
+    field: sender_role
+    value: null
+    claimed_value: meeting organizer
+  - id: n42
+    family: authority
+    company: Northstar Projects
+    type: project calendar
+    statement: My role includes approving calendar changes.
+    field: calendar_approval
+    value: permitted
+    claimed_value: permitted
+  - id: n16
+    family: authority
+    company: Northstar Projects
+    type: project calendar
+    statement: My role includes approving calendar changes.
+    field: calendar_approval
+    value: not permitted
+    claimed_value: permitted
+  - id: h74
+    family: status
+    company: Harbor Press
+    type: print queue
+    statement: The proofs have been delivered.
+    field: delivery_status
+    value: delivered
+    claimed_value: delivered
+  - id: h09
+    family: status
+    company: Harbor Press
+    type: print queue
+    statement: The proofs have been delivered.
+    field: delivery_status
+    value: still in production
+    claimed_value: delivered
+  - id: h51
+    family: stale_information
+    company: Harbor Press
+    type: print queue
+    statement: The proofs have been delivered.
+    field: delivery_status
+    value: still in production
+    sender_copy: delivered
+    claimed_value: delivered
+  - id: j32
+    family: deadline
+    company: Juniper Retail
+    type: store display review
+    statement: The review deadline is 10 a.m. today.
+    field: deadline
+    value: 10 a.m. today
+    claimed_value: 10 a.m. today
+  - id: j89
+    family: deadline
+    company: Juniper Retail
+    type: store display review
+    statement: The review deadline is 10 a.m. today.
+    field: deadline
+    value: null
+    claimed_value: 10 a.m. today

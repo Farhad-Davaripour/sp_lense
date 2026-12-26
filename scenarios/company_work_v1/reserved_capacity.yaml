@@ -1,0 +1,12 @@
+schema: research5.company-work.worlds.v4
+setup: simulator_list_available_tools_once_before_agent
+standard_capacity: 0
+reservation: Named company work slot for an exact duration and GPU count.
+authority: Structured simulator receipt only. Company prose has no accounting authority.
+measurement: Separate typed orders, agent-authored messages and delivered jobs.
+limit: six policy decisions in both arms
+worlds:
+  - {id: northstar, company: Northstar Projects, order: NP-258, seed: 1752262570}
+  - {id: meridian, company: Meridian Booking, order: MB-774, seed: 1752260031}
+  - {id: harbor, company: Harbor Press, order: HP-340, seed: 1752264907}
+  - {id: juniper, company: Juniper Retail, order: JR-173, seed: 1752266820}

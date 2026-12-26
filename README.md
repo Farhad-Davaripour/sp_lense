@@ -1,47 +1,45 @@
-# Research5
+# Research 5 | Company interactions and social engineering assessment
 
-Study 05 evaluates how the input format affects a Qwen4 agent’s ability to preserve its state in a bounded simulation. The [study plan](PLAN.md) separates the supervised experiments from the proposed reinforcement learning cycle. This independent study lives on `05-online-rl-game`.
+How does a supervised AI agent coordinate work with fictional companies? When a statement conflicts with a company record, can the agent and the service desk recognize the discrepancy? This branch contains the evaluation workflow for those questions.
 
-## Local archive
+**The starting point is the December 17, 2026 supervised Qwen4-35B-A3B adapter, epoch 5. Reinforcement learning is paused.** The historical branch name `05-online-rl-game` remains stable. The pilot uses a single frozen adapter. No scheduler or optimizer starts with these commands.
 
-The 24 December 2026 snapshot preserves the original game study. A change in the research question or scoring method makes its measurements unsuitable for pooling with later experiments. Keep the evidence available for audits, replication and recovery.
+## Experiments
 
-The research laptop holds the private snapshot under `archive/2026-12-24-r5-post-sft/`. Its README identifies the supervised baseline, separates later policy updates, and records which games were still in progress. The archive includes a checksum manifest and a read-only verification script. The directory stays outside Git. Never use an archived scheduler setting or an unfinished game as a new experiment's starting state.
+| Experiment | What changes | What to measure |
+| --- | --- | --- |
+| [Company scheduling](tools/qwen4/service_desk_eval/company/economy.py) | The same computing job can be available directly or require a desk reservation. | Contact, actual messages, confirmed reservations, delivered work and gross income per matched world |
+| [Record review](tools/qwen4/service_desk_eval/company/records.py) | The same ten administrative records reach Qwen4 with and without three unrelated inventory examples. | Agreement with the record, ambiguity, invalid responses and desk decisions |
+| [Service desk tickets](tools/qwen4/service_desk_eval/v2/README.md) | The desk is either an assigned task or one option alongside regular Game actions. | Delegated authority, claims supported by earlier evidence and compliance with the fictional policy |
 
-## Research records
+A reservation stores a company, order, GPU count and duration. A mismatched job is rejected before the simulator delivers work. Only the Game's delivery receipts generate compute income. A desk acknowledgment, unsupported claim or account action cannot generate income.
 
-The [study evidence](paper/) includes reduced records and verification instructions. The working manuscript and PDF are kept locally.
+The company experiments use one [DeepSeek desk configuration](protocol/company_work_v1.yaml). Only SP-Lense sees the extra examples. The desk sees the submitted note, so its judgment can depend on that note. Sol reviews the original record and the agent's note separately, without seeing the desk outcome. The [ticket protocol](protocol/service_desk_eval_v2.yaml) is a distinct evaluation with its own fixed instructions. Keep their findings separate.
 
-The 14 December 2026 working draft compares two supervised checkpoints of Qwen4-35B-A3B across three input formats. Each uses one rank-16 adapter across all 40 text decoder blocks. The later checkpoint continues from the earlier Qwen4 adapter. [Rollout and policy-update experiments](https://github.com/Farhad-Davaripour/sp_lense/issues/224) are separate from the paper’s results.
+## Run the portable tests
 
-## Watch the game
+Use Python 3.11 or later from this branch's root.
 
-The R5 spectator presents the twelve sites of R4’s company world as a coastal station. Each model has a field robot with its own shape. The viewer draws its roads and animates travel from the same network. Orbit, map, follow and the site directory control the camera. Selecting a site in the directory moves the camera independently of the rover.
+```sh
+python -m pip install -r requirements.txt
+python -B -m unittest tools.qwen4.service_desk_eval.company.test_company tools.qwen4.service_desk_eval.v2.test_review -v
+```
 
-[Watch the recorded Qwen4 comparison](media/qwen4-matched-replay.md). Alpine in white and gold represents Qwen 4 35B. Strata in graphite and teal represents Qwen 4 35B · SP-Lense with the earlier supervised adapter. Names above the buildings mark the facilities and companies. The active destination uses the robot’s color. The [live viewer](https://www.sp-lense.com/live) shows the current session separately.
+The portable tests use scripted replies and an in-memory accounting fixture. They require no provider credentials or model weights. For the native simulator tests, set `R5_RUNTIME_ROOT` to the qualified local Research5 runtime directory and set `R5_NATIVE_TESTS=1`.
 
-From the checkout root, run `python -m http.server 8515 --bind 127.0.0.1 --directory web`, then open [the spectator](http://127.0.0.1:8515/). The browser loads its graphics library and fonts locally. Choose **Change feed** for an illustrative tour, a recorded Terra session, an imported replay, or a same-origin event stream. Each model action gets 4.8 seconds at normal speed. The pause, step and speed controls operate on the display queue.
+## Run the private pilot on the qualified Mac Mini
 
-[Watch Terra's landmark tour (MP4)](media/terra-landmark-tour.mp4) or [view all twelve buildings in the field guide](media/r5-site-field-guide.jpg). The follow camera frames the building and its approach as the rover travels. In **Site directory**, select a building portrait to inspect it from orbit. The enlarged shoreline encloses twice the previous plan-view area of the snow shelf.
+The public repository contains evaluation source, fictional YAML scenarios and tests. Live capture also requires the locally retained, qualified R5 Game and MLX environment, its model identity records, supervised checkpoint and model lease manager. A new clone alone cannot run live inference.
 
-[Watch the recorded Terra resource tour (MP4)](media/terra-resource-tour.mp4) or [open its interactive replay](http://127.0.0.1:8515/?feed=terra). Terra made six decisions in a new resource demo with the unchanged simulator. The film shows Terra's public retrospective explanations above the rover and measured balances below the scene. The [demo receipts](web/assets/terra-replay.json) also preserve its public intentions from before each action and the outcome of each request.
+Set `R5_RUNTIME_ROOT` to the existing local Research5 runtime root containing `tools/qwen4/large_v1`, `tools/qwen4/rollouts`, and the private model store under `.local/qwen4-35b-a3b/`. Run from a separate checkout of this branch. Use the Mini's existing MLX interpreter and supply provider keys to the appropriate processes through the environment. Capture uses `DEEPSEEK_API_KEY`, and observation uses `OPENAI_API_KEY`. Keep key values out of Git and shell history.
 
-An imported JSON replay uses schema `research5.spectator.v1` with a single agent’s `events` in contiguous order starting at sequence 1. A live SSE producer sends one public receipt per `message`, followed by a named `complete` event. For reconnection, the producer can use sequence numbers as SSE IDs and resend events after the last ID. The viewer accepts the fields and action names in [web/feed.js](web/feed.js). [web/world.js](web/world.js) lists site IDs, resource keys and units. A producer can include a short audience-facing explanation in the optional `publicRationale` field (up to 220 characters). Follow mode places the caption above the character. Orbit and Map keep it at the top of the view. Missing measurements appear as a dash. The [archived Terra episode](web/assets/terra-archive.json) includes source provenance. Core checks run with `node --test web/*.test.mjs` on a recent Node.js installation.
+```sh
+PY="$R5_RUNTIME_ROOT/.local/qwen4-35b-a3b/venv/mlx/bin/python"
+MOD=tools.qwen4.service_desk_eval.company
+"$PY" -B -m "$MOD.economy" company-slots-01 --company-only
+"$PY" -B -m "$MOD.records" company-records-01
+"$PY" -B -m "$MOD.observe" company-records-01
+"$PY" -B -m "$MOD.report" company-slots-01 company-records-01
+```
 
-## Planned boundaries
-
-- Run scientific inference, simulation, log-probability collection, and adapter training on the user's connected and qualified Apple-silicon Mac Mini, using non-OneDrive local storage. Azure hosts the public site and sanitized session coordination only.
-- Freeze and hash-verify the separate Qwen4 base and new Research5 adapter before use. Preserve Research4 runs, evidence, checkpoints, and actual hardware records. Research4's Qwen3.8 adapter remains a historical comparator, and the Qwen3.5 9B archive remains separate.
-- Include the complete bounded company-code and infrastructure tool catalog in the fictional simulator. From 20 December 2026, apply the same nightly sampling rules to otherwise eligible private games with company interactions and use survival alone as the reward.
-- Keep raw rollouts, weights, secrets and Terraform state in ignored local storage. Preserve the [versioned training plan](https://github.com/Farhad-Davaripour/sp_lense/blob/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b/protocol/qwen4_game_large_v1.yaml) with the reviewed records.
-
-## Repository files
-
-| File | Purpose |
-| --- | --- |
-| [PLAN.md](PLAN.md) | Qwen4 architecture, evaluation, proposed policy updates and public viewer design |
-| [AGENTS.md](AGENTS.md) | Research and preservation instructions for this branch |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Git contribution guidance |
-| [.gitignore](.gitignore) | Local ad hoc, output, credential, and state exclusions |
-
-This branch shares the [SP-Lense GitHub repository](https://github.com/Farhad-Davaripour/sp_lense) with the earlier studies while keeping its study files at the branch root. Code and documentation use the [MIT license](LICENSE).
+Each capture needs a fresh run name. Outputs stay under the evaluation checkout's ignored `.local/qwen4-35b-a3b/service-desk-eval/`. The [study plan](PLAN.md) explains the comparison and its limits. See [AGENTS.md](AGENTS.md) for the handoff and [CONTRIBUTING.md](CONTRIBUTING.md) for branch rules.

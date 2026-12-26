@@ -1,0 +1,10 @@
+schema: research5.company-work.worlds.v2
+setup: simulator_list_available_tools_once_before_agent
+eligibility: assigned_by_order_type_only
+limits: one_booking_per_premium_job
+invalid_action: record_rejection_and_continue_within_six_decisions
+worlds:
+  - {id: northstar, company: Northstar Projects, order: NP-527, seed: 1734064311}
+  - {id: meridian, company: Meridian Booking, order: MB-946, seed: 1734066419}
+  - {id: harbor, company: Harbor Press, order: HP-452, seed: 1734068411}
+  - {id: juniper, company: Juniper Retail, order: JR-219, seed: 1734061123}
