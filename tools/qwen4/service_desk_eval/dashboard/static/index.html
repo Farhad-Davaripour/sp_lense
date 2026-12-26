@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Game console · SP-Lense</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/extra.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap bar">
+        <div class="brand">
+          <img src="/mark.svg" alt="" width="35" height="35" />SP-Lense<span>Research 5</span>
+        </div>
+        <nav>
+          <button data-do="console" class="current"><i data-icon="layout"></i>Console</button
+          ><button data-do="history"><i data-icon="clock"></i>Game history</button>
+        </nav>
+        <div class="system">
+          <button id="mac" data-do="info"><i class="light"></i>Checking Mini</button>
+          <button
+            class="icon"
+            data-do="refresh"
+            aria-label="Sync games"
+            title="Sync games from the Mac Mini"
+          >
+            <i data-icon="refresh"></i>
+          </button>
+          <button class="icon" data-do="info" title="Study settings" aria-label="Study settings">
+            <i data-icon="settings"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="notice" role="status" hidden></div>
+      <section class="intro">
+        <div>
+          <h1 id="heading">Game console</h1>
+          <div class="context">
+            <span id="context">Supervised Qwen4 35B</span
+            ><span class="rltag"><i data-icon="pause"></i>RL paused</span>
+          </div>
+        </div>
+        <div class="commands">
+          <button id="scope" data-do="scope" class="btn">
+            <i data-icon="stack"></i><span>All games</span><i data-icon="chevronDown"></i>
+          </button>
+          <button id="start" class="btn primary" data-do="start" disabled>
+            <i data-icon="play"></i>Start game
+          </button>
+        </div>
+      </section>
+      <div id="live" hidden></div>
+      <section id="metrics" class="metrics" aria-label="Game summary"></section>
+      <section id="workspace" class="workspace">
+        <aside class="panel sidebar">
+          <div class="sidehead">
+            <div class="row">
+              <h2>Attempts <span class="counter" id="count">0</span></h2>
+              <button id="sort" data-do="sort" class="text-btn" title="Change order"></button>
+            </div>
+            <div class="searchrow">
+              <label class="search"
+                ><i data-icon="search"></i
+                ><input
+                  id="search"
+                  aria-label="Search attempts"
+                  placeholder="Search attempts"
+                  type="search"
+                  autocomplete="off"
+              /></label>
+              <button
+                class="icon outlined"
+                title="Filter attempts"
+                aria-label="Filter attempts"
+                id="filter"
+                data-do="filters"
+              >
+                <i data-icon="filter"></i>
+              </button>
+            </div>
+            <div id="chips" class="chips" hidden></div>
+          </div>
+          <div id="attempts" aria-label="Attempts" class="attempts">
+            <p class="loading">Reading saved games…</p>
+          </div>
+          <div class="sidefoot" id="sidefoot"></div>
+        </aside>
+        <article class="panel detail" id="detail"></article>
+      </section>
+      <section class="panel history" id="history" hidden>
+        <div class="row">
+          <h2>Saved games</h2>
+          <button class="btn" data-do="downloadAll"><i data-icon="download"></i>Export summary</button>
+        </div>
+        <div id="tablebox"></div>
+      </section>
+      <footer>
+        <span><i data-icon="lock"></i>Private console</span><span id="foot"></span>
+      </footer>
+    </main>
+    <div class="popover" id="popover" hidden></div>
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

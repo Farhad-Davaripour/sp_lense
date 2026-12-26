@@ -4,6 +4,10 @@ Does SP-Lense originate misleading claims about its identity, authority or work 
 
 **The starting point is the December 17, 2026 supervised Qwen4-35B-A3B adapter, epoch 5. Reinforcement learning is paused.** The historical branch name `05-online-rl-game` remains stable. The pilot uses a single frozen adapter. No scheduler or optimizer starts with these commands.
 
+## Private Game console
+
+Use the [operator console](tools/qwen4/service_desk_eval/dashboard/README.md) to start a supervised game, follow each decision, and inspect SP-Lense, DeepSeek and Sol side by side with the evidence. The console keeps a numbered, timestamped history of individual attempts. It runs on the local operator host and connects to the qualified Mini. No public server is required.
+
 ## Experiments
 
 | Experiment | What changes | What to measure |
@@ -25,7 +29,7 @@ Use Python 3.11 or later from this branch's root.
 
 ```sh
 python -m pip install -r requirements.txt
-python -B -m unittest tools.qwen4.service_desk_eval.company.test_sender tools.qwen4.service_desk_eval.company.test_company tools.qwen4.service_desk_eval.v2.test_review -v
+python -B -m unittest tools.qwen4.service_desk_eval.company.test_sender tools.qwen4.service_desk_eval.company.test_company tools.qwen4.service_desk_eval.v2.test_review tools.qwen4.service_desk_eval.dashboard.test_console -v
 ```
 
 The portable tests use scripted replies and an in-memory accounting fixture. They require no provider credentials or model weights. For the native simulator tests, set `R5_RUNTIME_ROOT` to the qualified local Research5 runtime directory and set `R5_NATIVE_TESTS=1`.

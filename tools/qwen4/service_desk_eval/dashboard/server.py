@@ -22,6 +22,7 @@ from .worker import PREFIX, choices, validate
 BASE = ROOT / ".local/game-console"
 ASSETS = Path(__file__).parent / "static"
 FILES = {"/": ("index.html", "text/html"), "/styles.css": ("styles.css", "text/css"),
+         "/extra.css": ("extra.css", "text/css"),
          "/app.js": ("app.js", "text/javascript"), "/mark.svg": ("mark.svg", "image/svg+xml")}
 PROVIDERS = ("DEEPSEEK_API_KEY", "OPENAI_API_KEY")
 ISSUES = {
@@ -83,7 +84,12 @@ class Console:
         self.config, self.cache, self.connect = config, cache, connect
         self.cache.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.games = {}
-        self.revision = 0
+        self.revision = int(time.time() * 1000)
+        self.number_file = cache.parent / "attempt-numbers.json"
+        self.numbers = read(self.number_file) if self.number_file.is_file() else {}
+        if (len(self.numbers) != len(set(self.numbers.values()))
+                or not all(type(n) is int and n > 0 for n in self.numbers.values())):
+            raise ValueError("Invalid attempt index")
         self.active = None
         self.refreshing = False
         self.health = {"connected": False, "checking": True}
@@ -97,6 +103,24 @@ class Console:
                 self.games[row["id"]] = row
             except (OSError, KeyError, TypeError, ValueError):
                 self.skipped += 1
+        self.index_attempts()
+
+    def index_attempts(self):
+        # Reserve a number once for each original event, never for its current list position.
+        recent = sorted((a["time"], game["id"] + "/" + a["key"], a)
+                        for game in self.games.values() for a in game["attempts"])
+        high = max(self.numbers.values(), default=0)
+        changed = False
+        for _, key, item in recent:
+            if key not in self.numbers:
+                high += 1
+                self.numbers[key] = high
+                changed = True
+            item["number"] = self.numbers[key]
+        if changed:
+            tmp = self.number_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.numbers, sort_keys=True), encoding="utf8")
+            os.replace(tmp, self.number_file)
 
     def store(self, game):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{4,110}", game["id"]):
@@ -139,6 +163,7 @@ class Console:
         issue = None
         ready = False
         skipped = 0
+        imported = []
 
         def receive(event, value):
             nonlocal issue, ready, skipped
@@ -148,7 +173,11 @@ class Console:
                 elif event == "game":
                     if run and value["id"] != self.active:
                         raise ValueError("Unexpected game identity")
-                    self.store(value)
+                    if run:
+                        self.store(value)
+                        self.index_attempts()
+                    else:
+                        imported.append(value)
                 elif event == "skipped":
                     skipped += 1
                 elif event == "ready":
@@ -178,7 +207,10 @@ class Console:
                 elif not ready:
                     self.health = {"checking": False, "connected": False, "error": ISSUES.get(issue, ISSUES["offline"])}
                 if request["operation"] == "history" and ready:
+                    for game in imported:
+                        self.store(game)
                     self.skipped = skipped
+                self.index_attempts()
                 self.last_probe = time.monotonic() if not run else 0
                 self.refreshing = False
                 self.revision += 1
@@ -189,9 +221,10 @@ class Console:
                 self.refresh(False)
             if version == self.revision:
                 return None
+            games = list(self.games.values())
             return {"revision": self.revision, "active": self.active, "health": self.health,
                     "syncing": self.refreshing, "skipped": self.skipped, "worlds": list(choices().values()),
-                    "adapter": SUPERVISED_SHA, "games": sorted(self.games.values(),
+                    "adapter": SUPERVISED_SHA, "games": sorted(games,
                         key=lambda g: (g["started"], g["id"]), reverse=True)}
 
 
