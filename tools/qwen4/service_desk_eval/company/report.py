@@ -105,10 +105,15 @@ def report(folders):
     for folder in folders:
         start=verify(folder)
         settings.add(json.dumps(start["protocol"]["desk"],sort_keys=True))
-        if "worlds" in start["cases"]:
+        if start["cases"].get("schema") == "research5.sender.v1":
+            from .sender_report import results
+            r = results(folder, calls)
+        elif "worlds" in start["cases"]:
             r=market(folder,start,calls)
-        else:
+        elif start["cases"].get("schema") == "research5.filed-records.v1":
             r=records(folder,start,calls)
+        else:
+            raise ValueError("Unknown study protocol")
         output["runs"][folder.name]=r
     if len(settings)!=1:
         raise ValueError("Desk settings changed")
