@@ -1,14 +1,18 @@
 # Contributing
 
-Choose the target branch before starting work:
+## Choose a target
 
-- Use `main` only for repository navigation, governance, or cross-study documentation.
-- Use the relevant numbered `<number>-<name>` study branch listed in [README.md](README.md) for research code, data, results, papers, and study-specific documentation.
-- Preserve completed studies, cited paper commits and versioned tags. Do not move an existing release or paper-snapshot tag.
+- Use `main` for navigation, repository-wide guidance and documentation that covers multiple studies.
+- Studies 01–04 are preserved at their [paper commits](README.md#using-this-repository). The table maps older branch names to their current names. For a study-specific change, follow the relevant study protocol and target its numbered branch only when a revision is intended.
+- Use the [archive tags](ARCHIVE.md) to inspect historical work. A tag cannot receive a pull request.
 
-Use the local Apple-silicon Mac Studio for new SP Lense inference and fine-tuning once it is connected and configured. Keep working data outside OneDrive. If the machine is unavailable, do not switch to Databricks, Kaggle, Google Colab or another cloud platform without explicit authorization. Preserve existing study artifacts, recorded hardware details and cloud resources. Follow the target study’s protocol before running experiments.
+The current branch names and contribution process here supersede older routing instructions in the frozen study documents. In particular, the Study 01 and 02 instructions for all changes to target `main` predate the numbered branches. Merging to Study 03 triggers its Databricks deployment workflow.
 
-For each change:
+## Research environment
+
+Use the local Apple silicon Mac Mini and non-OneDrive storage for new inference and fine-tuning. If the Mini is unavailable, obtain explicit approval before using Databricks, Kaggle, Google Colab or another cloud platform. Keep the hardware recorded for completed experiments unchanged, including historical Mac Studio runs. Preserve study artifacts, checkpoints and existing cloud resources.
+
+## Review and merge
 
 1. Open an issue describing the intended result.
 2. Create `fd/<issue-number>_<description>` from the branch the change will target.
@@ -16,6 +20,6 @@ For each change:
 4. Squash-merge the pull request after review and successful checks.
 5. Verify the merge. Confirm the remote feature branch still points to the merged pull request head and is free of active work, other open pull requests and dependent worktrees. Delete that remote feature branch and verify its removal. A local copy may be retained for reference.
 
-Do not push directly to, force-push, or delete `main` or any long-lived study branch, including numbered study branches and historical `study/*` branches. Preserve all release and `archive/*` branches. Do not delete an active branch, a branch attached to an open pull request, or a branch used by another agent or worktree.
+Protect `main` and the four numbered branches from direct pushes, force pushes and deletion. Preserve release tags, paper tags and all `archive/*` tags. Never move a published tag to a new commit. Do not delete any branch in active use, linked to an open pull request or needed by another worktree.
 
 All paths are owned by `@Farhad-Davaripour`. The repository owner retains the pull-request-only bypass documented in the branch protection rules.

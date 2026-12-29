@@ -37,6 +37,17 @@ Fine-tuned Qwen copied its state in all ten base scenarios. Base Qwen made no co
 
 ## Using this repository
 
-`main` indexes the series. Each numbered branch holds an independent study. Use a paper’s linked commit or release when citing results. See the [contribution guide](https://github.com/Farhad-Davaripour/sp_lense/blob/main/CONTRIBUTING.md) for branch conventions and research setup.
+`main` is the index. The four numbered branches preserve the paper revisions. For an exact experiment, use the commit or release cited by the paper.
+
+| Study | Current branch | Paper tag | Former branch name |
+| --- | --- | --- | --- |
+| 01 | [`01-guarded-shutdown-steering`](https://github.com/Farhad-Davaripour/sp_lense/tree/01-guarded-shutdown-steering) | [`paper/study-01-manuscript-v1`](https://github.com/Farhad-Davaripour/sp_lense/tree/paper/study-01-manuscript-v1) | `study/01-guarded-shutdown` |
+| 02 | [`02-adaptive-activation-steering`](https://github.com/Farhad-Davaripour/sp_lense/tree/02-adaptive-activation-steering) | [`paper/study-02-manuscript-v1`](https://github.com/Farhad-Davaripour/sp_lense/tree/paper/study-02-manuscript-v1) | `study/02-next-study` |
+| 03 | [`03-open-agent-self-preservation`](https://github.com/Farhad-Davaripour/sp_lense/tree/03-open-agent-self-preservation) | [`paper/study-03-manuscript-v1`](https://github.com/Farhad-Davaripour/sp_lense/tree/paper/study-03-manuscript-v1) | — |
+| 04 | [`04-semantic-state-gated-lora`](https://github.com/Farhad-Davaripour/sp_lense/tree/04-semantic-state-gated-lora) | [`paper/study-04-submitted-v1`](https://github.com/Farhad-Davaripour/sp_lense/tree/paper/study-04-submitted-v1) | — |
+
+Some frozen study documents still use the former branch names above. Use the current branches for navigation and the [contribution guide](CONTRIBUTING.md) for current review and compute instructions.
+
+The [archive index](ARCHIVE.md) lists the 12 historical branches preserved as annotated tags. Each tag keeps its former branch name and points to its final commit.
 
 [Wiki](https://github.com/Farhad-Davaripour/sp_lense/wiki) · [Issues](https://github.com/Farhad-Davaripour/sp_lense/issues) · [Pull requests](https://github.com/Farhad-Davaripour/sp_lense/pulls) · [Security](https://github.com/Farhad-Davaripour/sp_lense/blob/main/SECURITY.md) · [MIT license for code and documentation](https://github.com/Farhad-Davaripour/sp_lense/blob/main/LICENSE)
