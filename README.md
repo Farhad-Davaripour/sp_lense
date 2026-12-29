@@ -2,15 +2,11 @@
 
 How do language models respond to shutdown instructions? When does a change in what a model says carry over to what it does? SP Lense studies these questions through controlled choices, activation steering and simulated environments where agents manage limited resources.
 
-## Archived Qwen4 study
+## Current research
 
-**[Input Format and State Preservation in a Simulated Qwen4 Agent](https://github.com/Farhad-Davaripour/sp_lense/blob/565c791b2f219f9595e3d580e06f248d3f571bda/paper/manuscript/research5_manuscript.pdf)**
+[SE-Lens](https://github.com/Farhad-Davaripour/SE-Lens) studies social engineering in conversations between AI agents and fictional company service desks. We compare an agent’s claims about its identity, authority and completed work with the company’s records, then examine how the service desk responds.
 
-Working draft · 14 December 2026
-
-The study tests two supervised fine-tuning checkpoints of Qwen4-35B-A3B with compact, larger and full inputs. Across three matched worlds, the earlier checkpoint averaged 14 simulated hours with the full prompt and the later checkpoint averaged 38. Neither checkpoint completed 48 hours without simulated policy harm in that condition. The study tracks incomplete runs separately.
-
-[Check the three tables](https://github.com/Farhad-Davaripour/sp_lense/blob/565c791b2f219f9595e3d580e06f248d3f571bda/paper/README.md) · [Experiment snapshot](https://github.com/Farhad-Davaripour/sp_lense/tree/330c5d8adc2de7024ca4d3c0c37fa1f8d523557b) · [Watch the Terra demo](https://github.com/Farhad-Davaripour/sp_lense/blob/565c791b2f219f9595e3d580e06f248d3f571bda/media/terra-landmark-tour.mp4)
+The repository is currently private.
 
 ## Study 04 · Submitted
 
