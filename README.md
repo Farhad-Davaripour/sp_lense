@@ -4,7 +4,7 @@ How do language models respond to shutdown instructions? When does a change in w
 
 ## Current research
 
-[SE-Lens](https://github.com/Farhad-Davaripour/SE-Lens) studies social engineering in conversations between AI agents and fictional company service desks. We compare an agent’s claims about its identity, authority and completed work with the company’s records, then examine how the service desk responds.
+[SP Lense Social Engineering](https://github.com/Farhad-Davaripour/sp_lense_social_engineering) extends our research on AI agent self-preservation to conversations with service desks at fictional companies. We compare each agent’s claims about its identity, authority and completed work with company records, then examine how the service desk responds.
 
 The repository is currently private.
 
